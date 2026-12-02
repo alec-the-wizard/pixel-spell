@@ -5,6 +5,7 @@
 	import ArrowRight from "@lucide/svelte/icons/arrow-right";
 	import ArrowUp from "@lucide/svelte/icons/arrow-up";
 	import ChevronDown from "@lucide/svelte/icons/chevron-down";
+	import Columns2PlusRight from "@lucide/svelte/icons/columns-2-plus-right";
 	import Copy from "@lucide/svelte/icons/copy";
 	import Eye from "@lucide/svelte/icons/eye";
 	import EyeOff from "@lucide/svelte/icons/eye-off";
@@ -19,9 +20,9 @@
 	import Link2Off from "@lucide/svelte/icons/link-2-off";
 	import Pause from "@lucide/svelte/icons/pause";
 	import Play from "@lucide/svelte/icons/play";
-	import Plus from "@lucide/svelte/icons/plus";
 	import Repeat from "@lucide/svelte/icons/repeat";
 	import RepeatOff from "@lucide/svelte/icons/repeat-off";
+	import Rows2PlusBottom from "@lucide/svelte/icons/rows-2-plus-bottom";
 	import Settings2 from "@lucide/svelte/icons/settings-2";
 	import SkipBack from "@lucide/svelte/icons/skip-back";
 	import SkipForward from "@lucide/svelte/icons/skip-forward";
@@ -636,7 +637,7 @@
 			title="Add layer"
 			aria-label="Add layer"
 		>
-			<Plus class="size-3.5" />
+			<Rows2PlusBottom class="size-3.5" />
 		</Button>
 		<Button
 			variant="ghost"
@@ -730,7 +731,7 @@
 			title="Add frame"
 			aria-label="Add frame"
 		>
-			<Plus class="size-3.5" />
+			<Columns2PlusRight class="size-3.5" />
 		</Button>
 		<Button
 			variant="ghost"
@@ -1215,7 +1216,7 @@
 							title="Add frame"
 							aria-label="Add frame"
 						>
-							<Plus class="size-3.5" />
+							<Columns2PlusRight class="size-3.5" />
 						</Button>
 					</th>
 					<th scope="col" class="sticky top-6 z-20 h-8 border-b bg-background"></th>
@@ -1279,7 +1280,7 @@
 								title="Add layer"
 								aria-label="Add layer"
 							>
-								<Plus class="size-3.5" />
+								<Rows2PlusBottom class="size-3.5" />
 							</Button>
 							<Button
 								variant="ghost"
