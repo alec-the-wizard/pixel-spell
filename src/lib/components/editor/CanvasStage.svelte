@@ -38,6 +38,7 @@
 		magicWandMask,
 		selectionBounds,
 		shapeSelectionMask,
+		subtractSelectionMasks,
 		unionSelectionMasks,
 	} from "$lib/editor/selection.js";
 	import { transformSelection } from "$lib/editor/transform.js";
@@ -135,12 +136,14 @@
 	let selecting = false;
 	let selectStart: Point | null = null;
 	let selectAdditive = false;
+	let selectSubtractive = false;
 	let selectBaseMask: Uint8Array | null = null;
 
 	let lassoPoints = $state<Point[]>([]);
 	let lassoHover = $state<Point | null>(null);
 	let lassoDragging = false;
 	let lassoAdditive = false;
+	let lassoSubtractive = false;
 	let lassoBaseMask: Uint8Array | null = null;
 	/** Tracks the last lasso click so a double-click can finish the selection. */
 	let lassoLastClickTime = 0;
@@ -1479,6 +1482,18 @@
 		zoomAtPoint(event, direction);
 	}
 
+	/** Applies a freshly built mask to an existing selection: replace, add, or subtract. */
+	function combineSelection(
+		base: Uint8Array | null,
+		mask: Uint8Array | null,
+		additive: boolean,
+		subtractive: boolean,
+	): Uint8Array | null {
+		if (additive) return unionSelectionMasks(base, mask);
+		if (subtractive) return subtractSelectionMasks(base, mask);
+		return mask;
+	}
+
 	function updateShapeSelection(point: Point): void {
 		if (!selectStart) return;
 		const width = editor.doc.width;
@@ -1493,11 +1508,15 @@
 			height,
 		);
 		editor.setSelection(
-			selectAdditive ? unionSelectionMasks(selectBaseMask, mask) : mask,
+			combineSelection(selectBaseMask, mask, selectAdditive, selectSubtractive),
 		);
 	}
 
-	function selectMagicWand(point: Point, additive: boolean): void {
+	function selectMagicWand(
+		point: Point,
+		additive: boolean,
+		subtractive: boolean,
+	): void {
 		const cel = editor.activeLayer.cels[editor.activeFrame];
 		if (!cel) return;
 		const mask = magicWandMask(
@@ -1508,15 +1527,23 @@
 			point.y,
 			editor.magicWandDiagonal,
 		);
-		editor.setSelection(additive ? unionSelectionMasks(editor.selection, mask) : mask);
+		editor.setSelection(
+			combineSelection(editor.selection, mask, additive, subtractive),
+		);
 	}
 
-	function selectByColor(point: Point, additive: boolean): void {
+	function selectByColor(
+		point: Point,
+		additive: boolean,
+		subtractive: boolean,
+	): void {
 		const cel = editor.activeLayer.cels[editor.activeFrame];
 		if (!cel) return;
 		const color = cel[point.y * editor.doc.width + point.x] ?? 0;
 		const mask = colorSelectionMask(cel, color);
-		editor.setSelection(additive ? unionSelectionMasks(editor.selection, mask) : mask);
+		editor.setSelection(
+			combineSelection(editor.selection, mask, additive, subtractive),
+		);
 	}
 
 	function appendLassoPoint(point: Point): void {
@@ -1548,7 +1575,7 @@
 		const mask = lassoSelectionMask(points, editor.doc.width, editor.doc.height);
 		if (mask) {
 			editor.setSelection(
-				lassoAdditive ? unionSelectionMasks(lassoBaseMask, mask) : mask,
+				combineSelection(lassoBaseMask, mask, lassoAdditive, lassoSubtractive),
 			);
 		}
 		resetLasso();
@@ -1559,6 +1586,7 @@
 		lassoHover = null;
 		lassoDragging = false;
 		lassoAdditive = false;
+		lassoSubtractive = false;
 		lassoBaseMask = null;
 		lassoLastClickTime = 0;
 		lassoLastClickPoint = null;
@@ -2420,6 +2448,8 @@
 
 		if (isSelectionTool(tool)) {
 			const additive = event.shiftKey && !!editor.selection;
+			const subtractive =
+				(event.ctrlKey || event.metaKey) && !event.shiftKey && !!editor.selection;
 
 			if (tool === "lasso") {
 				const now = performance.now();
@@ -2448,7 +2478,12 @@
 				}
 			}
 
-			if (!additive && isEditable() && (editor.selection || editor.floating)) {
+			if (
+				!additive &&
+				!subtractive &&
+				isEditable() &&
+				(editor.selection || editor.floating)
+			) {
 				const docPoint = documentPointFromEvent(event);
 				if (docPoint) {
 					const handle = handleAtPoint(docPoint);
@@ -2459,24 +2494,34 @@
 				}
 			}
 
-			if (!additive && editor.selection && isPointSelected(point) && isEditable()) {
+			if (
+				!additive &&
+				!subtractive &&
+				editor.selection &&
+				isPointSelected(point) &&
+				isEditable()
+			) {
 				beginSelectionMove(point);
 				return;
 			}
 
 			if (tool === "magic-wand") {
-				selectMagicWand(point, additive);
+				selectMagicWand(point, additive, subtractive);
 				return;
 			}
 			if (tool === "select-color") {
-				selectByColor(point, additive);
+				selectByColor(point, additive, subtractive);
 				return;
 			}
 			if (tool === "shape-select") {
 				selecting = true;
 				selectStart = point;
 				selectAdditive = additive;
-				selectBaseMask = additive && editor.selection ? new Uint8Array(editor.selection) : null;
+				selectSubtractive = subtractive;
+				selectBaseMask =
+					(additive || subtractive) && editor.selection
+						? new Uint8Array(editor.selection)
+						: null;
 				updateShapeSelection(point);
 				return;
 			}
@@ -2484,8 +2529,11 @@
 				lassoPoints = [point];
 				lassoHover = point;
 				lassoAdditive = additive;
+				lassoSubtractive = subtractive;
 				lassoBaseMask =
-					additive && editor.selection ? new Uint8Array(editor.selection) : null;
+					(additive || subtractive) && editor.selection
+						? new Uint8Array(editor.selection)
+						: null;
 				lassoDragging = true;
 				return;
 			}
@@ -2844,6 +2892,7 @@
 			selecting = false;
 			selectStart = null;
 			selectAdditive = false;
+			selectSubtractive = false;
 			selectBaseMask = null;
 			releasePointer(event);
 			return;

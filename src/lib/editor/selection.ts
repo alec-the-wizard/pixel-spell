@@ -154,6 +154,29 @@ export function unionSelectionMasks(
 	return result;
 }
 
+/**
+ * Removes `subtraction` pixels from `base`. Returns null when nothing remains,
+ * so a fully eroded selection behaves like no selection at all.
+ */
+export function subtractSelectionMasks(
+	base: Uint8Array | null,
+	subtraction: Uint8Array | null,
+): Uint8Array | null {
+	if (!base) return null;
+	if (!subtraction) return base;
+
+	const length = Math.min(base.length, subtraction.length);
+	const result = new Uint8Array(length);
+	let any = false;
+	for (let i = 0; i < length; i++) {
+		if (base[i] && !subtraction[i]) {
+			result[i] = 1;
+			any = true;
+		}
+	}
+	return any ? result : null;
+}
+
 export function translateSelectionMask(
 	mask: Uint8Array,
 	width: number,
