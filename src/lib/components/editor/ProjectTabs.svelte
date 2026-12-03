@@ -16,6 +16,60 @@
 	let renameDraft = $state("");
 	let renameInput = $state<HTMLInputElement | null>(null);
 
+	let tabStrip = $state<HTMLDivElement | null>(null);
+	let draggingId = $state<string | null>(null);
+	/** Insertion gap among the project tabs while a tab drag is in progress. */
+	let dropIndex = $state<number | null>(null);
+
+	/** Number of tab midpoints the pointer has passed from the left. */
+	function insertionIndex(clientX: number): number {
+		if (!tabStrip) return editor.projects.length;
+		const items = tabStrip.querySelectorAll<HTMLElement>("[data-project-tab]");
+		let index = 0;
+		for (const item of items) {
+			const rect = item.getBoundingClientRect();
+			if (clientX > rect.left + rect.width / 2) index++;
+			else break;
+		}
+		return index;
+	}
+
+	function handleDragStart(event: DragEvent, id: string): void {
+		draggingId = id;
+		dropIndex = null;
+		if (event.dataTransfer) {
+			event.dataTransfer.effectAllowed = "move";
+			event.dataTransfer.setData("text/plain", id);
+		}
+	}
+
+	function handleDragOver(event: DragEvent): void {
+		if (!draggingId) return;
+		event.preventDefault();
+		if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+		dropIndex = insertionIndex(event.clientX);
+
+		// Keep auto-scrolling while a tab is dragged past the visible edge.
+		if (tabStrip) {
+			const rect = tabStrip.getBoundingClientRect();
+			const edge = 32;
+			if (event.clientX < rect.left + edge) tabStrip.scrollLeft -= 12;
+			else if (event.clientX > rect.right - edge) tabStrip.scrollLeft += 12;
+		}
+	}
+
+	function handleDrop(event: DragEvent): void {
+		if (!draggingId) return;
+		event.preventDefault();
+		editor.moveProject(draggingId, dropIndex ?? insertionIndex(event.clientX));
+		handleDragEnd();
+	}
+
+	function handleDragEnd(): void {
+		draggingId = null;
+		dropIndex = null;
+	}
+
 	function startRename(id: string): void {
 		if (editor.activeProjectId !== id) editor.selectProject(id);
 		editingId = id;
@@ -70,13 +124,17 @@
 	});
 </script>
 
-<div class="flex h-11 shrink-0 items-end gap-1 bg-background px-2">
+<div class="flex h-11 shrink-0 items-end gap-1 bg-background pr-2">
 	<div
+		bind:this={tabStrip}
 		role="tablist"
+		tabindex="-1"
 		aria-label="Projects"
-		class="no-scrollbar flex h-full min-w-0 flex-1 items-end gap-1 overflow-x-auto"
+		class="no-scrollbar flex h-full min-w-0 flex-1 items-end gap-1 overflow-x-auto pl-2"
+		ondragover={handleDragOver}
+		ondrop={handleDrop}
 	>
-		{#each editor.projects as project (project.id)}
+		{#each editor.projects as project, index (project.id)}
 			{@const active = project.id === editor.activeProjectId}
 			{@const name = editor.projectName(project.id)}
 			{@const dirty = editor.isProjectDirty(project.id)}
@@ -86,13 +144,21 @@
 
 			<div
 				role="presentation"
+				data-project-tab
 				class={cn(
-					"group flex h-8 min-w-0 max-w-52 shrink-0 items-center rounded-t-md border text-xs transition-colors",
+					"group relative flex h-8 min-w-0 max-w-52 shrink-0 items-center rounded-t-md border text-xs transition-colors",
 					active
 						? "border-border/60 border-b-0 bg-muted/20 text-foreground"
 						: "border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+					draggingId === project.id && "opacity-40",
 				)}
 			>
+				{#if dropIndex === index}
+					<span
+						class="pointer-events-none absolute -left-1 inset-y-1 z-10 w-0.5 rounded-full bg-primary"
+						aria-hidden="true"
+					></span>
+				{/if}
 				{#if editingId === project.id}
 					<div class="flex min-w-0 flex-1 items-center py-1 pl-2.5 pr-1">
 						<input
@@ -118,7 +184,10 @@
 						type="button"
 						role="tab"
 						aria-selected={active}
-						class="flex min-w-0 flex-1 items-center gap-1.5 rounded-tl-md py-1.5 pl-2.5 pr-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+						draggable="true"
+						class="flex min-w-0 flex-1 cursor-grab items-center gap-1.5 rounded-tl-md py-1.5 pl-2.5 pr-1 text-left outline-none active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+						ondragstart={(event) => handleDragStart(event, project.id)}
+						ondragend={handleDragEnd}
 						onclick={() => editor.selectProject(project.id)}
 						ondblclick={(event) => {
 							event.stopPropagation();
@@ -152,6 +221,13 @@
 				>
 					<X class="size-3" />
 				</button>
+				{#if index === editor.projects.length - 1 &&
+					dropIndex === editor.projects.length}
+					<span
+						class="pointer-events-none absolute -right-1 inset-y-1 z-10 w-0.5 rounded-full bg-primary"
+						aria-hidden="true"
+					></span>
+				{/if}
 			</div>
 		{/each}
 	</div>

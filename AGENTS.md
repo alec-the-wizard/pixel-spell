@@ -205,7 +205,7 @@ Key files:
 - `newProject(width, height, { name, background })` and `openProject(loaded)` add a tab and activate it. `background` is `transparent`, `white`, or `black`; opaque backgrounds fill the initial layer and name it `Background`. `closeProject(id)` removes a tab; closing the last project creates a new `Untitled` project. Closing the only never-modified project is a no-op.
 - `dirty` means unsaved changes (tab dot + close confirmation). `modified` means the project has ever been touched, loaded, or saved (controls whether the single-project close button is enabled).
 - Undo/redo, zoom, pan, rotation, active layer/frame, and the document are per project. Tool, tool strip order/visibility, color, palette collection, theme, grid, preview visibility, and timeline height are workspace-wide.
-- `ProjectTabs.svelte` owns the tab strip and the unsaved-close `Dialog`. The close button is disabled when `projects.length === 1 && !isProjectModified(id)`.
+- `ProjectTabs.svelte` owns the tab strip and the unsaved-close `Dialog`. The close button is disabled when `projects.length === 1 && !isProjectModified(id)`. Dragging a tab button over the strip shows an insertion line from tab midpoints and calls `editor.moveProject(id, gapIndex)`, which reorders `projects` without touching snapshots, history, autosaves, or the dirty state. Tab order is workspace-only and intentionally not persisted.
 - **File → New project** and **File → Open project** create tabs; **File → Save project** saves the active project. The menu bar no longer shows the document name — the active tab does.
 
 ## Desktop shell (Electron)

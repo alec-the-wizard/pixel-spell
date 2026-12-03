@@ -2863,6 +2863,25 @@ export class EditorState {
 		this.#activateProject(id);
 	}
 
+	/**
+	 * Moves a project tab to a gap in the current strip order. `insertAt` is a
+	 * gap index (0…projects.length) in the pre-move order, so dropping just
+	 * after the dragged tab is a no-op. Tab order is workspace-only: it is not
+	 * undoable, saved in project files, or part of the dirty state.
+	 */
+	moveProject(id: string, insertAt: number): void {
+		const from = this.projects.findIndex((project) => project.id === id);
+		if (from < 0) return;
+		const gap = Math.max(
+			0,
+			Math.min(this.projects.length, Math.round(insertAt)),
+		);
+		if (gap === from || gap === from + 1) return;
+		const [tab] = this.projects.splice(from, 1);
+		if (!tab) return;
+		this.projects.splice(gap > from ? gap - 1 : gap, 0, tab);
+	}
+
 	closeProject(id: string): void {
 		const index = this.projects.findIndex((project) => project.id === id);
 		if (index < 0) return;
