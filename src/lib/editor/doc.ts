@@ -182,6 +182,7 @@ export function createDoc(
 		frames: [{ id: uid("frame") }],
 		layers: [layer],
 		references: [],
+		guides: [],
 		animationMode: "forward",
 		animationLoop: true,
 		...(colorMode === "indexed" ? { colorMode } : {}),
@@ -284,6 +285,9 @@ export function cloneDoc(doc: PixelDoc): PixelDoc {
 		// Reference bytes are immutable, so history and project snapshots can
 		// share them while cloning the small transform metadata.
 		references: doc.references.map((reference) => ({ ...reference })),
+		...(doc.guides?.length
+			? { guides: doc.guides.map((guide) => ({ ...guide })) }
+			: {}),
 		animationMode: normalizeAnimationMode(doc.animationMode),
 		animationLoop: doc.animationLoop !== false,
 		...(doc.colorMode === "indexed" ? { colorMode: "indexed" as const } : {}),

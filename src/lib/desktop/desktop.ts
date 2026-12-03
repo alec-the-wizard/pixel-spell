@@ -8,6 +8,7 @@ export interface DesktopMenuState {
 	colorMode: "rgba" | "indexed";
 	showGrid: boolean;
 	showPixelGrid: boolean;
+	showRulers: boolean;
 	showPreview: boolean;
 	showBrushPreview: boolean;
 	showReferenceBoard: boolean;

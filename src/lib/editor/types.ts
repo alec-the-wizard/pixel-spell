@@ -43,6 +43,16 @@ export interface MirrorAxis {
 	position: number;
 }
 
+/** A horizontal or vertical ruler guide placed in document pixel space. */
+export type GuideOrientation = "horizontal" | "vertical";
+
+export interface Guide {
+	id: string;
+	orientation: GuideOrientation;
+	/** Position in document pixels; half-pixel steps are allowed. */
+	position: number;
+}
+
 /** Rotational symmetry that duplicates each painted point around a center. */
 export interface RadialSymmetry {
 	/** Number of rotational copies, including the original point (2–16). */
@@ -227,6 +237,8 @@ export interface PixelDoc {
 	layers: Layer[];
 	/** Project-level reference board images. */
 	references: ReferenceImage[];
+	/** Project-level ruler guides (only shown while rulers are enabled). */
+	guides?: Guide[];
 	/** Playback order; missing means forward. */
 	animationMode?: AnimationMode;
 	/** Whether playback repeats; missing means true. */

@@ -249,6 +249,13 @@ function template(): MenuItemConstructorOptions[] {
 					checked: menuState.showPixelGrid,
 					click: () => sendCommand("view.toggle-pixel-grid"),
 				},
+				{
+					id: "view.toggle-rulers",
+					label: "Show Rulers",
+					type: "checkbox",
+					checked: menuState.showRulers,
+					click: () => sendCommand("view.toggle-rulers"),
+				},
 				command("view.grid-settings", "Grid Settings…"),
 				{ type: "separator" },
 				{
@@ -354,6 +361,7 @@ export function updateMenuState(next: Partial<DesktopMenuState>): void {
 	setChecked("file.toggle-autosave", menuState.desktopAutosave);
 	setChecked("view.toggle-grid", menuState.showGrid);
 	setChecked("view.toggle-pixel-grid", menuState.showPixelGrid);
+	setChecked("view.toggle-rulers", menuState.showRulers);
 	setChecked("view.toggle-preview", menuState.showPreview);
 	setChecked("view.toggle-brush-preview", menuState.showBrushPreview);
 	setChecked("view.toggle-reference-board", menuState.showReferenceBoard);

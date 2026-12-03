@@ -304,6 +304,13 @@ const ACTION_COMMANDS: CommandDef[] = [
 		run: () => (editor.showPixelGrid = !editor.showPixelGrid),
 	},
 	{
+		id: "view.toggle-rulers",
+		label: "Toggle rulers",
+		group: "View",
+		keywords: "guides ruler measurement alignment",
+		run: () => (editor.showRulers = !editor.showRulers),
+	},
+	{
 		id: "view.grid-settings",
 		label: "Grid settings…",
 		group: "View",

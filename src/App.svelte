@@ -332,6 +332,12 @@
 	});
 
 	$effect(() => {
+		// Rulers and their guides share one workspace toggle, disabled by default.
+		editor.showRulers;
+		editor.persistRulerSettings();
+	});
+
+	$effect(() => {
 		// Capture a recovery snapshot shortly after drawing pauses. The interval
 		// in onMount covers longer, continuous editing sessions.
 		editor.revision;
@@ -358,6 +364,7 @@
 			colorMode: editor.colorMode,
 			showGrid: editor.showGrid,
 			showPixelGrid: editor.showPixelGrid,
+			showRulers: editor.showRulers,
 			showPreview: editor.showPreview,
 			showBrushPreview: editor.showBrushPreview,
 			showReferenceBoard: editor.showReferenceBoard,

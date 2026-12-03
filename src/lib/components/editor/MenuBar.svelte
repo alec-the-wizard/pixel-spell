@@ -33,6 +33,7 @@
 	import Palette from "@lucide/svelte/icons/palette";
 	import Redo2 from "@lucide/svelte/icons/redo-2";
 	import Replace from "@lucide/svelte/icons/replace";
+	import Ruler from "@lucide/svelte/icons/ruler";
 	import Save from "@lucide/svelte/icons/save";
 	import Scaling from "@lucide/svelte/icons/scaling";
 	import Scan from "@lucide/svelte/icons/scan";
@@ -445,6 +446,10 @@
 				<DropdownMenu.CheckboxItem bind:checked={editor.showPixelGrid}>
 					<Grid2x2 class="size-4" />
 					Show pixel grid
+				</DropdownMenu.CheckboxItem>
+				<DropdownMenu.CheckboxItem bind:checked={editor.showRulers}>
+					<Ruler class="size-4" />
+					Show rulers
 				</DropdownMenu.CheckboxItem>
 				<DropdownMenu.Item onSelect={onGridSettings}>
 					<Settings2 class="size-4" />

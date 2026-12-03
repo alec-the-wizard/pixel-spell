@@ -438,6 +438,21 @@ function assertProjectRoundtrip(doc: PixelDoc, label: string): void {
 	if (parsed.doc.frames.length !== doc.frames.length) {
 		throw new Error(`${label}: frame count changed`);
 	}
+	const guides = doc.guides ?? [];
+	const restoredGuides = parsed.doc.guides ?? [];
+	if (restoredGuides.length !== guides.length) {
+		throw new Error(`${label}: guide count changed`);
+	}
+	for (let index = 0; index < guides.length; index++) {
+		const original = guides[index]!;
+		const restored = restoredGuides[index]!;
+		if (
+			original.orientation !== restored.orientation ||
+			original.position !== restored.position
+		) {
+			throw new Error(`${label}: guide changed`);
+		}
+	}
 	for (let index = 0; index < doc.frames.length; index++) {
 		const original = doc.frames[index]!;
 		const restored = parsed.doc.frames[index]!;
@@ -2032,6 +2047,10 @@ timingDoc.frames[3]!.duration = 40;
 timingDoc.frames[3]!.tag = "run";
 timingDoc.animationMode = "ping-pong";
 timingDoc.animationLoop = false;
+timingDoc.guides = [
+	{ id: "guide-a", orientation: "vertical", position: 12.5 },
+	{ id: "guide-b", orientation: "horizontal", position: 8 },
+];
 assertProjectRoundtrip(timingDoc, "frame metadata");
 
 // Cel links, per-cel opacity, and continuous layers.

@@ -8,6 +8,7 @@ export interface DesktopMenuState {
 	colorMode: "rgba" | "indexed";
 	showGrid: boolean;
 	showPixelGrid: boolean;
+	showRulers: boolean;
 	showPreview: boolean;
 	showBrushPreview: boolean;
 	showReferenceBoard: boolean;
@@ -61,6 +62,7 @@ export const DEFAULT_MENU_STATE: DesktopMenuState = {
 	colorMode: "rgba",
 	showGrid: false,
 	showPixelGrid: false,
+	showRulers: false,
 	showPreview: false,
 	showBrushPreview: true,
 	showReferenceBoard: false,

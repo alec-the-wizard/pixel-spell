@@ -57,6 +57,14 @@ import {
 } from "./grid.js";
 import { normalizeLayerColor } from "./layer-color.js";
 import {
+	MAX_GUIDES,
+	guideLimit,
+	isGuidePositionInBounds,
+	loadRulerSettings,
+	saveRulerSettings,
+	snapGuidePosition,
+} from "./rulers.js";
+import {
 	MAX_REFERENCE_COUNT,
 	cropPixelsToCanvas,
 	defaultReferencePlacement,
@@ -130,6 +138,8 @@ import type {
 	GroupEffect,
 	GroupEffectKind,
 	GroupEffectOptions,
+	Guide,
+	GuideOrientation,
 	Layer,
 	MirrorAxis,
 	MirrorKind,
@@ -264,6 +274,7 @@ function readDesktopAutosave(): boolean {
 }
 
 const initialGrid = loadGridSettings();
+const initialRulers = loadRulerSettings();
 
 interface CelPatch {
 	layerId: string;
@@ -500,6 +511,8 @@ export class EditorState {
 	gridOffsetY = $state(initialGrid.offsetY);
 	gridHexOrientation = $state<HexGridOrientation>(initialGrid.hexOrientation);
 	gridSettingsOpen = $state(false);
+	/** Rulers and their guides are a workspace view preference, off by default. */
+	showRulers = $state(initialRulers.enabled);
 	showPreview = $state(false);
 	/** Preview window converts its copy to 8-bit grayscale without touching cels. */
 	previewGrayscale = $state(false);
@@ -1653,6 +1666,57 @@ export class EditorState {
 			this.mirrorDiagonalUpOffset =
 				clamp(position, 0, width + height) - (width + height) / 2;
 		}
+	}
+
+	/** Project-level ruler guides. */
+	get guides(): Guide[] {
+		return this.doc.guides ?? [];
+	}
+
+	/** Adds a guide at a half-pixel document coordinate. */
+	addGuide(orientation: GuideOrientation, position: number): string | null {
+		if (!Number.isFinite(position)) return null;
+		if (this.guides.length >= MAX_GUIDES) return null;
+		const limit = guideLimit(orientation, this.doc.width, this.doc.height);
+		const snapped = snapGuidePosition(position);
+		if (!isGuidePositionInBounds(orientation, snapped, this.doc.width, this.doc.height)) {
+			return null;
+		}
+		this.pushHistory("Add ruler guide");
+		const guide: Guide = {
+			id: uid("guide"),
+			orientation,
+			position: clamp(snapped, 0, limit),
+		};
+		if (!this.doc.guides) this.doc.guides = [];
+		this.doc.guides.push(guide);
+		return guide.id;
+	}
+
+	/** Moves an existing guide in half-pixel steps. Guide moves are
+	 * presentation-only and do not create history entries, matching the mirror
+	 * guide behavior. */
+	setGuidePosition(id: string, position: number): void {
+		const guide = this.doc.guides?.find((item) => item.id === id);
+		if (!guide || !Number.isFinite(position)) return;
+		const limit = guideLimit(guide.orientation, this.doc.width, this.doc.height);
+		const snapped = snapGuidePosition(clamp(position, 0, limit));
+		if (guide.position === snapped) return;
+		guide.position = snapped;
+		this.dirty = true;
+		this.modified = true;
+	}
+
+	removeGuide(id: string): void {
+		const guides = this.doc.guides;
+		const index = guides?.findIndex((guide) => guide.id === id) ?? -1;
+		if (!guides || index < 0) return;
+		this.pushHistory("Remove ruler guide");
+		guides.splice(index, 1);
+	}
+
+	persistRulerSettings(): void {
+		saveRulerSettings({ enabled: this.showRulers });
 	}
 
 	setPrimaryColor(hex: string): void {

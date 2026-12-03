@@ -44,9 +44,18 @@
 	import { transformSelection } from "$lib/editor/transform.js";
 	import { drawPixels, drawScaled } from "$lib/editor/render.js";
 	import { drawGridOverlay, type GridSettings } from "$lib/editor/grid.js";
+	import {
+		GUIDE_COLOR,
+		GUIDE_HIT_TOLERANCE,
+		RULER_SIZE,
+		isGuidePositionInBounds,
+		snapGuidePosition,
+	} from "$lib/editor/rulers.js";
 	import { editor, type FloatingSelection } from "$lib/editor/editor.svelte.js";
 	import { isSelectionTool, TOOL_BY_ID, usesBrush } from "$lib/editor/tools.js";
 	import type {
+		Guide,
+		GuideOrientation,
 		MirrorAxis,
 		MirrorKind,
 		Point,
@@ -85,9 +94,11 @@
 	let onionFrameCanvas: HTMLCanvasElement | null = null;
 	let gridCanvas: HTMLCanvasElement | undefined;
 	let mirrorCanvas: HTMLCanvasElement | undefined;
+	let rulerCanvas: HTMLCanvasElement | undefined;
 	let brushPreviewCanvas = $state<HTMLCanvasElement | undefined>();
 	let floatingCanvas: HTMLCanvasElement | null = null;
 	let mirrorCanvasHasContent = false;
+	let rulerCanvasHasContent = false;
 	/** Cached stage bounds; refreshed by the ResizeObserver. */
 	let stageRect = { left: 0, top: 0, width: 0, height: 0 };
 
@@ -207,6 +218,16 @@
 	let draggingMirror = $state<MirrorKind | null>(null);
 	let hoveringRadialCenter = $state(false);
 	let draggingRadialCenter = $state(false);
+	/** Guide being dragged; `id` is null while a new guide is being created. */
+	let guideDrag = $state<{
+		id: string | null;
+		orientation: GuideOrientation;
+		position: number;
+	} | null>(null);
+	let hoveringGuide = $state<GuideOrientation | null>(null);
+	let hoveringRuler = $state<"top" | "left" | null>(null);
+	/** Floating measurement badge shown while dragging a guide or hovering a ruler. */
+	let rulerReadout = $state<{ text: string; x: number; y: number } | null>(null);
 	let hoveringReference = $state(false);
 	let draggingReference = $state<{
 		id: string;
@@ -274,6 +295,9 @@
 			!hoveringRadialCenter &&
 			!draggingReference &&
 			!hoveringReference &&
+			!guideDrag &&
+			!hoveringGuide &&
+			!hoveringRuler &&
 			editor.tool !== "pan" &&
 			editor.tool !== "zoom" &&
 			!isSelectionTool(editor.tool),
@@ -288,6 +312,9 @@
 			!hoveringRadialCenter &&
 			!draggingReference &&
 			!hoveringReference &&
+			!guideDrag &&
+			!hoveringGuide &&
+			!hoveringRuler &&
 			!transformActive &&
 			!hoveredHandle &&
 			!hoveringSelection,
@@ -302,6 +329,40 @@
 				? handleCursor(hoveredHandle)
 				: hoveringSelection
 					? "cursor-move"
+					: guideDrag
+						? "cursor-grabbing"
+						: hoveringGuide
+							? "cursor-move"
+							: hoveringRuler
+								? hoveringRuler === "top"
+									? "cursor-ew-resize"
+									: "cursor-ns-resize"
+								: draggingReference
+									? "cursor-grabbing"
+									: hoveringReference
+										? "cursor-move"
+										: draggingRadialCenter
+											? "cursor-grabbing"
+											: hoveringRadialCenter
+												? "cursor-grab"
+												: draggingMirror
+													? mirrorCursor(draggingMirror)
+													: hoveringMirror
+														? mirrorCursor(hoveringMirror)
+														: panning
+															? "cursor-grabbing"
+															: "cursor-crosshair",
+	);
+
+	let stageCursor = $derived(
+		guideDrag
+			? "cursor-grabbing"
+			: hoveringGuide
+				? "cursor-move"
+				: hoveringRuler
+					? hoveringRuler === "top"
+						? "cursor-ew-resize"
+						: "cursor-ns-resize"
 					: draggingReference
 						? "cursor-grabbing"
 						: hoveringReference
@@ -316,27 +377,9 @@
 											? mirrorCursor(hoveringMirror)
 											: panning
 												? "cursor-grabbing"
-												: "cursor-crosshair",
-	);
-
-	let stageCursor = $derived(
-		draggingReference
-			? "cursor-grabbing"
-			: hoveringReference
-				? "cursor-move"
-				: draggingRadialCenter
-					? "cursor-grabbing"
-					: hoveringRadialCenter
-						? "cursor-grab"
-						: draggingMirror
-							? mirrorCursor(draggingMirror)
-							: hoveringMirror
-								? mirrorCursor(hoveringMirror)
-								: panning
-									? "cursor-grabbing"
-									: editor.tool === "pan"
-										? "cursor-grab"
-										: "",
+												: editor.tool === "pan"
+													? "cursor-grab"
+													: "",
 	);
 
 	$effect(() => {
@@ -655,21 +698,55 @@
 	});
 
 	$effect(() => {
-		// Mirror guides depend on the axes and the view transform, not on pixel
-		// edits. Re-clearing the full-stage overlay on every brush stamp was a
-		// significant cost.
+		// Mirror and guide overlays depend on the axes, guides, and view
+		// transform, not on pixel edits. Re-clearing the full-stage overlay on
+		// every brush stamp was a significant cost.
 		editor.viewport;
 		editor.panX;
 		editor.panY;
 		editor.rotation;
 		const axes = editor.mirrorAxes;
 		const radial = editor.radialSymmetry;
+		const guides = editor.showRulers ? editor.guides : [];
+		const drag = editor.showRulers ? guideDrag : null;
 		zoom;
 		canvasWidth;
 		canvasHeight;
-		if (axes.length === 0 && !radial && !mirrorCanvasHasContent) return;
+		if (
+			axes.length === 0 &&
+			!radial &&
+			guides.length === 0 &&
+			!drag &&
+			!mirrorCanvasHasContent
+		) {
+			return;
+		}
 		const id = requestAnimationFrame(drawMirrorOverlay);
 		return () => cancelAnimationFrame(id);
+	});
+
+	$effect(() => {
+		// Rulers are a screen-space overlay; draw them only while enabled.
+		editor.showRulers;
+		editor.viewport;
+		editor.panX;
+		editor.panY;
+		editor.theme;
+		zoom;
+		canvasWidth;
+		canvasHeight;
+		if (!editor.showRulers && !rulerCanvasHasContent) return;
+		const id = requestAnimationFrame(drawRulers);
+		return () => cancelAnimationFrame(id);
+	});
+
+	$effect(() => {
+		if (!editor.showRulers) {
+			guideDrag = null;
+			hoveringGuide = null;
+			hoveringRuler = null;
+			rulerReadout = null;
+		}
 	});
 
 	$effect(() => {
@@ -709,6 +786,10 @@
 		resetTransformState();
 		draggingReference = null;
 		hoveringReference = false;
+		guideDrag = null;
+		hoveringGuide = null;
+		hoveringRuler = null;
+		rulerReadout = null;
 		selecting = false;
 		pointerScreen = null;
 	});
@@ -965,6 +1046,212 @@
 		} else {
 			editor.setMirrorPosition("diagonal-up", snap(boundaryX + boundaryY));
 		}
+	}
+
+	function stageLocalPoint(event: { clientX: number; clientY: number }): {
+		x: number;
+		y: number;
+	} {
+		return {
+			x: event.clientX - stageRect.left,
+			y: event.clientY - stageRect.top,
+		};
+	}
+
+	/** Ruler band under the pointer, or null when rulers are off/outside. */
+	function rulerZoneAt(event: PointerEvent): "top" | "left" | null {
+		if (!editor.showRulers || stageRect.width <= 0 || stageRect.height <= 0) {
+			return null;
+		}
+		const local = stageLocalPoint(event);
+		if (
+			local.x < 0 ||
+			local.y < 0 ||
+			local.x > stageRect.width ||
+			local.y > stageRect.height
+		) {
+			return null;
+		}
+		const inTop = local.y < RULER_SIZE;
+		const inLeft = local.x < RULER_SIZE;
+		if (inTop && inLeft) return null;
+		return inTop ? "top" : inLeft ? "left" : null;
+	}
+
+	/** Document coordinate under the pointer along a ruler band. */
+	function rulerCoordinateAt(
+		orientation: GuideOrientation,
+		event: PointerEvent,
+	): number {
+		const local = stageLocalPoint(event);
+		const scale = editor.effectiveZoom;
+		if (scale <= 0) return 0;
+		if (orientation === "vertical") {
+			const originX = stageRect.width / 2 + editor.panX - canvasWidth / 2;
+			return (local.x - originX) / scale;
+		}
+		const originY = stageRect.height / 2 + editor.panY - canvasHeight / 2;
+		return (local.y - originY) / scale;
+	}
+
+	function guideAtEvent(event: PointerEvent): Guide | null {
+		if (!editor.showRulers) return null;
+		const local = pointerToLocalCanvas(event);
+		const scale = editor.effectiveZoom;
+		if (!local || scale <= 0) return null;
+
+		let best: Guide | null = null;
+		let bestDistance = GUIDE_HIT_TOLERANCE;
+		for (const guide of editor.guides) {
+			// The dragged guide is rendered from its drag preview instead.
+			if (guideDrag?.id === guide.id) continue;
+			const distance =
+				guide.orientation === "vertical"
+					? Math.abs(local.x - guide.position * scale)
+					: Math.abs(local.y - guide.position * scale);
+			if (distance < bestDistance) {
+				best = guide;
+				bestDistance = distance;
+			}
+		}
+		return best;
+	}
+
+	function updateGuideReadout(
+		event: PointerEvent,
+		orientation: GuideOrientation,
+		position: number,
+	): void {
+		if (!Number.isFinite(position)) {
+			rulerReadout = null;
+			return;
+		}
+		const local = stageLocalPoint(event);
+		const snapped = snapGuidePosition(position);
+		const value = Number.isInteger(snapped) ? String(snapped) : snapped.toFixed(1);
+		rulerReadout = {
+			text: `${orientation === "vertical" ? "x" : "y"} ${value}`,
+			x: Math.max(4, Math.min(stageRect.width - 48, local.x + 14)),
+			y: Math.max(4, Math.min(stageRect.height - 26, local.y + 14)),
+		};
+	}
+
+	function beginGuideInteraction(
+		event: PointerEvent,
+		target: HTMLElement | undefined,
+	): boolean {
+		if (!editor.showRulers || event.button !== 0) return false;
+
+		const zone = rulerZoneAt(event);
+		if (zone) {
+			const orientation: GuideOrientation =
+				zone === "top" ? "vertical" : "horizontal";
+			const position = snapGuidePosition(
+				rulerCoordinateAt(orientation, event),
+			);
+			guideDrag = { id: null, orientation, position };
+			hoveringRuler = zone;
+			hoveringGuide = null;
+			updateGuideReadout(event, orientation, position);
+			event.preventDefault();
+			capturePointer(event, target);
+			return true;
+		}
+
+		const guide = guideAtEvent(event);
+		if (!guide) return false;
+		guideDrag = {
+			id: guide.id,
+			orientation: guide.orientation,
+			position: guide.position,
+		};
+		hoveringRuler = null;
+		hoveringGuide = guide.orientation;
+		updateGuideReadout(event, guide.orientation, guide.position);
+		event.preventDefault();
+		capturePointer(event, target);
+		return true;
+	}
+
+	function updateGuideDrag(event: PointerEvent): void {
+		if (!guideDrag) return;
+		const point = documentPointFromEvent(event);
+		if (!point) return;
+		const raw = guideDrag.orientation === "vertical" ? point.x : point.y;
+		guideDrag = {
+			...guideDrag,
+			position: snapGuidePosition(raw),
+		};
+		updateGuideReadout(event, guideDrag.orientation, guideDrag.position);
+	}
+
+	/**
+	 * Commits a dragged guide. Dropping outside the canvas removes an existing
+	 * guide (or discards a new one), so guides can be deleted by dragging them
+	 * off the canvas.
+	 */
+	function finishGuideDrag(
+		event: PointerEvent,
+		target: HTMLElement | undefined,
+	): void {
+		if (!guideDrag) {
+			releasePointer(event, target);
+			return;
+		}
+		const drag = guideDrag;
+		guideDrag = null;
+		rulerReadout = null;
+		hoveringGuide = null;
+		hoveringRuler = null;
+		const inBounds = isGuidePositionInBounds(
+			drag.orientation,
+			drag.position,
+			editor.doc.width,
+			editor.doc.height,
+		);
+		if (drag.id) {
+			if (inBounds) editor.setGuidePosition(drag.id, drag.position);
+			else editor.removeGuide(drag.id);
+		} else if (inBounds) {
+			editor.addGuide(drag.orientation, drag.position);
+		}
+		releasePointer(event, target);
+	}
+
+	/** Updates ruler/guide hover state and the measurement badge. */
+	function updateGuideHover(event: PointerEvent): void {
+		if (!editor.showRulers) {
+			hoveringGuide = null;
+			hoveringRuler = null;
+			rulerReadout = null;
+			return;
+		}
+
+		const zone = rulerZoneAt(event);
+		if (zone) {
+			hoveringRuler = zone;
+			hoveringGuide = null;
+			const orientation: GuideOrientation =
+				zone === "top" ? "vertical" : "horizontal";
+			updateGuideReadout(
+				event,
+				orientation,
+				rulerCoordinateAt(orientation, event),
+			);
+			return;
+		}
+
+		hoveringRuler = null;
+		const guide = guideAtEvent(event);
+		hoveringGuide = guide?.orientation ?? null;
+		if (guide) updateGuideReadout(event, guide.orientation, guide.position);
+		else rulerReadout = null;
+	}
+
+	function clearGuideHover(): void {
+		hoveringGuide = null;
+		hoveringRuler = null;
+		rulerReadout = null;
 	}
 
 	function captureStrokeInk(tool: ToolId): void {
@@ -2279,9 +2566,19 @@
 		if (!mirrorCanvas || !stage) return;
 		const axes = editor.mirrorAxes;
 		const radial = editor.radialSymmetry;
+		const guides = editor.showRulers ? editor.guides : [];
+		const draft = editor.showRulers ? guideDrag : null;
 		// The common case (no guides) must not touch the full-stage canvas
 		// while panning or zooming.
-		if (axes.length === 0 && !radial && !mirrorCanvasHasContent) return;
+		if (
+			axes.length === 0 &&
+			!radial &&
+			guides.length === 0 &&
+			!draft &&
+			!mirrorCanvasHasContent
+		) {
+			return;
+		}
 
 		const width = Math.max(1, Math.round(stageRect.width));
 		const height = Math.max(1, Math.round(stageRect.height));
@@ -2298,7 +2595,7 @@
 		const context = mirrorCanvas.getContext("2d");
 		if (!context) return;
 
-		if (axes.length === 0 && !radial) {
+		if (axes.length === 0 && !radial && guides.length === 0 && !draft) {
 			context.setTransform(1, 0, 0, 1, 0, 0);
 			context.clearRect(0, 0, bufferWidth, bufferHeight);
 			mirrorCanvasHasContent = false;
@@ -2343,6 +2640,37 @@
 			context.stroke();
 		}
 
+		if (guides.length > 0 || draft) {
+			context.beginPath();
+			const traceGuide = (orientation: GuideOrientation, position: number) => {
+				const offset = position * scale;
+				if (orientation === "vertical") {
+					context.moveTo(offset, -span);
+					context.lineTo(offset, span);
+				} else {
+					context.moveTo(-span, offset);
+					context.lineTo(span, offset);
+				}
+			};
+			for (const guide of guides) {
+				if (draft?.id === guide.id) continue;
+				traceGuide(guide.orientation, guide.position);
+			}
+			if (
+				draft &&
+				isGuidePositionInBounds(
+					draft.orientation,
+					draft.position,
+					editor.doc.width,
+					editor.doc.height,
+				)
+			) {
+				traceGuide(draft.orientation, draft.position);
+			}
+			context.strokeStyle = GUIDE_COLOR;
+			context.stroke();
+		}
+
 		if (radial) {
 			const radialX = radial.centerX * scale;
 			const radialY = radial.centerY * scale;
@@ -2374,6 +2702,130 @@
 		mirrorCanvasHasContent = true;
 	}
 
+	/** Rounds a screen-spacing target to a friendly 1/2/5 × 10ⁿ step. */
+	function niceRulerStep(target: number): number {
+		const safe = Math.max(0.5, target);
+		const exponent = Math.floor(Math.log10(safe));
+		const base = Math.pow(10, exponent);
+		const fraction = safe / base;
+		const nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10;
+		return Math.max(0.5, nice * base);
+	}
+
+	/** Draws the top and left ruler bands in screen space. */
+	function drawRulers(): void {
+		if (!rulerCanvas) return;
+		const width = Math.max(1, Math.round(stageRect.width));
+		const height = Math.max(1, Math.round(stageRect.height));
+		const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+		const bufferWidth = Math.round(width * dpr);
+		const bufferHeight = Math.round(height * dpr);
+
+		if (rulerCanvas.width !== bufferWidth || rulerCanvas.height !== bufferHeight) {
+			rulerCanvas.width = bufferWidth;
+			rulerCanvas.height = bufferHeight;
+			rulerCanvasHasContent = false;
+		}
+
+		const context = rulerCanvas.getContext("2d");
+		if (!context) return;
+
+		context.setTransform(1, 0, 0, 1, 0, 0);
+		context.clearRect(0, 0, bufferWidth, bufferHeight);
+
+		if (!editor.showRulers) {
+			rulerCanvasHasContent = false;
+			return;
+		}
+
+		context.setTransform(dpr, 0, 0, dpr, 0, 0);
+		const dark = editor.theme === "dark";
+		const bandColor = dark
+			? "rgba(24, 24, 27, 0.94)"
+			: "rgba(250, 250, 250, 0.95)";
+		const borderColor = dark
+			? "rgba(255, 255, 255, 0.14)"
+			: "rgba(0, 0, 0, 0.14)";
+		const tickColor = dark
+			? "rgba(161, 161, 170, 0.7)"
+			: "rgba(82, 82, 91, 0.65)";
+		const labelColor = dark
+			? "rgba(228, 228, 231, 0.82)"
+			: "rgba(39, 39, 42, 0.78)";
+
+		context.fillStyle = bandColor;
+		context.fillRect(0, 0, width, RULER_SIZE);
+		context.fillRect(0, 0, RULER_SIZE, height);
+
+		context.fillStyle = borderColor;
+		context.fillRect(0, RULER_SIZE - 1, width, 1);
+		context.fillRect(RULER_SIZE - 1, 0, 1, height);
+
+		const scale = editor.effectiveZoom;
+		if (scale <= 0) {
+			rulerCanvasHasContent = true;
+			return;
+		}
+		const originX = width / 2 + editor.panX - canvasWidth / 2;
+		const originY = height / 2 + editor.panY - canvasHeight / 2;
+		const major = niceRulerStep(64 / scale);
+		const minor = major / 2;
+
+		context.font = "8px ui-monospace, SFMono-Regular, Menlo, monospace";
+		context.textBaseline = "top";
+		context.textAlign = "left";
+
+		// Horizontal ruler: document X ticks along the top band.
+		const minX = (RULER_SIZE - 1 - originX) / scale;
+		const maxX = (width - originX) / scale;
+		const startX = Math.ceil(minX / minor) * minor;
+		const countX = Math.min(20_000, Math.ceil((maxX - startX) / minor) + 1);
+		for (let index = 0; index < countX; index++) {
+			const value = startX + index * minor;
+			const x = originX + value * scale;
+			if (x < RULER_SIZE - 1 || x > width) continue;
+			const isMajor = Math.abs(value / major - Math.round(value / major)) < 1e-6;
+			const tick = isMajor ? 7 : 4;
+			context.strokeStyle = tickColor;
+			context.beginPath();
+			context.moveTo(x, RULER_SIZE - 1 - tick);
+			context.lineTo(x, RULER_SIZE - 1);
+			context.stroke();
+			if (isMajor) {
+				context.fillStyle = labelColor;
+				context.fillText(
+					String(Number(value.toFixed(1))),
+					x + 3,
+					2,
+				);
+			}
+		}
+
+		// Vertical ruler: document Y ticks along the left band.
+		const minY = (RULER_SIZE - 1 - originY) / scale;
+		const maxY = (height - originY) / scale;
+		const startY = Math.ceil(minY / minor) * minor;
+		const countY = Math.min(20_000, Math.ceil((maxY - startY) / minor) + 1);
+		for (let index = 0; index < countY; index++) {
+			const value = startY + index * minor;
+			const y = originY + value * scale;
+			if (y < RULER_SIZE - 1 || y > height) continue;
+			const isMajor = Math.abs(value / major - Math.round(value / major)) < 1e-6;
+			const tick = isMajor ? 7 : 4;
+			context.strokeStyle = tickColor;
+			context.beginPath();
+			context.moveTo(RULER_SIZE - 1 - tick, y);
+			context.lineTo(RULER_SIZE - 1, y);
+			context.stroke();
+			if (isMajor) {
+				context.fillStyle = labelColor;
+				context.fillText(String(Number(value.toFixed(1))), 2, y + 1);
+			}
+		}
+
+		rulerCanvasHasContent = true;
+	}
+
 	function handlePointerDown(event: PointerEvent): void {
 		blurActiveInput();
 		const tool = editor.toolForButton(event.button === 2 ? 2 : 0);
@@ -2383,11 +2835,17 @@
 		// multi-phase state cannot leak into the new stroke.
 		if (tool !== "curve" && curvePhase !== "idle") finishCurve();
 
+		if (beginGuideInteraction(event, canvas)) {
+			if (curvePhase !== "idle") finishCurve();
+			return;
+		}
+
 		if (event.button === 1) {
 			event.preventDefault();
 			hoveringMirror = null;
 			hoveringRadialCenter = false;
 			hoveringReference = false;
+			clearGuideHover();
 			if (!drawing && !movingSelection && !selecting && !lassoDragging) {
 				startPan(event);
 			}
@@ -2674,6 +3132,11 @@
 			return;
 		}
 
+		if (guideDrag) {
+			updateGuideDrag(event);
+			return;
+		}
+
 		if (draggingRadialCenter) {
 			updateRadialCenterDrag(event);
 			return;
@@ -2691,6 +3154,7 @@
 		}
 
 		if (!panning && !movingSelection && !selecting && !lassoDragging && !drawing) {
+			updateGuideHover(event);
 			hoveringReference = referenceAtEvent(event) !== null;
 			hoveringRadialCenter = radialCenterAtEvent(event);
 			hoveringMirror = mirrorAtEvent(event)?.kind ?? null;
@@ -2828,6 +3292,11 @@
 	}
 
 	function handlePointerUp(event: PointerEvent): void {
+		if (guideDrag) {
+			finishGuideDrag(event, canvas);
+			return;
+		}
+
 		if (draggingReference) {
 			finishReferenceDrag(event, canvas);
 			return;
@@ -2924,7 +3393,15 @@
 
 	function handlePointerLeave(): void {
 		pointerScreen = null;
-		if (drawing || selecting || lassoDragging || movingSelection || panning || transformActive) {
+		if (
+			drawing ||
+			selecting ||
+			lassoDragging ||
+			movingSelection ||
+			panning ||
+			transformActive ||
+			guideDrag
+		) {
 			return;
 		}
 		setCursor(null);
@@ -2933,12 +3410,18 @@
 		hoveringReference = false;
 		hoveredHandle = null;
 		hoveringSelection = false;
+		clearGuideHover();
 		if (editor.tool === "lasso") lassoHover = null;
 	}
 
 	function handleStagePointerDown(event: PointerEvent): void {
 		if (event.button !== 0 || event.target === canvas) return;
 		blurActiveInput();
+
+		if (beginGuideInteraction(event, stage)) {
+			if (curvePhase !== "idle") finishCurve();
+			return;
+		}
 
 		const reference = referenceAtEvent(event);
 		if (reference) {
@@ -2968,6 +3451,11 @@
 	function handleStagePointerMove(event: PointerEvent): void {
 		if (event.target === canvas) return;
 
+		if (guideDrag) {
+			updateGuideDrag(event);
+			return;
+		}
+
 		if (draggingReference) {
 			updateReferenceDrag(event);
 			return;
@@ -2984,6 +3472,7 @@
 		}
 
 		if (panning || movingSelection || selecting || lassoDragging || drawing) return;
+		updateGuideHover(event);
 		hoveringReference = referenceAtEvent(event) !== null;
 		hoveringRadialCenter = radialCenterAtEvent(event);
 		hoveringMirror = mirrorAtEvent(event)?.kind ?? null;
@@ -2991,6 +3480,10 @@
 
 	function handleStagePointerUp(event: PointerEvent): void {
 		if (event.target === canvas) return;
+		if (guideDrag) {
+			finishGuideDrag(event, stage);
+			return;
+		}
 		if (draggingReference) {
 			finishReferenceDrag(event, stage);
 			return;
@@ -3006,10 +3499,11 @@
 	}
 
 	function handleStagePointerLeave(): void {
-		if (draggingReference || draggingMirror || draggingRadialCenter) return;
+		if (draggingReference || draggingMirror || draggingRadialCenter || guideDrag) return;
 		hoveringReference = false;
 		hoveringMirror = null;
 		hoveringRadialCenter = false;
+		clearGuideHover();
 	}
 
 	function handleWindowKeydown(event: KeyboardEvent): void {
@@ -3156,6 +3650,23 @@
 			class="pointer-events-none absolute inset-0 h-full w-full"
 			aria-hidden="true"
 		></canvas>
+
+		<canvas
+			bind:this={rulerCanvas}
+			class="pointer-events-none absolute inset-0 h-full w-full"
+			aria-hidden="true"
+		></canvas>
+
+		{#if editor.showRulers && rulerReadout}
+			<div
+				class="pointer-events-none absolute z-30 rounded-md border bg-background/95 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-foreground shadow-sm backdrop-blur"
+				style:left={`${rulerReadout.x}px`}
+				style:top={`${rulerReadout.y}px`}
+				aria-hidden="true"
+			>
+				{rulerReadout.text}
+			</div>
+		{/if}
 	</div>
 
 	<Preview />
