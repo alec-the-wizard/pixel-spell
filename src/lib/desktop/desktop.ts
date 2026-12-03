@@ -9,6 +9,7 @@ export interface DesktopMenuState {
 	showGrid: boolean;
 	showPixelGrid: boolean;
 	showRulers: boolean;
+	showMouseGuides: boolean;
 	showPreview: boolean;
 	showBrushPreview: boolean;
 	showReferenceBoard: boolean;

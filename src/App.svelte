@@ -338,6 +338,12 @@
 	});
 
 	$effect(() => {
+		// Pointer-following crosshair guides are an independent view option.
+		editor.showMouseGuides;
+		editor.persistMouseGuideSettings();
+	});
+
+	$effect(() => {
 		// Capture a recovery snapshot shortly after drawing pauses. The interval
 		// in onMount covers longer, continuous editing sessions.
 		editor.revision;
@@ -365,6 +371,7 @@
 			showGrid: editor.showGrid,
 			showPixelGrid: editor.showPixelGrid,
 			showRulers: editor.showRulers,
+			showMouseGuides: editor.showMouseGuides,
 			showPreview: editor.showPreview,
 			showBrushPreview: editor.showBrushPreview,
 			showReferenceBoard: editor.showReferenceBoard,

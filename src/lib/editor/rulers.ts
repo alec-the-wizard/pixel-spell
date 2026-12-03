@@ -1,9 +1,10 @@
 /**
- * Workspace ruler preferences and project-level ruler guide helpers.
+ * Workspace guide preferences and project-level ruler guide helpers.
  *
- * Rulers are a workspace view preference (disabled by default), while guides
- * belong to the document and survive save/open and project switches. Guide
- * positions use document pixel coordinates and may sit on half pixels.
+ * Rulers and mouse guides are workspace view preferences (both disabled by
+ * default), while ruler guides belong to the document and survive save/open
+ * and project switches. Guide positions use document pixel coordinates and may
+ * sit on half pixels.
  */
 
 import { uid } from "./doc.js";
@@ -21,12 +22,23 @@ export const MAX_GUIDES = 256;
 export const RULER_STORAGE_KEY = "pixel-spell-rulers";
 /** Purple guide stroke, matching the mirror guide dash pattern. */
 export const GUIDE_COLOR = "rgba(168, 85, 247, 0.95)";
+/** Green crosshair lines that follow the pointer. */
+export const MOUSE_GUIDE_COLOR = "rgba(34, 197, 94, 0.95)";
+export const MOUSE_GUIDE_STORAGE_KEY = "pixel-spell-mouse-guides";
 
 export interface RulerSettings {
 	enabled: boolean;
 }
 
 export const DEFAULT_RULER_SETTINGS: RulerSettings = {
+	enabled: false,
+};
+
+export interface MouseGuideSettings {
+	enabled: boolean;
+}
+
+export const DEFAULT_MOUSE_GUIDE_SETTINGS: MouseGuideSettings = {
 	enabled: false,
 };
 
@@ -87,6 +99,40 @@ export function loadRulerSettings(): RulerSettings {
 export function saveRulerSettings(settings: RulerSettings): void {
 	try {
 		localStorage.setItem(RULER_STORAGE_KEY, JSON.stringify(settings));
+	} catch {
+		// Storage can be unavailable in private browsing contexts.
+	}
+}
+
+/** Coerces an unknown value to a valid mouse guide preference object. */
+export function normalizeMouseGuideSettings(value: unknown): MouseGuideSettings {
+	const source =
+		value && typeof value === "object"
+			? (value as Partial<Record<keyof MouseGuideSettings, unknown>>)
+			: {};
+	return {
+		enabled:
+			typeof source.enabled === "boolean"
+				? source.enabled
+				: DEFAULT_MOUSE_GUIDE_SETTINGS.enabled,
+	};
+}
+
+/** Reads the workspace mouse guide preference from local storage. */
+export function loadMouseGuideSettings(): MouseGuideSettings {
+	try {
+		const raw = localStorage.getItem(MOUSE_GUIDE_STORAGE_KEY);
+		if (!raw) return { ...DEFAULT_MOUSE_GUIDE_SETTINGS };
+		return normalizeMouseGuideSettings(JSON.parse(raw));
+	} catch {
+		return { ...DEFAULT_MOUSE_GUIDE_SETTINGS };
+	}
+}
+
+/** Persists the workspace mouse guide preference. Storage failures are non-fatal. */
+export function saveMouseGuideSettings(settings: MouseGuideSettings): void {
+	try {
+		localStorage.setItem(MOUSE_GUIDE_STORAGE_KEY, JSON.stringify(settings));
 	} catch {
 		// Storage can be unavailable in private browsing contexts.
 	}

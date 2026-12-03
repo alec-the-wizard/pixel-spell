@@ -9,6 +9,7 @@ export interface DesktopMenuState {
 	showGrid: boolean;
 	showPixelGrid: boolean;
 	showRulers: boolean;
+	showMouseGuides: boolean;
 	showPreview: boolean;
 	showBrushPreview: boolean;
 	showReferenceBoard: boolean;
@@ -63,6 +64,7 @@ export const DEFAULT_MENU_STATE: DesktopMenuState = {
 	showGrid: false,
 	showPixelGrid: false,
 	showRulers: false,
+	showMouseGuides: false,
 	showPreview: false,
 	showBrushPreview: true,
 	showReferenceBoard: false,

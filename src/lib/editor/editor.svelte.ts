@@ -60,7 +60,9 @@ import {
 	MAX_GUIDES,
 	guideLimit,
 	isGuidePositionInBounds,
+	loadMouseGuideSettings,
 	loadRulerSettings,
+	saveMouseGuideSettings,
 	saveRulerSettings,
 	snapGuidePosition,
 } from "./rulers.js";
@@ -275,6 +277,7 @@ function readDesktopAutosave(): boolean {
 
 const initialGrid = loadGridSettings();
 const initialRulers = loadRulerSettings();
+const initialMouseGuides = loadMouseGuideSettings();
 
 interface CelPatch {
 	layerId: string;
@@ -513,6 +516,8 @@ export class EditorState {
 	gridSettingsOpen = $state(false);
 	/** Rulers and their guides are a workspace view preference, off by default. */
 	showRulers = $state(initialRulers.enabled);
+	/** Crosshair guides that follow the pointer, off by default. */
+	showMouseGuides = $state(initialMouseGuides.enabled);
 	showPreview = $state(false);
 	/** Preview window converts its copy to 8-bit grayscale without touching cels. */
 	previewGrayscale = $state(false);
@@ -1717,6 +1722,10 @@ export class EditorState {
 
 	persistRulerSettings(): void {
 		saveRulerSettings({ enabled: this.showRulers });
+	}
+
+	persistMouseGuideSettings(): void {
+		saveMouseGuideSettings({ enabled: this.showMouseGuides });
 	}
 
 	setPrimaryColor(hex: string): void {

@@ -10,6 +10,7 @@
 	import Contrast from "@lucide/svelte/icons/contrast";
 	import Copy from "@lucide/svelte/icons/copy";
 	import Crop from "@lucide/svelte/icons/crop";
+	import Crosshair from "@lucide/svelte/icons/crosshair";
 	import Eraser from "@lucide/svelte/icons/eraser";
 	import Expand from "@lucide/svelte/icons/expand";
 	import FileDown from "@lucide/svelte/icons/file-down";
@@ -450,6 +451,10 @@
 				<DropdownMenu.CheckboxItem bind:checked={editor.showRulers}>
 					<Ruler class="size-4" />
 					Show rulers
+				</DropdownMenu.CheckboxItem>
+				<DropdownMenu.CheckboxItem bind:checked={editor.showMouseGuides}>
+					<Crosshair class="size-4" />
+					Show mouse guides
 				</DropdownMenu.CheckboxItem>
 				<DropdownMenu.Item onSelect={onGridSettings}>
 					<Settings2 class="size-4" />

@@ -47,6 +47,7 @@
 	import {
 		GUIDE_COLOR,
 		GUIDE_HIT_TOLERANCE,
+		MOUSE_GUIDE_COLOR,
 		RULER_SIZE,
 		isGuidePositionInBounds,
 		snapGuidePosition,
@@ -143,6 +144,8 @@
 	let wheelAccumulator = 0;
 	/** Raw pointer position in stage-local screen pixels, for the floating tool icon. */
 	let pointerScreen = $state<{ x: number; y: number } | null>(null);
+	/** Snapped document point under the pointer, for the green mouse guides. */
+	let mouseGuidePoint = $state<Point | null>(null);
 
 	let selecting = false;
 	let selectStart: Point | null = null;
@@ -709,6 +712,7 @@
 		const radial = editor.radialSymmetry;
 		const guides = editor.showRulers ? editor.guides : [];
 		const drag = editor.showRulers ? guideDrag : null;
+		const mouse = editor.showMouseGuides ? mouseGuidePoint : null;
 		zoom;
 		canvasWidth;
 		canvasHeight;
@@ -717,6 +721,7 @@
 			!radial &&
 			guides.length === 0 &&
 			!drag &&
+			!mouse &&
 			!mirrorCanvasHasContent
 		) {
 			return;
@@ -747,6 +752,10 @@
 			hoveringRuler = null;
 			rulerReadout = null;
 		}
+	});
+
+	$effect(() => {
+		if (!editor.showMouseGuides) mouseGuidePoint = null;
 	});
 
 	$effect(() => {
@@ -790,6 +799,7 @@
 		hoveringGuide = null;
 		hoveringRuler = null;
 		rulerReadout = null;
+		mouseGuidePoint = null;
 		selecting = false;
 		pointerScreen = null;
 	});
@@ -861,6 +871,36 @@
 		const scale = editor.effectiveZoom;
 		if (!local || scale <= 0) return null;
 		return { x: local.x / scale, y: local.y / scale };
+	}
+
+	/** Tracks the snapped document point used by the green mouse guides. */
+	function updateMouseGuidePointer(event: {
+		clientX: number;
+		clientY: number;
+	}): void {
+		if (!editor.showMouseGuides) {
+			mouseGuidePoint = null;
+			return;
+		}
+		const local = stageLocalPoint(event);
+		if (
+			stageRect.width <= 0 ||
+			stageRect.height <= 0 ||
+			local.x < 0 ||
+			local.y < 0 ||
+			local.x > stageRect.width ||
+			local.y > stageRect.height
+		) {
+			mouseGuidePoint = null;
+			return;
+		}
+		const point = documentPointFromEvent(event);
+		mouseGuidePoint = point
+			? {
+					x: snapGuidePosition(point.x),
+					y: snapGuidePosition(point.y),
+				}
+			: null;
 	}
 
 	/** Board references are draggable only while selected and unlocked. */
@@ -2568,6 +2608,7 @@
 		const radial = editor.radialSymmetry;
 		const guides = editor.showRulers ? editor.guides : [];
 		const draft = editor.showRulers ? guideDrag : null;
+		const mouse = editor.showMouseGuides ? mouseGuidePoint : null;
 		// The common case (no guides) must not touch the full-stage canvas
 		// while panning or zooming.
 		if (
@@ -2575,6 +2616,7 @@
 			!radial &&
 			guides.length === 0 &&
 			!draft &&
+			!mouse &&
 			!mirrorCanvasHasContent
 		) {
 			return;
@@ -2595,7 +2637,7 @@
 		const context = mirrorCanvas.getContext("2d");
 		if (!context) return;
 
-		if (axes.length === 0 && !radial && guides.length === 0 && !draft) {
+		if (axes.length === 0 && !radial && guides.length === 0 && !draft && !mouse) {
 			context.setTransform(1, 0, 0, 1, 0, 0);
 			context.clearRect(0, 0, bufferWidth, bufferHeight);
 			mirrorCanvasHasContent = false;
@@ -2668,6 +2710,18 @@
 				traceGuide(draft.orientation, draft.position);
 			}
 			context.strokeStyle = GUIDE_COLOR;
+			context.stroke();
+		}
+
+		if (mouse) {
+			const mouseX = mouse.x * scale;
+			const mouseY = mouse.y * scale;
+			context.beginPath();
+			context.moveTo(mouseX, -span);
+			context.lineTo(mouseX, span);
+			context.moveTo(-span, mouseY);
+			context.lineTo(span, mouseY);
+			context.strokeStyle = MOUSE_GUIDE_COLOR;
 			context.stroke();
 		}
 
@@ -3126,6 +3180,7 @@
 			x: event.clientX - stageRect.left,
 			y: event.clientY - stageRect.top,
 		};
+		updateMouseGuidePointer(event);
 
 		if (draggingReference) {
 			updateReferenceDrag(event);
@@ -3393,6 +3448,7 @@
 
 	function handlePointerLeave(): void {
 		pointerScreen = null;
+		mouseGuidePoint = null;
 		if (
 			drawing ||
 			selecting ||
@@ -3451,6 +3507,8 @@
 	function handleStagePointerMove(event: PointerEvent): void {
 		if (event.target === canvas) return;
 
+		updateMouseGuidePointer(event);
+
 		if (guideDrag) {
 			updateGuideDrag(event);
 			return;
@@ -3500,6 +3558,7 @@
 
 	function handleStagePointerLeave(): void {
 		if (draggingReference || draggingMirror || draggingRadialCenter || guideDrag) return;
+		mouseGuidePoint = null;
 		hoveringReference = false;
 		hoveringMirror = null;
 		hoveringRadialCenter = false;

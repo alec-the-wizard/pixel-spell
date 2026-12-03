@@ -311,6 +311,13 @@ const ACTION_COMMANDS: CommandDef[] = [
 		run: () => (editor.showRulers = !editor.showRulers),
 	},
 	{
+		id: "view.toggle-mouse-guides",
+		label: "Toggle mouse guides",
+		group: "View",
+		keywords: "crosshair pointer guides alignment follow",
+		run: () => (editor.showMouseGuides = !editor.showMouseGuides),
+	},
+	{
 		id: "view.grid-settings",
 		label: "Grid settings…",
 		group: "View",
