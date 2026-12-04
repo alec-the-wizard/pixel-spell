@@ -86,6 +86,18 @@ import {
 } from "../src/lib/editor/gradient-map.js";
 import { parseProject, serializeProject } from "../src/lib/editor/file.js";
 import {
+	autotileTileAt,
+	buildGodotTileset,
+	composeTilesetSheet,
+	createTilemapCel,
+	createTileset,
+	rasterizeTilemap,
+	tileCellAt,
+	tileCellOrigin,
+	tileGridSize,
+	geometryFor,
+} from "../src/lib/editor/tilemap.js";
+import {
 	LAYER_COLOR_PRESETS,
 	layerTint,
 	normalizeLayerColor,
@@ -636,6 +648,82 @@ function assertLayerGroups(): void {
 	}
 	if (restoredPlain!.cels[0]![1] !== packColor("#abcdef")) {
 		throw new Error("group round-trip plain pixel changed");
+	}
+
+	// Tilemap geometry and project round-trip.
+	const tileDoc = createDoc(32, 32);
+	const tileset = createTileset("Round tiles", 16, 16, "square");
+	tileset.tiles[0]!.pixels.fill(packColor("#ff8800"));
+	tileset.tiles[0]!.peering = 0b00001111;
+	const tileLayer = createLayer("Tilemap", 32, 32, 1);
+	tileLayer.isTilemap = true;
+	tileLayer.tilesetId = tileset.id;
+	tileLayer.continuous = true;
+	const tileGeometry = geometryFor(tileset);
+	const tileSize = tileGridSize(tileGeometry, 32, 32);
+	const grid = createTilemapCel(tileSize.cols, tileSize.rows);
+	grid.cells[0] = 0;
+	grid.cells[1] = 0;
+	grid.transforms = new Uint8Array(grid.cols * grid.rows);
+	grid.transforms[1] = 4;
+	tileLayer.tilemaps = [grid];
+	tileLayer.cels[0] = rasterizeTilemap(
+		tileLayer,
+		0,
+		tileset,
+		32,
+		32,
+	);
+	tileDoc.layers = [tileLayer];
+	tileDoc.tilesets = [tileset];
+	if (tileLayer.cels[0]![0] !== packColor("#ff8800")) {
+		throw new Error("tilemap rasterization lost the first tile");
+	}
+	if (tileLayer.cels[0]![16] !== packColor("#ff8800")) {
+		throw new Error("tilemap rasterization lost the second tile");
+	}
+	const isoTileset = createTileset("Iso", 16, 16, "isometric");
+	const isoOrigin = tileCellOrigin(geometryFor(isoTileset), 1, 1);
+	if (isoOrigin.x !== 24 || isoOrigin.y !== 8) {
+		throw new Error("isometric cell origin changed");
+	}
+	const isoCell = tileCellAt(geometryFor(isoTileset), isoOrigin.x, isoOrigin.y);
+	if (isoCell.col !== 1 || isoCell.row !== 1) {
+		throw new Error("isometric cell hit test changed");
+	}
+	const godot = buildGodotTileset(tileset, "res://round-tiles.png");
+	if (!godot.includes("tile_size = Vector2i(16, 16)")) {
+		throw new Error("Godot tileset export changed");
+	}
+	const sheet = composeTilesetSheet(tileset, 8, 0);
+	if (sheet.width !== 16 || sheet.height !== 16) {
+		throw new Error("tileset sheet size changed");
+	}
+	const tileBytes = serializeProject(tileDoc, palette, "tiles", 0, tileLayer.id);
+	const tileParsed = parseProject(tileBytes);
+	if (!tileParsed) throw new Error("tilemap round-trip parse failed");
+	const parsedTileLayer = tileParsed.doc.layers[0]!;
+	const parsedTileset = tileParsed.doc.tilesets?.[0];
+	if (!parsedTileLayer.isTilemap || !parsedTileset) {
+		throw new Error("tilemap round-trip lost the tileset or layer flag");
+	}
+	if (parsedTileLayer.tilemaps?.[0]?.cells[1] !== 0) {
+		throw new Error("tilemap round-trip lost a grid cell");
+	}
+	if (parsedTileLayer.tilemaps?.[0]?.transforms?.[1] !== 4) {
+		throw new Error("tilemap round-trip lost a transform");
+	}
+	if (parsedTileset.tiles[0]!.pixels[0] !== packColor("#ff8800")) {
+		throw new Error("tilemap round-trip lost tile pixels");
+	}
+	if (parsedTileset.tiles[0]!.peering !== 0b00001111) {
+		throw new Error("tilemap round-trip lost peering bits");
+	}
+	const autotileGrid = createTilemapCel(3, 3);
+	autotileGrid.cells[1] = 0;
+	const resolved = autotileTileAt(tileset, autotileGrid, 0, 1, 0);
+	if (resolved !== 0) {
+		throw new Error("autotile fallback changed");
 	}
 
 	// Group effects are non-destructive and run inner-group-first.

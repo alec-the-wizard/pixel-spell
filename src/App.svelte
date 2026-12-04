@@ -18,6 +18,12 @@
 	import OutlineDialog from "$lib/components/editor/OutlineDialog.svelte";
 	import RecoveryDialog from "$lib/components/editor/RecoveryDialog.svelte";
 	import TimelineDock from "$lib/components/editor/TimelineDock.svelte";
+	import TilesetDock from "$lib/components/editor/TilesetDock.svelte";
+	import TileEditorDialog from "$lib/components/editor/TileEditorDialog.svelte";
+	import TilePropertiesDialog from "$lib/components/editor/TilePropertiesDialog.svelte";
+	import TilesetExportDialog from "$lib/components/editor/TilesetExportDialog.svelte";
+	import TilesetImportDialog from "$lib/components/editor/TilesetImportDialog.svelte";
+	import ProjectPropertiesDialog from "$lib/components/editor/ProjectPropertiesDialog.svelte";
 	import CanvasStage from "$lib/components/editor/CanvasStage.svelte";
 	import LeftPanel from "$lib/components/editor/LeftPanel.svelte";
 	import MenuBar from "$lib/components/editor/MenuBar.svelte";
@@ -365,8 +371,8 @@
 		api.setMenuState({
 			canUndo: editor.canUndo,
 			canRedo: editor.canRedo,
-			hasSelection: editor.hasSelection,
-			hasClipboard: editor.hasClipboard,
+			hasSelection: editor.canCopySelection,
+			hasClipboard: editor.canPasteSelection,
 			colorMode: editor.colorMode,
 			showGrid: editor.showGrid,
 			showPixelGrid: editor.showPixelGrid,
@@ -375,6 +381,8 @@
 			showPreview: editor.showPreview,
 			showBrushPreview: editor.showBrushPreview,
 			showReferenceBoard: editor.showReferenceBoard,
+			showTimeline: editor.showTimeline,
+			showTileset: editor.showTileset,
 			doubleTool: editor.doubleToolEnabled,
 			playing: editor.playing,
 			desktopAutosave: editor.desktopAutosave,
@@ -435,7 +443,7 @@
 		}
 
 		// No image on the OS clipboard, so paste the in-app selection instead.
-		if (editor.hasClipboard) {
+		if (editor.canPasteSelection) {
 			event.preventDefault();
 			editor.pasteSelection();
 		}
@@ -519,6 +527,7 @@
 			onAbout={() => (aboutOpen = true)}
 			onScaleCanvas={() => (scaleCanvasOpen = true)}
 			onResizeCanvas={() => (resizeCanvasOpen = true)}
+			onProjectProperties={() => (editor.projectPropertiesOpen = true)}
 			onGridSettings={() => (editor.gridSettingsOpen = true)}
 			onOutline={() => (editor.effectOutlineOpen = true)}
 			onDropShadow={() => (editor.effectDropShadowOpen = true)}
@@ -536,8 +545,17 @@
 
 			<main class="flex min-w-0 flex-1 flex-col">
 				<ProjectTabs onNew={() => (newDialogOpen = true)} />
-				<CanvasStage />
-				<TimelineDock />
+				<div class="flex min-h-0 min-w-0 flex-1">
+					<div class="flex min-h-0 min-w-0 flex-1 flex-col">
+						<CanvasStage />
+						{#if editor.showTimeline}
+							<TimelineDock />
+						{/if}
+					</div>
+					{#if editor.showTileset}
+						<TilesetDock />
+					{/if}
+				</div>
 			</main>
 		</div>
 	</div>
@@ -560,6 +578,11 @@
 	<GrayscaleDialog bind:open={editor.effectGrayscaleOpen} />
 	<CustomShaderDialog bind:open={editor.effectCustomShaderOpen} />
 	<HistoryDialog bind:open={editor.historyOpen} />
+	<ProjectPropertiesDialog bind:open={editor.projectPropertiesOpen} />
+	<TilePropertiesDialog bind:open={editor.tilePropertiesOpen} />
+	<TileEditorDialog bind:open={editor.tileEditorOpen} />
+	<TilesetImportDialog bind:open={editor.tilesetImportOpen} />
+	<TilesetExportDialog bind:open={editor.tilesetExportOpen} />
 	<RecoveryDialog
 		bind:open={recoveryOpen}
 		projects={recoveredProjects}

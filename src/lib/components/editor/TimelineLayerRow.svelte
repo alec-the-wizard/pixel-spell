@@ -186,6 +186,7 @@
 		if (mode !== "normal") parts.push(BLEND_MODE_LABELS[mode]);
 		if (layer.clipping) parts.push("Clipped");
 		if (isGroup) parts.push("Group");
+		if (layer.isTilemap) parts.push("Tilemap");
 		return parts.join(" · ");
 	}
 

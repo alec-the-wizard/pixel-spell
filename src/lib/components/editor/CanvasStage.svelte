@@ -45,6 +45,12 @@
 	import { drawPixels, drawScaled } from "$lib/editor/render.js";
 	import { drawGridOverlay, type GridSettings } from "$lib/editor/grid.js";
 	import {
+		isTilesetTool,
+		tileCellAt,
+		tileCellOrigin,
+		tileGridSize,
+	} from "$lib/editor/tilemap.js";
+	import {
 		GUIDE_COLOR,
 		GUIDE_HIT_TOLERANCE,
 		MOUSE_GUIDE_COLOR,
@@ -124,6 +130,18 @@
 	let gradientHistoryPushed = false;
 	let strokePath: Point[] = [];
 	let strokePixelPerfect = false;
+
+	/** Tilemap stroke state. Tiles are painted by grid cell, not per pixel. */
+	let tileDrawing = false;
+	let tileStrokeTool: ToolId = "tile-pencil";
+	let tileStrokeStart: { col: number; row: number } | null = null;
+	let tileStrokeLast: { col: number; row: number } | null = null;
+	let tileSelectStart: { col: number; row: number } | null = null;
+	let tileGridBackup: {
+		cells: Int32Array;
+		transforms: Uint8Array | null;
+	} | null = null;
+
 
 	let sprayTimer: ReturnType<typeof setInterval> | null = null;
 	let sprayAccumulator = 0;
@@ -243,12 +261,30 @@
 	let zoom = $derived(editor.effectiveZoom);
 	let canvasWidth = $derived(editor.doc.width * zoom);
 	let canvasHeight = $derived(editor.doc.height * zoom);
+	let tileCursor = $derived.by(() => {
+		const cursor = editor.cursor;
+		const geometry = editor.activeTileGeometry;
+		if (!cursor || !geometry || !editor.activeTilemapLayer) return null;
+		const cell = tileCellAt(geometry, cursor.x, cursor.y);
+		const origin = tileCellOrigin(geometry, cell.col, cell.row);
+		return {
+			left: origin.x * zoom,
+			top: origin.y * zoom,
+			width: geometry.tileWidth * zoom,
+			height: geometry.tileHeight * zoom,
+		};
+	});
 	let gridPresetValue = $derived(
 		editor.gridWidth === editor.gridHeight && GRID_SIZES.includes(editor.gridWidth)
 			? String(editor.gridWidth)
 			: "custom",
 	);
-	let isDrawable = $derived(editor.activeLayerDrawable);
+	let isDrawable = $derived(
+		editor.activeLayerDrawable && !editor.activeTilemapLayer,
+	);
+	let isTilemapDrawable = $derived(
+		editor.activeLayerDrawable && !!editor.activeTilemapLayer,
+	);
 
 	let brushPreviewMask = $derived(
 		usesBrush(editor.tool) && !(editor.tool === "shape" && editor.shapeFilled)
@@ -562,6 +598,66 @@
 			pixelColor:
 				styles.getPropertyValue("--pixel-grid-line").trim() || pixelFallback,
 		});
+
+		// Tilemap layers get a cell grid in the layer's own tileset geometry. It
+		// is presentation-only and follows the active layer, not pixel revision.
+		const geometry = editor.activeTileGeometry;
+		if (!editor.activeTilemapLayer || !geometry) return;
+		const size = tileGridSize(geometry, width, height);
+		if (size.cols * size.rows > 6000) return;
+		const primary =
+			styles.getPropertyValue("--primary").trim() ||
+			(theme === "dark" ? "rgba(255,255,255,0.55)" : "rgba(0,0,0,0.55)");
+		const scale = dpr * currentZoom;
+		context.save();
+		context.setTransform(scale, 0, 0, scale, 0, 0);
+		context.strokeStyle = primary;
+		context.globalAlpha = 0.45;
+		context.lineWidth = 1 / currentZoom;
+		context.beginPath();
+		for (let row = 0; row < size.rows; row++) {
+			for (let col = 0; col < size.cols; col++) {
+				const origin = tileCellOrigin(geometry, col, row);
+				if (
+					origin.x >= width + geometry.tileWidth ||
+					origin.y >= height + geometry.tileHeight ||
+					origin.x + geometry.tileWidth <= 0 ||
+					origin.y + geometry.tileHeight <= 0
+				) {
+					continue;
+				}
+				const w = geometry.tileWidth;
+				const h = geometry.tileHeight;
+				if (geometry.shape === "isometric") {
+					context.moveTo(origin.x + w / 2, origin.y);
+					context.lineTo(origin.x + w, origin.y + h / 2);
+					context.lineTo(origin.x + w / 2, origin.y + h);
+					context.lineTo(origin.x, origin.y + h / 2);
+					context.closePath();
+				} else if (geometry.shape === "hexagonal") {
+					if (geometry.hexOrientation === "flat") {
+						context.moveTo(origin.x + w / 4, origin.y);
+						context.lineTo(origin.x + (w * 3) / 4, origin.y);
+						context.lineTo(origin.x + w, origin.y + h / 2);
+						context.lineTo(origin.x + (w * 3) / 4, origin.y + h);
+						context.lineTo(origin.x + w / 4, origin.y + h);
+						context.lineTo(origin.x, origin.y + h / 2);
+					} else {
+						context.moveTo(origin.x + w / 2, origin.y);
+						context.lineTo(origin.x + w, origin.y + h / 4);
+						context.lineTo(origin.x + w, origin.y + (h * 3) / 4);
+						context.lineTo(origin.x + w / 2, origin.y + h);
+						context.lineTo(origin.x, origin.y + (h * 3) / 4);
+						context.lineTo(origin.x, origin.y + h / 4);
+					}
+					context.closePath();
+				} else {
+					context.rect(origin.x, origin.y, w, h);
+				}
+			}
+		}
+		context.stroke();
+		context.restore();
 	}
 
 	$effect(() => {
@@ -580,6 +676,10 @@
 		const height = editor.doc.height;
 		const currentZoom = zoom;
 		const theme = editor.theme;
+		editor.activeLayerId;
+		editor.activeTilesetId;
+		editor.activeLayer.tilesetId;
+		editor.revision;
 		if (!gridCanvas) return;
 		const id = requestAnimationFrame(() =>
 			drawGridLayer(settings, width, height, currentZoom, theme),
@@ -600,6 +700,10 @@
 		// Handles depend on the active tool and whether the layer is editable.
 		editor.tool;
 		editor.activeLayerDrawable;
+		editor.tileCellSelection;
+		editor.activeLayerId;
+		editor.activeTilesetId;
+		editor.structureRevision;
 
 		if (!overlayCanvas) return;
 		const id = requestAnimationFrame(() => {
@@ -613,6 +717,7 @@
 			const context = overlayCanvas.getContext("2d");
 			if (!context) return;
 			drawOverlay(context, selection, floating, lasso, hover, doc.width, doc.height);
+			drawTileSelectionOverlay(context);
 		});
 		return () => cancelAnimationFrame(id);
 	});
@@ -779,6 +884,7 @@
 		if (tool !== "lasso") resetLasso();
 		if (tool !== "curve" && curvePhase !== "idle") finishCurve();
 		if (transformActive && !isSelectionTool(tool)) finishSelectionTransform();
+		if (tileDrawing || tileSelectStart) finishTileGesture();
 		if (!isSelectionTool(tool)) {
 			hoveredHandle = null;
 			hoveringSelection = false;
@@ -810,6 +916,8 @@
 		stopSpray();
 		resetTransformState();
 		if (curvePhase !== "idle") finishCurve();
+		if (tileDrawing || tileSelectStart) finishTileGesture();
+		editor.clearTileCellSelection();
 	});
 
 	$effect(() => {
@@ -1715,6 +1823,158 @@
 		editor.setColorFromPacked(value, slot);
 	}
 
+	function tileCellFromPoint(
+		point: Point,
+	): { col: number; row: number } | null {
+		const layer = editor.activeTilemapLayer;
+		return layer ? editor.tileCellAtPoint(layer, point.x, point.y) : null;
+	}
+
+	function captureTileGridBackup(): void {
+		const grid = editor.activeTilemapGrid;
+		tileGridBackup = grid
+			? {
+					cells: new Int32Array(grid.cells),
+					transforms: grid.transforms
+						? new Uint8Array(grid.transforms)
+						: null,
+				}
+			: null;
+	}
+
+	function restoreTileGridBackup(): void {
+		const grid = editor.activeTilemapGrid;
+		const backup = tileGridBackup;
+		if (!grid || !backup) return;
+		grid.cells.set(backup.cells);
+		if (backup.transforms) {
+			if (!grid.transforms) {
+				grid.transforms = new Uint8Array(grid.cols * grid.rows);
+			}
+			grid.transforms.set(backup.transforms);
+		} else if (grid.transforms) {
+			grid.transforms.fill(0);
+		}
+	}
+
+	function paintTileCell(
+		cell: { col: number; row: number },
+		erase: boolean,
+	): boolean {
+		return erase
+			? editor.eraseTilemapCell(cell.col, cell.row)
+			: editor.paintTilemapCell(cell.col, cell.row);
+	}
+
+	function paintTileLine(
+		from: { col: number; row: number },
+		to: { col: number; row: number },
+		erase: boolean,
+	): boolean {
+		let changed = false;
+		plotLine(from.col, from.row, to.col, to.row, (x, y) => {
+			if (paintTileCell({ col: x, row: y }, erase)) changed = true;
+		});
+		return changed;
+	}
+
+	function paintTileRect(
+		from: { col: number; row: number },
+		to: { col: number; row: number },
+		erase: boolean,
+	): boolean {
+		let changed = false;
+		const startCol = Math.min(from.col, to.col);
+		const endCol = Math.max(from.col, to.col);
+		const startRow = Math.min(from.row, to.row);
+		const endRow = Math.max(from.row, to.row);
+		for (let row = startRow; row <= endRow; row++) {
+			for (let col = startCol; col <= endCol; col++) {
+				if (paintTileCell({ col, row }, erase)) changed = true;
+			}
+		}
+		return changed;
+	}
+
+	function beginTileGesture(
+		tool: ToolId,
+		point: Point,
+		event: PointerEvent,
+	): void {
+		const cell = tileCellFromPoint(point);
+		if (!cell) return;
+
+		if (tool === "tile-picker") {
+			const value = editor.tilemapTileAtCell(cell.col, cell.row);
+			if (value >= 0) editor.selectTile(value, "replace");
+			return;
+		}
+		if (tool === "tile-select") {
+			tileSelectStart = cell;
+			editor.selectTileCells(cell.col, cell.row, 1, 1);
+			return;
+		}
+		if (tool === "tile-fill") {
+			editor.pushHistory(TOOL_BY_ID[tool].label);
+			if (editor.fillTilemapCell(cell.col, cell.row)) {
+				editor.refreshActiveTilemap();
+			}
+			return;
+		}
+
+		tileDrawing = true;
+		tileStrokeTool = tool;
+		tileStrokeStart = cell;
+		tileStrokeLast = cell;
+		editor.pushHistory(TOOL_BY_ID[tool].label);
+
+		const erase = tool === "tile-eraser";
+		if (tool === "tile-line" || tool === "tile-rect") {
+			captureTileGridBackup();
+			if (paintTileCell(cell, erase)) editor.refreshActiveTilemap();
+			return;
+		}
+		if (paintTileCell(cell, erase)) editor.refreshActiveTilemap();
+	}
+
+	function updateTileGesture(point: Point): boolean {
+		const cell = tileCellFromPoint(point);
+		if (!cell) return false;
+		if (tileSelectStart) {
+			const start = tileSelectStart;
+			editor.selectTileCells(
+				Math.min(start.col, cell.col),
+				Math.min(start.row, cell.row),
+				Math.abs(cell.col - start.col) + 1,
+				Math.abs(cell.row - start.row) + 1,
+			);
+			return false;
+		}
+		if (!tileDrawing) return false;
+		const erase = tileStrokeTool === "tile-eraser";
+		let changed = false;
+		if (tileStrokeTool === "tile-line" && tileStrokeStart) {
+			restoreTileGridBackup();
+			changed = paintTileLine(tileStrokeStart, cell, erase);
+		} else if (tileStrokeTool === "tile-rect" && tileStrokeStart) {
+			restoreTileGridBackup();
+			changed = paintTileRect(tileStrokeStart, cell, erase);
+		} else if (tileStrokeLast) {
+			changed = paintTileLine(tileStrokeLast, cell, erase);
+		}
+		tileStrokeLast = cell;
+		if (changed) editor.refreshActiveTilemap();
+		return changed;
+	}
+
+	function finishTileGesture(): void {
+		tileDrawing = false;
+		tileStrokeStart = null;
+		tileStrokeLast = null;
+		tileSelectStart = null;
+		tileGridBackup = null;
+	}
+
 	function startPan(event: PointerEvent): void {
 		event.preventDefault();
 		panning = true;
@@ -2455,6 +2715,40 @@
 		context.stroke();
 	}
 
+	function drawTileSelectionOverlay(
+		context: CanvasRenderingContext2D,
+	): void {
+		const selection = editor.tileCellSelection;
+		const geometry = editor.activeTileGeometry;
+		if (!selection || !geometry) return;
+		const scaleX = context.canvas.width / editor.doc.width;
+		const scaleY = context.canvas.height / editor.doc.height;
+		const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+		const start = tileCellOrigin(geometry, selection.col, selection.row);
+		const end = tileCellOrigin(
+			geometry,
+			selection.col + selection.cols - 1,
+			selection.row + selection.rows - 1,
+		);
+		const x = start.x * scaleX;
+		const y = start.y * scaleY;
+		const right = (end.x + geometry.tileWidth) * scaleX;
+		const bottom = (end.y + geometry.tileHeight) * scaleY;
+		context.save();
+		context.setTransform(1, 0, 0, 1, 0, 0);
+		context.lineJoin = "miter";
+		context.beginPath();
+		context.rect(x, y, Math.max(1, right - x), Math.max(1, bottom - y));
+		context.lineWidth = Math.max(2, dpr * 1.5);
+		context.setLineDash([]);
+		context.strokeStyle = "rgba(0, 0, 0, 0.8)";
+		context.stroke();
+		context.setLineDash([4 * dpr, 4 * dpr]);
+		context.strokeStyle = "rgba(255, 255, 255, 0.95)";
+		context.stroke();
+		context.restore();
+	}
+
 	function drawOverlay(
 		context: CanvasRenderingContext2D,
 		selection: Uint8Array | null,
@@ -2948,6 +3242,19 @@
 			return;
 		}
 
+		if (isTilesetTool(tool)) {
+			if (event.button !== 0 && event.button !== 2) return;
+			if (!isTilemapDrawable) return;
+			const point = pixelFromEvent(event);
+			if (!point) return;
+			event.preventDefault();
+			editor.playing = false;
+			setCursor(point);
+			capturePointer(event);
+			beginTileGesture(tool, point, event);
+			return;
+		}
+
 		const secondary = event.button === 2;
 		if (event.button !== 0 && !secondary) return;
 		const point = pixelFromEvent(event);
@@ -3182,6 +3489,15 @@
 		};
 		updateMouseGuidePointer(event);
 
+		if (tileDrawing || tileSelectStart) {
+			const point = pixelFromEvent(event, true);
+			if (point) {
+				setCursor(point);
+				updateTileGesture(point);
+			}
+			return;
+		}
+
 		if (draggingReference) {
 			updateReferenceDrag(event);
 			return;
@@ -3347,6 +3663,13 @@
 	}
 
 	function handlePointerUp(event: PointerEvent): void {
+		if (tileDrawing || tileSelectStart) {
+			finishTileGesture();
+			releasePointer(event);
+			setCursor(pixelFromEvent(event));
+			return;
+		}
+
 		if (guideDrag) {
 			finishGuideDrag(event, canvas);
 			return;
@@ -3451,6 +3774,8 @@
 		mouseGuidePoint = null;
 		if (
 			drawing ||
+			tileDrawing ||
+			tileSelectStart ||
 			selecting ||
 			lassoDragging ||
 			movingSelection ||
@@ -3640,6 +3965,17 @@
 				style:height={`${canvasHeight}px`}
 				aria-hidden="true"
 			></canvas>
+
+			{#if editor.cursor && isTilemapDrawable && tileCursor && showBrushCursor}
+				<div
+					class="pointer-events-none absolute border-2 border-primary/80 shadow-[0_0_0_1px_rgba(0,0,0,0.55)]"
+					style:left={`${tileCursor.left}px`}
+					style:top={`${tileCursor.top}px`}
+					style:width={`${tileCursor.width}px`}
+					style:height={`${tileCursor.height}px`}
+					aria-hidden="true"
+				></div>
+			{/if}
 
 			{#if editor.cursor && isDrawable && showBrushCursor}
 				{#if areaToolRadius > 0}

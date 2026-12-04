@@ -151,9 +151,36 @@ import type {
 	RadialSymmetry,
 	ReferenceImage,
 	ShapeKind,
+	TileDef,
+	TileHexOrientation,
+	TilemapCel,
+	TileShape,
+	Tileset,
 	ToolId,
 	ViewportSize,
 } from "./types.js";
+import {
+	autotileTileAt,
+	chooseWeightedTile,
+	cloneTilemapCel,
+	cloneTileset,
+	createTileset,
+	createTilemapCel,
+	geometryFor,
+	isTilemapLayer,
+	isTilesetTool,
+	layerTileset,
+	reflowAutotileNeighbors,
+	rasterizeTilemap,
+	resampleTilemap,
+	tileCellAt,
+	tileGridSize,
+	tilemapCellIndex,
+	tilemapTileAt,
+	tilesetById,
+	tilesetUsage,
+	type TileGeometry,
+} from "./tilemap.js";
 
 /** Default number of undo steps kept per project. Workspace-configurable. */
 export const DEFAULT_HISTORY_LIMIT = 80;
@@ -188,6 +215,26 @@ function saveHistoryLimit(value: number): void {
 	}
 }
 
+const SHOW_TILESET_KEY = "pixel-spell-show-tileset";
+const SHOW_TIMELINE_KEY = "pixel-spell-show-timeline";
+
+function loadPanelFlag(key: string, fallback: boolean): boolean {
+	try {
+		const raw = localStorage.getItem(key);
+		return raw === null ? fallback : raw === "true";
+	} catch {
+		return fallback;
+	}
+}
+
+function savePanelFlag(key: string, value: boolean): void {
+	try {
+		localStorage.setItem(key, String(value));
+	} catch {
+		// Storage can be unavailable in private browsing contexts.
+	}
+}
+
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 64;
 /** Zoom limits for the floating preview window. */
@@ -200,6 +247,12 @@ export const RADIAL_SYMMETRY_MAX = 16;
 
 const clamp = (value: number, min: number, max: number) =>
 	Math.max(min, Math.min(max, value));
+
+function fitTilePixels(pixels: Uint32Array, length: number): Uint32Array {
+	const target = new Uint32Array(Math.max(0, length));
+	target.set(pixels.subarray(0, Math.min(pixels.length, target.length)));
+	return target;
+}
 
 /**
  * Depth of every layer in the flat array, following `parentId` links. Group
@@ -327,6 +380,8 @@ interface ProjectSnapshot {
 	layerAnchorId: string | null;
 	frameSelection: string[];
 	frameAnchorId: string | null;
+	activeTilesetId: string;
+	tileSelection: number[];
 	zoom: number | null;
 	panX: number;
 	panY: number;
@@ -344,6 +399,7 @@ interface FrameClipboard {
 		duration?: number;
 		tag?: string;
 		cels: Map<string, Uint32Array>;
+		tilemaps: Map<string, TilemapCel>;
 	}[];
 }
 
@@ -492,6 +548,7 @@ export class EditorState {
 	selectionRevision = $state(0);
 	hasClipboard = $state(false);
 	hasFrameClipboard = $state(false);
+	hasTileCellClipboard = $state(false);
 	/** Temporary preview content that has not been written into a cel yet. */
 	floating = $state<FloatingSelection | null>(null);
 
@@ -524,6 +581,27 @@ export class EditorState {
 	/** Integer zoom applied only to the floating preview window. */
 	previewZoom = $state(1);
 	showReferenceBoard = $state(false);
+	/** Tileset panel visibility, disabled by default and persisted locally. */
+	showTileset = $state(loadPanelFlag(SHOW_TILESET_KEY, false));
+	/** Timeline visibility, enabled by default and persisted locally. */
+	showTimeline = $state(loadPanelFlag(SHOW_TIMELINE_KEY, true));
+	/** Tilemap workspace state (selection, transforms, autotiling). */
+	activeTilesetId = $state<string>("");
+	tileSelection = $state<number[]>([0]);
+	tileTransform = $state(0);
+	tileAutotile = $state(false);
+	tileCellSelection = $state<{
+		col: number;
+		row: number;
+		cols: number;
+		rows: number;
+	} | null>(null);
+	projectPropertiesOpen = $state(false);
+	tilePropertiesOpen = $state(false);
+	tileEditorOpen = $state(false);
+	tilesetImportOpen = $state(false);
+	tilesetExportOpen = $state(false);
+	tilesetExportFormat = $state<"png" | "godot" | "json">("png");
 	zoom = $state<number | null>(null);
 	/** Canvas center offset from the stage center, in screen pixels. */
 	panX = $state(0);
@@ -567,6 +645,12 @@ export class EditorState {
 	#states = new Map<string, ProjectSnapshot>();
 	#clipboard: SelectionClipboard | null = null;
 	#frameClipboard: FrameClipboard | null = null;
+	#tileCellClipboard: {
+		cols: number;
+		rows: number;
+		cells: Int32Array;
+		transforms: Uint8Array;
+	} | null = null;
 	#layerAnchorId: string | null = this.doc.layers[0].id;
 	#frameAnchorId: string | null = this.doc.frames[0]!.id;
 	#playbackSequence: number[] = [];
@@ -592,6 +676,8 @@ export class EditorState {
 			layerAnchorId: this.#layerAnchorId,
 			frameSelection: this.frameSelection,
 			frameAnchorId: this.#frameAnchorId,
+			activeTilesetId: "",
+			tileSelection: [0],
 			zoom: this.zoom,
 			panX: 0,
 			panY: 0,
@@ -626,6 +712,48 @@ export class EditorState {
 				(reference) => reference.id === this.activeReferenceId,
 			) ?? null
 		);
+	}
+
+	/** The active layer when it is a tilemap layer, otherwise null. */
+	get activeTilemapLayer(): Layer | null {
+		return isTilemapLayer(this.activeLayer) ? this.activeLayer : null;
+	}
+
+	/** Tileset shown in the tileset panel. Active tilemap layers win. */
+	get activeTileset(): Tileset | null {
+		const layer = this.activeTilemapLayer;
+		if (layer) {
+			const tileset = layerTileset(this.doc, layer);
+			if (tileset) return tileset;
+		}
+		return tilesetById(this.doc, this.activeTilesetId);
+	}
+
+	/** Grid geometry of the active tilemap layer, or null for paint layers. */
+	get activeTileGeometry(): TileGeometry | null {
+		const layer = this.activeTilemapLayer;
+		const tileset = layer ? layerTileset(this.doc, layer) : null;
+		if (!layer || !tileset) return null;
+		return geometryFor(tileset, layer);
+	}
+
+	/** Current frame of the active tilemap layer, or null. */
+	get activeTilemapGrid(): TilemapCel | null {
+		const layer = this.activeTilemapLayer;
+		if (!layer) return null;
+		return layer.tilemaps?.[this.activeFrame] ?? null;
+	}
+
+	/** Workspace-visible tilesets for the active project. */
+	get tilesets(): Tileset[] {
+		return this.doc.tilesets ?? [];
+	}
+
+	/** Usage counts for the active tileset, used by the tile grid badges. */
+	get activeTilesetUsage(): Map<number, number> {
+		const tileset = this.activeTileset;
+		if (!tileset) return new Map();
+		return tilesetUsage(this.doc).get(tileset.id) ?? new Map();
 	}
 
 	get activeLayerDrawable(): boolean {
@@ -1119,6 +1247,26 @@ export class EditorState {
 		return this.selection !== null;
 	}
 
+	/** True when the active tilemap layer has a rectangular cell selection. */
+	get hasTileCellSelection(): boolean {
+		return this.tileCellSelection !== null && !!this.activeTilemapLayer;
+	}
+
+	get canCopySelection(): boolean {
+		if (this.activeTilemapLayer) return this.tileCellSelection !== null;
+		return this.hasSelection;
+	}
+
+	get canPasteSelection(): boolean {
+		if (this.activeTilemapLayer) return this.hasTileCellClipboard;
+		return this.hasClipboard;
+	}
+
+	get canDeleteSelection(): boolean {
+		if (this.activeTilemapLayer) return this.tileCellSelection !== null;
+		return this.hasSelection;
+	}
+
 	get mirrorAxes(): MirrorAxis[] {
 		const width = this.doc.width;
 		const height = this.doc.height;
@@ -1273,9 +1421,15 @@ export class EditorState {
 	ensureEnabledTool(): void {
 		const fallback = toolLayout.firstEnabled();
 		if (!fallback) return;
-		if (!toolLayout.isEnabled(this.tool)) this.tool = fallback;
-		if (!toolLayout.isEnabled(this.leftTool)) this.leftTool = fallback;
-		if (!toolLayout.isEnabled(this.rightTool)) this.rightTool = fallback;
+		if (!toolLayout.isEnabled(this.tool) && !isTilesetTool(this.tool)) {
+			this.tool = fallback;
+		}
+		if (!toolLayout.isEnabled(this.leftTool) && !isTilesetTool(this.leftTool)) {
+			this.leftTool = fallback;
+		}
+		if (!toolLayout.isEnabled(this.rightTool) && !isTilesetTool(this.rightTool)) {
+			this.rightTool = fallback;
+		}
 		if (this.doubleToolEnabled) {
 			this.tool =
 				this.activeToolSlot === "right" ? this.rightTool : this.leftTool;
@@ -1368,6 +1522,9 @@ export class EditorState {
 
 	/** Copies the selected pixels of the active cel into the internal clipboard. */
 	copySelection(): boolean {
+		if (this.activeTilemapLayer) {
+			return this.tileCellSelection ? this.copyTileCells() : false;
+		}
 		const data = this.#captureSelection();
 		if (!data) return false;
 		this.#clipboard = data;
@@ -1583,6 +1740,9 @@ export class EditorState {
 	 * the cel until the user deselects or starts another selection.
 	 */
 	pasteSelection(): boolean {
+		if (this.activeTilemapLayer) {
+			return this.hasTileCellClipboard ? this.pasteTileCells() : false;
+		}
 		const clipboard = this.#clipboard;
 		if (!clipboard) return false;
 
@@ -2252,6 +2412,7 @@ export class EditorState {
 			this.pushHistory("Switch to indexed color");
 			this.doc.colorMode = "indexed";
 			snapDocToPalette(this.doc, this.activePalette.colors);
+			this.#snapTilesetsToPalette();
 		} else {
 			this.pushHistory("Switch to RGBA color");
 			this.doc.colorMode = "rgba";
@@ -2273,12 +2434,37 @@ export class EditorState {
 	 */
 	#enforceIndexedPalette(): number {
 		if (!this.indexedMode) return 0;
-		const changed = snapDocToPalette(this.doc, this.activePalette.colors);
+		let changed = snapDocToPalette(this.doc, this.activePalette.colors);
+		changed += this.#snapTilesetsToPalette();
 		if (changed > 0) {
 			this.structureRevision++;
 			this.revision++;
 			this.dirty = true;
 			this.modified = true;
+		}
+		return changed;
+	}
+
+	/** Snaps every tileset tile image to the active palette (indexed mode). */
+	#snapTilesetsToPalette(): number {
+		if (!this.indexedMode) return 0;
+		let changed = 0;
+		for (const tileset of this.tilesets) {
+			for (const tile of tileset.tiles) {
+				const snapped = snapPixelsToPalette(
+					tile.pixels,
+					this.activePalette.colors,
+				);
+				if (snapped !== tile.pixels) {
+					tile.pixels = snapped;
+					changed++;
+				}
+			}
+		}
+		if (changed > 0) {
+			for (const layer of this.doc.layers) {
+				if (isTilemapLayer(layer)) this.refreshTilemapLayer(layer.id);
+			}
 		}
 		return changed;
 	}
@@ -2508,13 +2694,21 @@ export class EditorState {
 			for (const patch of entry.patches) bytes += patch.pixels.byteLength;
 			return bytes;
 		}
-		return (
+		let bytes =
 			entry.doc.width *
 			entry.doc.height *
 			4 *
 			entry.doc.frames.length *
-			entry.doc.layers.length
-		);
+			entry.doc.layers.length;
+		for (const tileset of entry.doc.tilesets ?? []) {
+			bytes += tileset.tileWidth * tileset.tileHeight * 4 * tileset.tiles.length;
+		}
+		for (const layer of entry.doc.layers) {
+			for (const grid of layer.tilemaps ?? []) {
+				bytes += grid.cells.byteLength + (grid.transforms?.byteLength ?? 0);
+			}
+		}
+		return bytes;
 	}
 
 	/** Pushes a labeled entry and clears the redo stack. */
@@ -2741,6 +2935,7 @@ export class EditorState {
 		}
 		this.activeFrame = clamp(this.activeFrame, 0, this.doc.frames.length - 1);
 		this.#restoreFrameSelection(this.frameSelection, this.#frameAnchorId);
+		this.#resetTilesetWorkspace();
 		this.playing = false;
 		this.floating = null;
 		// The selection may no longer match the restored pixels.
@@ -2808,6 +3003,8 @@ export class EditorState {
 		snapshot.layerAnchorId = this.#layerAnchorId;
 		snapshot.frameSelection = this.frameSelection;
 		snapshot.frameAnchorId = this.#frameAnchorId;
+		snapshot.activeTilesetId = this.activeTilesetId;
+		snapshot.tileSelection = this.tileSelection;
 		snapshot.zoom = this.zoom;
 		snapshot.panX = this.panX;
 		snapshot.panY = this.panY;
@@ -2829,6 +3026,9 @@ export class EditorState {
 		this.activeLayerId = snapshot.activeLayerId;
 		this.activeFrame = snapshot.activeFrame;
 		this.activeReferenceId = snapshot.activeReferenceId;
+		this.activeTilesetId = snapshot.activeTilesetId;
+		this.tileSelection = [...snapshot.tileSelection];
+		this.#resetTilesetWorkspace();
 		this.#restoreLayerSelection(snapshot.layerSelection, snapshot.layerAnchorId);
 		this.#restoreFrameSelection(snapshot.frameSelection, snapshot.frameAnchorId);
 		this.zoom = snapshot.zoom;
@@ -2852,6 +3052,28 @@ export class EditorState {
 		this.playing = false;
 		this.structureRevision++;
 		this.revision++;
+	}
+
+	/**
+	 * Clamps tile-related workspace state to the active document after a project
+	 * switch, undo, or history jump.
+	 */
+	#resetTilesetWorkspace(): void {
+		const tilesets = this.doc.tilesets ?? [];
+		if (!tilesets.some((tileset) => tileset.id === this.activeTilesetId)) {
+			this.activeTilesetId = tilesets[0]?.id ?? "";
+		}
+		const tileset = this.activeTileset;
+		if (!tileset) {
+			this.tileSelection = [];
+			this.tileCellSelection = null;
+			return;
+		}
+		this.tileSelection = this.tileSelection
+			.filter((index) => index >= 0 && index < tileset.tiles.length)
+			.slice(0, 256);
+		if (this.tileSelection.length === 0) this.tileSelection = [0];
+		this.tileCellSelection = null;
 	}
 
 	#nextUntitledName(): string {
@@ -3011,6 +3233,8 @@ export class EditorState {
 			layerAnchorId: doc.layers[0].id,
 			frameSelection: [doc.frames[0]!.id],
 			frameAnchorId: doc.frames[0]!.id,
+			activeTilesetId: "",
+			tileSelection: [0],
 			zoom: null,
 			panX: 0,
 			panY: 0,
@@ -3047,6 +3271,8 @@ export class EditorState {
 			layerAnchorId: activeLayerId,
 			frameSelection: [doc.frames[activeFrame]!.id],
 			frameAnchorId: doc.frames[activeFrame]!.id,
+			activeTilesetId: "",
+			tileSelection: [0],
 			zoom: null,
 			panX: 0,
 			panY: 0,
@@ -3112,6 +3338,8 @@ export class EditorState {
 			layerAnchorId: doc.layers[0]!.id,
 			frameSelection: [doc.frames[0]!.id],
 			frameAnchorId: doc.frames[0]!.id,
+			activeTilesetId: "",
+			tileSelection: [0],
 			zoom: null,
 			panX: 0,
 			panY: 0,
@@ -3849,6 +4077,17 @@ export class EditorState {
 				? new Uint32Array(plan.source)
 				: new Uint32Array(size);
 			for (const frame of frames) plan.layer.cels[frame] = shared;
+			if (isTilemapLayer(plan.layer) && plan.layer.tilemaps) {
+				const preferred = selectedFrames.has(this.activeFrame)
+					? this.activeFrame
+					: frames[0]!;
+				const sourceGrid = plan.layer.tilemaps[preferred];
+				if (sourceGrid) {
+					for (const frame of frames) {
+						plan.layer.tilemaps[frame] = sourceGrid;
+					}
+				}
+			}
 		}
 		this.structureRevision++;
 		this.revision++;
@@ -3882,6 +4121,8 @@ export class EditorState {
 			for (const frame of plan.targets) {
 				const cel = plan.layer.cels[frame];
 				if (cel) plan.layer.cels[frame] = new Uint32Array(cel);
+				const grid = plan.layer.tilemaps?.[frame];
+				if (grid) plan.layer.tilemaps![frame] = cloneTilemapCel(grid);
 			}
 		}
 		this.structureRevision++;
@@ -4030,6 +4271,709 @@ export class EditorState {
 		this.structureRevision++;
 		this.revision++;
 	}
+
+	#nextTilesetName(): string {
+		const names = new Set(this.tilesets.map((tileset) => tileset.name.toLowerCase()));
+		let index = 1;
+		while (names.has(`tileset ${index}`)) index++;
+		return `Tileset ${index}`;
+	}
+
+	#nextTilemapName(): string {
+		const names = new Set(this.doc.layers.map((layer) => layer.name.toLowerCase()));
+		let index = 1;
+		while (names.has(`tilemap ${index}`)) index++;
+		return `Tilemap ${index}`;
+	}
+
+	/** Appends a tileset to the document without recording undo history. */
+	#createTilesetEntry(
+		name: string,
+		tileWidth: number,
+		tileHeight: number,
+		shape: TileShape = "square",
+		hexOrientation: TileHexOrientation = "pointy",
+	): Tileset {
+		const tileset = createTileset(
+			name,
+			tileWidth,
+			tileHeight,
+			shape,
+			hexOrientation,
+		);
+		this.doc.tilesets = [...this.tilesets, tileset];
+		this.activeTilesetId = tileset.id;
+		this.tileSelection = [0];
+		return tileset;
+	}
+
+	/** Creates a tileset and records an undo step. */
+	addTileset(
+		name: string,
+		tileWidth: number,
+		tileHeight: number,
+		shape: TileShape = "square",
+		hexOrientation: TileHexOrientation = "pointy",
+	): Tileset {
+		this.pushHistory("Add tileset");
+		const tileset = this.#createTilesetEntry(
+			name,
+			tileWidth,
+			tileHeight,
+			shape,
+			hexOrientation,
+		);
+		this.dirty = true;
+		this.modified = true;
+		this.revision++;
+		return tileset;
+	}
+
+	/** Duplicates a tileset (tiles and geometry) under a new id. */
+	duplicateTileset(id: string): Tileset | null {
+		const source = this.tilesets.find((tileset) => tileset.id === id);
+		if (!source) return null;
+		if (this.tilesets.length >= 64) return null;
+		this.pushHistory("Duplicate tileset");
+		const clone = cloneTileset(source);
+		clone.id = uid("tileset");
+		clone.name = `${source.name} copy`;
+		this.doc.tilesets = [...this.tilesets, clone];
+		this.activeTilesetId = clone.id;
+		this.tileSelection = [0];
+		this.dirty = true;
+		this.modified = true;
+		this.revision++;
+		return clone;
+	}
+
+	/** Deletes an unused tileset. Tilesets used by a tilemap layer are kept. */
+	deleteTileset(id: string): boolean {
+		if (!this.tilesets.some((tileset) => tileset.id === id)) return false;
+		if (this.doc.layers.some((layer) => layer.tilesetId === id)) return false;
+		this.pushHistory("Delete tileset");
+		this.doc.tilesets = this.tilesets.filter((tileset) => tileset.id !== id);
+		if (this.activeTilesetId === id) {
+			this.activeTilesetId = this.tilesets[0]?.id ?? "";
+			this.tileSelection = [0];
+		}
+		this.dirty = true;
+		this.modified = true;
+		this.revision++;
+		return true;
+	}
+
+	/** Renames a tileset. Like layer renaming, this is not undoable. */
+	renameTileset(id: string, name: string): void {
+		const tileset = this.tilesets.find((entry) => entry.id === id);
+		const trimmed = name.trim().slice(0, 60);
+		if (!tileset || !trimmed || tileset.name === trimmed) return;
+		tileset.name = trimmed;
+		this.dirty = true;
+		this.modified = true;
+	}
+
+	setActiveTileset(id: string): void {
+		if (!this.tilesets.some((tileset) => tileset.id === id)) return;
+		this.activeTilesetId = id;
+		this.tileSelection = [0];
+		this.tileCellSelection = null;
+	}
+
+	/** Selects one or more tiles in the tileset panel. */
+	selectTile(index: number, mode: "replace" | "add" | "toggle" = "replace"): void {
+		const tileset = this.activeTileset;
+		if (!tileset || index < 0 || index >= tileset.tiles.length) return;
+		if (mode === "replace") {
+			this.tileSelection = [index];
+			return;
+		}
+		const selected = new Set(this.tileSelection);
+		if (mode === "toggle" && selected.has(index)) selected.delete(index);
+		else selected.add(index);
+		if (selected.size === 0) selected.add(index);
+		this.tileSelection = [...selected].sort((a, b) => a - b);
+	}
+
+	setTileTransform(orientation: number): void {
+		this.tileTransform = orientation & 15;
+	}
+
+	toggleTileFlip(axis: "horizontal" | "vertical"): void {
+		this.tileTransform ^= axis === "horizontal" ? 1 : 2;
+	}
+
+	/**
+	 * Shows a tilemap layer and the tileset panel. Creates a tileset when the
+	 * project does not have one yet.
+	 */
+	addTilemap(tilesetId?: string): boolean {
+		if (this.doc.layers.length >= MAX_PROJECT_LAYERS) return false;
+		const chosen = tilesetId
+			? this.tilesets.find((tileset) => tileset.id === tilesetId)
+			: this.activeTileset;
+		this.pushHistory("Add tilemap layer");
+		const tileset =
+			chosen ??
+			this.#createTilesetEntry(this.#nextTilesetName(), 16, 16, "square");
+		const geometry = geometryFor(tileset);
+		const size = tileGridSize(geometry, this.doc.width, this.doc.height);
+		const frameCount = this.doc.frames.length;
+		const layer: Layer = {
+			id: uid("layer"),
+			name: this.#nextTilemapName(),
+			visible: true,
+			locked: false,
+			opacity: 1,
+			cels: Array.from(
+				{ length: frameCount },
+				() => new Uint32Array(this.doc.width * this.doc.height),
+			),
+			isTilemap: true,
+			tilesetId: tileset.id,
+			tilemaps: Array.from({ length: frameCount }, () =>
+				createTilemapCel(size.cols, size.rows),
+			),
+			continuous: true,
+		};
+		this.doc.layers.unshift(layer);
+		this.activeTilesetId = tileset.id;
+		this.tileSelection = [0];
+		this.#setActiveLayer(layer.id);
+		this.activeReferenceId = null;
+		this.showTileset = true;
+		savePanelFlag(SHOW_TILESET_KEY, true);
+		this.structureRevision++;
+		this.revision++;
+		return true;
+	}
+
+	setShowTileset(value: boolean): void {
+		this.showTileset = value;
+		savePanelFlag(SHOW_TILESET_KEY, value);
+	}
+
+	setShowTimeline(value: boolean): void {
+		this.showTimeline = value;
+		savePanelFlag(SHOW_TIMELINE_KEY, value);
+	}
+
+	/** Geometry for a tilemap layer, or null for ordinary paint layers. */
+	tileGeometryFor(layer: Layer): TileGeometry | null {
+		if (!isTilemapLayer(layer)) return null;
+		const tileset = layerTileset(this.doc, layer);
+		return tileset ? geometryFor(tileset, layer) : null;
+	}
+
+	tileCellAtPoint(
+		layer: Layer,
+		x: number,
+		y: number,
+	): { col: number; row: number } | null {
+		const geometry = this.tileGeometryFor(layer);
+		return geometry ? tileCellAt(geometry, x, y) : null;
+	}
+
+	/** Current tile index at a grid cell of the active tilemap layer. */
+	tilemapTileAtCell(col: number, row: number): number {
+		return tilemapTileAt(this.activeTilemapGrid ?? undefined, col, row);
+	}
+
+	/**
+	 * Writes one tile cell. With autotiling enabled the chosen tile is resolved
+	 * against its neighbors, and the neighboring tiles are reflowed too.
+	 */
+	paintTilemapCell(
+		col: number,
+		row: number,
+		options: {
+			tileIndex?: number;
+			transform?: number;
+			erase?: boolean;
+			autotile?: boolean;
+		} = {},
+	): boolean {
+		const layer = this.activeTilemapLayer;
+		if (!layer) return false;
+		const tileset = layerTileset(this.doc, layer);
+		const grid = layer.tilemaps?.[this.activeFrame];
+		if (!tileset || !grid) return false;
+		const index = tilemapCellIndex(grid, col, row);
+		if (index < 0) return false;
+
+		const erase = options.erase === true;
+		let value = erase
+			? -1
+			: (options.tileIndex ??
+				chooseWeightedTile(tileset, this.tileSelection));
+		if (!erase && (value < 0 || value >= tileset.tiles.length)) return false;
+		const transform = erase
+			? 0
+			: (options.transform ?? this.tileTransform) & 15;
+		const previous = grid.cells[index] ?? -1;
+		if (previous === value && (grid.transforms?.[index] ?? 0) === transform) {
+			return false;
+		}
+		if (!erase && options.autotile !== false && this.tileAutotile) {
+			grid.cells[index] = value;
+			value = autotileTileAt(tileset, grid, col, row, value);
+		}
+		grid.cells[index] = value;
+		if (transform === 0) {
+			if (grid.transforms) grid.transforms[index] = 0;
+		} else {
+			if (!grid.transforms) {
+				grid.transforms = new Uint8Array(grid.cols * grid.rows);
+			}
+			grid.transforms[index] = transform;
+		}
+		if (this.tileAutotile && options.autotile !== false) {
+			reflowAutotileNeighbors(tileset, grid, col, row);
+		}
+		return true;
+	}
+
+	eraseTilemapCell(col: number, row: number): boolean {
+		return this.paintTilemapCell(col, row, { erase: true });
+	}
+
+	/** Bucket-fills the connected cells that share the clicked cell's tile. */
+	fillTilemapCell(
+		col: number,
+		row: number,
+		options: { tileIndex?: number; transform?: number } = {},
+	): boolean {
+		const layer = this.activeTilemapLayer;
+		const tileset = layer ? layerTileset(this.doc, layer) : null;
+		const grid = layer?.tilemaps?.[this.activeFrame];
+		if (!tileset || !grid) return false;
+		const startIndex = tilemapCellIndex(grid, col, row);
+		if (startIndex < 0) return false;
+		const target = grid.cells[startIndex] ?? -1;
+		const seen = new Uint8Array(grid.cols * grid.rows);
+		const queue: number[] = [startIndex];
+		let changed = false;
+		while (queue.length > 0) {
+			const index = queue.pop()!;
+			if (seen[index]) continue;
+			seen[index] = 1;
+			if ((grid.cells[index] ?? -1) !== target) continue;
+			const cellCol = index % grid.cols;
+			const cellRow = Math.floor(index / grid.cols);
+			if (
+				this.paintTilemapCell(cellCol, cellRow, {
+					...options,
+					autotile: false,
+				})
+			) {
+				changed = true;
+			}
+			for (const [dx, dy] of [
+				[1, 0],
+				[-1, 0],
+				[0, 1],
+				[0, -1],
+			] as const) {
+				const next = tilemapCellIndex(
+					grid,
+					cellCol + dx,
+					cellRow + dy,
+				);
+				if (next >= 0 && !seen[next]) queue.push(next);
+			}
+		}
+		if (changed && this.tileAutotile) {
+			// Resolve autotile borders after the fill settles.
+			for (let index = 0; index < grid.cells.length; index++) {
+				const cellCol = index % grid.cols;
+				const cellRow = Math.floor(index / grid.cols);
+				const value = grid.cells[index] ?? -1;
+				if (value < 0) continue;
+				const tile = tileset.tiles[value];
+				if (!tile?.peering) continue;
+				grid.cells[index] = autotileTileAt(
+					tileset,
+					grid,
+					cellCol,
+					cellRow,
+					value,
+				);
+			}
+		}
+		return changed;
+	}
+
+	/** Re-rasterizes one tilemap frame into its existing cel buffer. */
+	refreshTilemapFrame(layer: Layer, frameIndex: number): void {
+		const tileset = layerTileset(this.doc, layer);
+		const cel = layer.cels[frameIndex];
+		if (!tileset || !cel) return;
+		rasterizeTilemap(
+			layer,
+			frameIndex,
+			tileset,
+			this.doc.width,
+			this.doc.height,
+			cel,
+		);
+	}
+
+	refreshTilemapLayer(layerId: string, frameIndex?: number): void {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		if (!layer || !isTilemapLayer(layer)) return;
+		if (frameIndex !== undefined) {
+			this.refreshTilemapFrame(layer, frameIndex);
+			return;
+		}
+		for (let frame = 0; frame < this.doc.frames.length; frame++) {
+			this.refreshTilemapFrame(layer, frame);
+		}
+	}
+
+	refreshActiveTilemap(): void {
+		const layer = this.activeTilemapLayer;
+		if (!layer) return;
+		this.refreshTilemapFrame(layer, this.activeFrame);
+		this.touch();
+	}
+
+	/** Re-rasterizes every tilemap layer using a tileset after tile edits. */
+	refreshTilemapsUsingTileset(tilesetId: string): void {
+		for (const layer of this.doc.layers) {
+			if (!isTilemapLayer(layer) || layer.tilesetId !== tilesetId) continue;
+			this.refreshTilemapLayer(layer.id);
+		}
+	}
+
+	/** Replaces one tile's pixels, used by the tile pixel editor. */
+	setTilePixels(tilesetId: string, tileIndex: number, pixels: Uint32Array): void {
+		const tileset = this.tilesets.find((entry) => entry.id === tilesetId);
+		const tile = tileset?.tiles[tileIndex];
+		if (!tileset || !tile) return;
+		const expected = tileset.tileWidth * tileset.tileHeight;
+		const fitted =
+			pixels.length === expected
+				? pixels
+				: (() => {
+						const next = new Uint32Array(expected);
+						next.set(pixels.subarray(0, Math.min(pixels.length, expected)));
+						return next;
+					})();
+		tile.pixels = this.#indexedPixels(fitted);
+		this.refreshTilemapsUsingTileset(tilesetId);
+		this.touch();
+	}
+
+	updateTileProperties(
+		tileIndex: number,
+		patch: { probability?: number; peering?: number },
+	): void {
+		const tileset = this.activeTileset;
+		const tile = tileset?.tiles[tileIndex];
+		if (!tileset || !tile) return;
+		if (patch.probability !== undefined) {
+			const value = clamp(patch.probability, 0, 100);
+			tile.probability = value === 1 ? undefined : value;
+		}
+		if (patch.peering !== undefined) {
+			const value = Math.round(patch.peering) & 0xff;
+			tile.peering = value === 0 ? undefined : value;
+		}
+		this.dirty = true;
+		this.modified = true;
+	}
+
+	/** Changes a tilemap layer's tileset and re-grids its existing cells. */
+	setLayerTileset(layerId: string, tilesetId: string): boolean {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		const tileset = this.tilesets.find((entry) => entry.id === tilesetId);
+		if (!layer || !isTilemapLayer(layer) || !tileset) return false;
+		if (layer.tilesetId === tilesetId) return false;
+		this.pushHistory("Change tilemap tileset");
+		layer.tilesetId = tilesetId;
+		this.activeTilesetId = tilesetId;
+		this.#regridTilemapLayer(layer);
+		this.activeTilesetId = tilesetId;
+		this.tileSelection = [0];
+		this.structureRevision++;
+		this.revision++;
+		return true;
+	}
+
+	/** Enables or disables place-only mode and its per-layer grid overrides. */
+	setTilemapPlaceOnly(
+		layerId: string,
+		enabled: boolean,
+		options: {
+			tileWidth?: number;
+			tileHeight?: number;
+			shape?: TileShape;
+			hexOrientation?: TileHexOrientation;
+		} = {},
+	): void {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		if (!layer || !isTilemapLayer(layer)) return;
+		this.pushHistory(enabled ? "Enable place-only mode" : "Disable place-only mode");
+		layer.tilePlaceOnly = enabled || undefined;
+		if (enabled) {
+			const tileset = layerTileset(this.doc, layer);
+			layer.tileWidth = clamp(
+				Math.round(options.tileWidth ?? tileset?.tileWidth ?? 16),
+				1,
+				2048,
+			);
+			layer.tileHeight = clamp(
+				Math.round(options.tileHeight ?? tileset?.tileHeight ?? 16),
+				1,
+				2048,
+			);
+			layer.tileShape = options.shape ?? tileset?.shape ?? "square";
+			layer.tileHexOrientation =
+				layer.tileShape === "hexagonal"
+					? (options.hexOrientation ??
+						tileset?.hexOrientation ??
+						"pointy")
+					: undefined;
+		} else {
+			layer.tileWidth = undefined;
+			layer.tileHeight = undefined;
+			layer.tileShape = undefined;
+			layer.tileHexOrientation = undefined;
+		}
+		this.#regridTilemapLayer(layer);
+		this.structureRevision++;
+		this.revision++;
+	}
+
+	/** Resizes every frame grid of a tilemap layer to its current geometry. */
+	#regridTilemapLayer(layer: Layer): void {
+		if (!isTilemapLayer(layer)) return;
+		const geometry = this.tileGeometryFor(layer);
+		if (!geometry) return;
+		const size = tileGridSize(geometry, this.doc.width, this.doc.height);
+		const next: TilemapCel[] = [];
+		for (let frame = 0; frame < this.doc.frames.length; frame++) {
+			const source = layer.tilemaps?.[frame];
+			const grid = createTilemapCel(size.cols, size.rows);
+			if (source) {
+				const cols = Math.min(source.cols, grid.cols);
+				const rows = Math.min(source.rows, grid.rows);
+				for (let row = 0; row < rows; row++) {
+					for (let col = 0; col < cols; col++) {
+						const from = row * source.cols + col;
+						const to = row * grid.cols + col;
+						grid.cells[to] = source.cells[from] ?? -1;
+						if (source.transforms?.[from]) {
+							if (!grid.transforms) {
+								grid.transforms = new Uint8Array(grid.cols * grid.rows);
+							}
+							grid.transforms[to] = source.transforms[from]!;
+						}
+					}
+				}
+			}
+			next.push(grid);
+		}
+		layer.tilemaps = next;
+		this.refreshTilemapLayer(layer.id);
+	}
+
+	/** Sets a tileset's geometry and re-grids every layer that uses it. */
+	setTilesetGeometry(
+		id: string,
+		tileWidth: number,
+		tileHeight: number,
+		shape: TileShape,
+		hexOrientation: TileHexOrientation = "pointy",
+	): boolean {
+		const tileset = this.tilesets.find((entry) => entry.id === id);
+		if (!tileset) return false;
+		const width = clamp(Math.round(tileWidth) || 1, 1, 2048);
+		const height = clamp(Math.round(tileHeight) || 1, 1, 2048);
+		if (
+			tileset.tileWidth === width &&
+			tileset.tileHeight === height &&
+			tileset.shape === shape &&
+			(tileset.hexOrientation ?? "pointy") === hexOrientation
+		) {
+			return false;
+		}
+		this.pushHistory("Change tileset geometry");
+		const oldWidth = tileset.tileWidth;
+		const oldHeight = tileset.tileHeight;
+		tileset.tileWidth = width;
+		tileset.tileHeight = height;
+		tileset.shape = shape;
+		tileset.hexOrientation =
+			shape === "hexagonal" ? hexOrientation : undefined;
+		for (const tile of tileset.tiles) {
+			tile.pixels = scalePixelsNearest(
+				tile.pixels,
+				oldWidth,
+				oldHeight,
+				width,
+				height,
+			);
+		}
+		for (const layer of this.doc.layers) {
+			if (layer.tilesetId !== id) continue;
+			this.#regridTilemapLayer(layer);
+		}
+		this.structureRevision++;
+		this.revision++;
+		return true;
+	}
+
+	/** Adds imported tile images to a tileset. */
+	appendTiles(tilesetId: string, tiles: TileDef[]): number {
+		const tileset = this.tilesets.find((entry) => entry.id === tilesetId);
+		if (!tileset || tiles.length === 0) return 0;
+		this.pushHistory("Import tiles");
+		const room = Math.max(0, 4096 - tileset.tiles.length);
+		const accepted = tiles.slice(0, room).map((tile) => ({
+			pixels: this.#indexedPixels(
+				fitTilePixels(tile.pixels, tileset.tileWidth * tileset.tileHeight),
+			),
+			...(tile.probability !== undefined
+				? { probability: tile.probability }
+				: {}),
+			...(tile.peering !== undefined ? { peering: tile.peering } : {}),
+		}));
+		tileset.tiles.push(...accepted);
+		this.activeTilesetId = tilesetId;
+		this.tileSelection = [Math.max(0, tileset.tiles.length - accepted.length)];
+		this.dirty = true;
+		this.modified = true;
+		this.revision++;
+		return accepted.length;
+	}
+
+	/** Copies the current canvas tile-cell selection. */
+	copyTileCells(): boolean {
+		const layer = this.activeTilemapLayer;
+		const grid = layer?.tilemaps?.[this.activeFrame];
+		const selection = this.tileCellSelection;
+		if (!grid || !selection) return false;
+		const cols = Math.max(1, Math.min(selection.cols, grid.cols - selection.col));
+		const rows = Math.max(1, Math.min(selection.rows, grid.rows - selection.row));
+		const cells = new Int32Array(cols * rows);
+		const transforms = new Uint8Array(cols * rows);
+		for (let row = 0; row < rows; row++) {
+			for (let col = 0; col < cols; col++) {
+				const source = tilemapCellIndex(
+					grid,
+					selection.col + col,
+					selection.row + row,
+				);
+				if (source < 0) continue;
+				const target = row * cols + col;
+				cells[target] = grid.cells[source] ?? -1;
+				transforms[target] = grid.transforms?.[source] ?? 0;
+			}
+		}
+		this.#tileCellClipboard = { cols, rows, cells, transforms };
+		this.hasTileCellClipboard = true;
+		return true;
+	}
+
+	/** Pastes copied tile cells at the current tile-cell selection. */
+	pasteTileCells(): boolean {
+		const clipboard = this.#tileCellClipboard;
+		const layer = this.activeTilemapLayer;
+		const grid = layer?.tilemaps?.[this.activeFrame];
+		if (!clipboard || !grid) return false;
+		const selection = this.tileCellSelection;
+		const startCol = selection ? selection.col : 0;
+		const startRow = selection ? selection.row : 0;
+		this.pushHistory("Paste tiles");
+		const cols = Math.max(1, Math.min(clipboard.cols, grid.cols - startCol));
+		const rows = Math.max(1, Math.min(clipboard.rows, grid.rows - startRow));
+		for (let row = 0; row < rows; row++) {
+			for (let col = 0; col < cols; col++) {
+				const target = tilemapCellIndex(grid, startCol + col, startRow + row);
+				if (target < 0) continue;
+				const source = row * clipboard.cols + col;
+				grid.cells[target] = clipboard.cells[source] ?? -1;
+				const transform = clipboard.transforms[source] ?? 0;
+				if (transform === 0) {
+					if (grid.transforms) grid.transforms[target] = 0;
+				} else {
+					if (!grid.transforms) {
+						grid.transforms = new Uint8Array(grid.cols * grid.rows);
+					}
+					grid.transforms[target] = transform;
+				}
+			}
+		}
+		this.tileCellSelection = {
+			col: startCol,
+			row: startRow,
+			cols,
+			rows,
+		};
+		this.refreshActiveTilemap();
+		this.touch();
+		return true;
+	}
+
+	/** Clears every cell in the current canvas tile-cell selection. */
+	clearSelectedTileCells(): boolean {
+		const layer = this.activeTilemapLayer;
+		const grid = layer?.tilemaps?.[this.activeFrame];
+		const selection = this.tileCellSelection;
+		if (!grid || !selection) return false;
+		this.pushHistory("Clear tiles");
+		let changed = false;
+		const cols = Math.max(1, selection.cols);
+		const rows = Math.max(1, selection.rows);
+		for (let row = 0; row < rows; row++) {
+			for (let col = 0; col < cols; col++) {
+				const index = tilemapCellIndex(
+					grid,
+					selection.col + col,
+					selection.row + row,
+				);
+				if (index < 0) continue;
+				if ((grid.cells[index] ?? -1) === -1) continue;
+				grid.cells[index] = -1;
+				if (grid.transforms) grid.transforms[index] = 0;
+				changed = true;
+			}
+		}
+		if (!changed) return false;
+		this.refreshActiveTilemap();
+		this.touch();
+		return true;
+	}
+
+	selectTileCells(
+		col: number,
+		row: number,
+		cols: number,
+		rows: number,
+	): void {
+		const layer = this.activeTilemapLayer;
+		const grid = layer?.tilemaps?.[this.activeFrame];
+		if (!grid) {
+			this.tileCellSelection = null;
+			return;
+		}
+		const clampedCol = clamp(Math.round(col), 0, grid.cols - 1);
+		const clampedRow = clamp(Math.round(row), 0, grid.rows - 1);
+		const width = clamp(Math.round(cols), 1, grid.cols - clampedCol);
+		const height = clamp(Math.round(rows), 1, grid.rows - clampedRow);
+		this.tileCellSelection = {
+			col: clampedCol,
+			row: clampedRow,
+			cols: width,
+			rows: height,
+		};
+	}
+
+	clearTileCellSelection(): void {
+		this.tileCellSelection = null;
+	}
+
 
 	/** Wraps every selected layer in a new group at the topmost selection. */
 	groupSelectedLayers(): void {
@@ -4225,6 +5169,9 @@ export class EditorState {
 				cels: isGroupLayer(item)
 					? []
 					: item.cels.map((cel) => new Uint32Array(cel)),
+				...(item.tilemaps
+					? { tilemaps: item.tilemaps.map((grid) => cloneTilemapCel(grid)) }
+					: {}),
 				...(nextParentId ? { parentId: nextParentId } : {}),
 			};
 		});
@@ -4613,7 +5560,10 @@ export class EditorState {
 			.slice(start + 1, end)
 			.filter(
 				(layer) =>
-					!isGroupLayer(layer) && layer.visible && layer.opacity > 0,
+					!isGroupLayer(layer) &&
+					!isTilemapLayer(layer) &&
+					layer.visible &&
+					layer.opacity > 0,
 			);
 		if (targets.length === 0) return 0;
 
@@ -4662,6 +5612,10 @@ export class EditorState {
 	}
 
 	deleteSelection(): void {
+		if (this.activeTilemapLayer) {
+			if (this.tileCellSelection) this.clearSelectedTileCells();
+			return;
+		}
 		if (this.floating) {
 			// Deleting a floating selection discards its unapplied content.
 			this.floating = null;
@@ -4698,6 +5652,17 @@ export class EditorState {
 	clearLayer(): void {
 		const layer = this.activeLayer;
 		if (!layer || isGroupLayer(layer)) return;
+		if (isTilemapLayer(layer)) {
+			this.pushHistory("Clear layer");
+			const grid = layer.tilemaps?.[this.activeFrame];
+			if (grid) {
+				grid.cells.fill(-1);
+				grid.transforms?.fill(0);
+			}
+			this.refreshTilemapLayer(layer.id, this.activeFrame);
+			this.touch();
+			return;
+		}
 		this.pushHistoryCel(layer.id, this.activeFrame, "Clear layer");
 		const cel = layer.cels[this.activeFrame];
 		if (cel) this.#clearCel(cel);
@@ -4709,13 +5674,29 @@ export class EditorState {
 		const editableLayers = this.doc.layers.filter(
 			(layer) => !isGroupLayer(layer),
 		);
-		this.pushHistoryCels(
-			editableLayers.map((layer) => ({ layerId: layer.id, frame })),
-			"Clear frame",
-		);
-		for (const layer of editableLayers) {
-			const cel = layer.cels[frame];
-			if (cel) this.#clearCel(cel);
+		const hasTilemap = editableLayers.some((layer) => isTilemapLayer(layer));
+		if (hasTilemap) {
+			this.pushHistory("Clear frame");
+			for (const layer of editableLayers) {
+				const cel = layer.cels[frame];
+				if (cel) this.#clearCel(cel);
+				if (isTilemapLayer(layer)) {
+					const grid = layer.tilemaps?.[frame];
+					if (grid) {
+						grid.cells.fill(-1);
+						grid.transforms?.fill(0);
+					}
+				}
+			}
+		} else {
+			this.pushHistoryCels(
+				editableLayers.map((layer) => ({ layerId: layer.id, frame })),
+				"Clear frame",
+			);
+			for (const layer of editableLayers) {
+				const cel = layer.cels[frame];
+				if (cel) this.#clearCel(cel);
+			}
 		}
 		this.structureRevision++;
 		this.revision++;
@@ -4740,14 +5721,24 @@ export class EditorState {
 	effectTargetLayers(scope: EffectScope): Layer[] {
 		if (scope === "active-cel") {
 			const layer = this.activeLayer;
-			if (!layer || isGroupLayer(layer) || layer.locked || !layer.visible) {
+			if (
+				!layer ||
+				isGroupLayer(layer) ||
+				isTilemapLayer(layer) ||
+				layer.locked ||
+				!layer.visible
+			) {
 				return [];
 			}
 			return [layer];
 		}
 
 		return this.doc.layers.filter(
-			(layer) => !isGroupLayer(layer) && layer.visible && !layer.locked,
+			(layer) =>
+				!isGroupLayer(layer) &&
+				!isTilemapLayer(layer) &&
+				layer.visible &&
+				!layer.locked,
 		);
 	}
 
@@ -4837,6 +5828,7 @@ export class EditorState {
 		height: number,
 		transform: (cel: Uint32Array) => Uint32Array,
 		label: string,
+		tilemapTransform?: (grid: TilemapCel, layer: Layer) => TilemapCel,
 	): void {
 		this.pushHistory(label);
 		for (const layer of this.doc.layers) {
@@ -4850,9 +5842,25 @@ export class EditorState {
 				}
 				return result;
 			});
+			if (tilemapTransform && isTilemapLayer(layer)) {
+				const grids = new Map<TilemapCel, TilemapCel>();
+				layer.tilemaps = (layer.tilemaps ?? []).map((grid) => {
+					let result = grids.get(grid);
+					if (!result) {
+						result = tilemapTransform(grid, layer);
+						grids.set(grid, result);
+					}
+					return result;
+				});
+			}
 		}
 		this.doc.width = width;
 		this.doc.height = height;
+		// Tilemap layers are rebuilt from their grids so the raster and indices
+		// stay consistent after the canvas size changes.
+		for (const layer of this.doc.layers) {
+			if (isTilemapLayer(layer)) this.refreshTilemapLayer(layer.id);
+		}
 		// The old mask and floating content no longer match the document size.
 		this.selection = null;
 		this.selectionRevision++;
@@ -4884,6 +5892,18 @@ export class EditorState {
 			(cel) =>
 				scalePixelsNearest(cel, oldWidth, oldHeight, nextWidth, nextHeight),
 			"Scale canvas",
+			(grid, layer) => {
+				const geometry = this.tileGeometryFor(layer);
+				if (!geometry) return cloneTilemapCel(grid);
+				return resampleTilemap(grid, geometry, {
+					oldWidth,
+					oldHeight,
+					newWidth: nextWidth,
+					newHeight: nextHeight,
+					scaleX: nextWidth / oldWidth,
+					scaleY: nextHeight / oldHeight,
+				});
+			},
 		);
 		return true;
 	}
@@ -4934,6 +5954,18 @@ export class EditorState {
 					offsetY,
 				),
 			"Resize canvas",
+			(grid, layer) => {
+				const geometry = this.tileGeometryFor(layer);
+				if (!geometry) return cloneTilemapCel(grid);
+				return resampleTilemap(grid, geometry, {
+					oldWidth,
+					oldHeight,
+					newWidth: nextWidth,
+					newHeight: nextHeight,
+					offsetX,
+					offsetY,
+				});
+			},
 		);
 		return true;
 	}
@@ -4991,6 +6023,18 @@ export class EditorState {
 					-cropY,
 				),
 			label,
+			(grid, layer) => {
+				const geometry = this.tileGeometryFor(layer);
+				if (!geometry) return cloneTilemapCel(grid);
+				return resampleTilemap(grid, geometry, {
+					oldWidth,
+					oldHeight,
+					newWidth: cropWidth,
+					newHeight: cropHeight,
+					offsetX: -cropX,
+					offsetY: -cropY,
+				});
+			},
 		);
 		return true;
 	}
@@ -5132,9 +6176,12 @@ export class EditorState {
 			frames: indices.map((index) => {
 				const frame = this.doc.frames[index]!;
 				const cels = new Map<string, Uint32Array>();
+				const tilemaps = new Map<string, TilemapCel>();
 				for (const layer of this.doc.layers) {
 					const cel = layer.cels[index];
 					if (cel) cels.set(layer.id, new Uint32Array(cel));
+					const grid = layer.tilemaps?.[index];
+					if (grid) tilemaps.set(layer.id, cloneTilemapCel(grid));
 				}
 				return {
 					...(frame.duration !== undefined
@@ -5142,6 +6189,7 @@ export class EditorState {
 						: {}),
 					...(frame.tag ? { tag: frame.tag } : {}),
 					cels,
+					tilemaps,
 				};
 			}),
 		};
@@ -5188,6 +6236,17 @@ export class EditorState {
 					: new Uint32Array(width * height);
 				pixels = this.#indexedPixels(pixels);
 				layer.cels.splice(target, 0, pixels);
+				if (isTilemapLayer(layer)) {
+					const sourceGrid = source.tilemaps.get(layer.id);
+					const grid = sourceGrid
+						? cloneTilemapCel(sourceGrid)
+						: createTilemapCel(
+								layer.tilemaps?.[0]?.cols ?? 1,
+								layer.tilemaps?.[0]?.rows ?? 1,
+							);
+					if (!layer.tilemaps) layer.tilemaps = [];
+					layer.tilemaps.splice(target, 0, grid);
+				}
 			}
 		}
 
@@ -5244,6 +6303,28 @@ export class EditorState {
 						? this.#shiftFramePixels(sourceCel, dx, dy)
 						: new Uint32Array(this.doc.width * this.doc.height),
 				);
+				if (isTilemapLayer(layer)) {
+					const sourceGrid = layer.tilemaps?.[sourceIndex];
+					const geometry = this.tileGeometryFor(layer);
+					const fallbackGrid = layer.tilemaps?.[0];
+					const grid = sourceGrid
+						? geometry
+							? resampleTilemap(sourceGrid, geometry, {
+									oldWidth: this.doc.width,
+									oldHeight: this.doc.height,
+									newWidth: this.doc.width,
+									newHeight: this.doc.height,
+									offsetX: dx,
+									offsetY: dy,
+								})
+							: cloneTilemapCel(sourceGrid)
+						: createTilemapCel(
+								fallbackGrid?.cols ?? 1,
+								fallbackGrid?.rows ?? 1,
+							);
+					if (!layer.tilemaps) layer.tilemaps = [];
+					layer.tilemaps.splice(target, 0, grid);
+				}
 			}
 		}
 
@@ -5274,6 +6355,7 @@ export class EditorState {
 			for (const layer of this.doc.layers) {
 				if (isGroupLayer(layer)) continue;
 				layer.cels.splice(index, 1);
+				layer.tilemaps?.splice(index, 1);
 			}
 		}
 		this.#pruneCelMeta(undefined, removedFrameIds);
@@ -5355,6 +6437,14 @@ export class EditorState {
 				layer.cels.length,
 				...order.map((index) => cels[index]!),
 			);
+			if (layer.tilemaps) {
+				const grids = layer.tilemaps.slice();
+				layer.tilemaps.splice(
+					0,
+					layer.tilemaps.length,
+					...order.map((index) => grids[index]!),
+				);
+			}
 		}
 
 		this.activeFrame = clamp(
@@ -5486,6 +6576,17 @@ export class EditorState {
 				// Share the active frame's buffer directly so a continuous layer's
 				// whole chain stays linked as more frames are added.
 				layer.cels[index] = layer.cels[sourceIndex]!;
+			}
+			if (isTilemapLayer(layer)) {
+				const sourceGrid = layer.tilemaps?.[sourceIndex];
+				const grid = continuous && sourceGrid
+					? sourceGrid
+					: createTilemapCel(
+							sourceGrid?.cols ?? 1,
+							sourceGrid?.rows ?? 1,
+						);
+				if (!layer.tilemaps) layer.tilemaps = [];
+				layer.tilemaps.splice(index, 0, grid);
 			}
 		}
 		this.activeFrame = index;

@@ -1,6 +1,10 @@
 import { blendPixelPacked, normalizeBlendMode } from "./blend.js";
 import { packColor } from "./color.js";
 import { applyGroupEffectChain, cloneGroupEffects } from "./group-effects.js";
+import {
+	cloneTilemapCel,
+	cloneTileset,
+} from "./tilemap.js";
 import type {
 	AnimationMode,
 	BackgroundKind,
@@ -183,6 +187,7 @@ export function createDoc(
 		layers: [layer],
 		references: [],
 		guides: [],
+		tilesets: [],
 		animationMode: "forward",
 		animationLoop: true,
 		...(colorMode === "indexed" ? { colorMode } : {}),
@@ -247,6 +252,11 @@ export function cloneDoc(doc: PixelDoc): PixelDoc {
 		// Linked cels share one buffer; clone each distinct buffer once so
 		// write-through editing survives history snapshots and project switches.
 		const buffers = new Map<Uint32Array, Uint32Array>();
+		// Continuous tilemaps can share one grid object across frames.
+		const grids = new Map<
+			NonNullable<Layer["tilemaps"]>[number],
+			NonNullable<Layer["tilemaps"]>[number]
+		>();
 		return {
 			id: layer.id,
 			name: layer.name,
@@ -272,6 +282,29 @@ export function cloneDoc(doc: PixelDoc): PixelDoc {
 			...(layer.continuous ? { continuous: true } : {}),
 			...(layer.effects?.length
 				? { effects: cloneGroupEffects(layer.effects) }
+				: {}),
+			...(layer.isTilemap ? { isTilemap: true } : {}),
+			...(layer.tilesetId ? { tilesetId: layer.tilesetId } : {}),
+			...(layer.tilemaps?.length
+				? {
+						tilemaps: layer.tilemaps.map((grid) => {
+							let clone = grids.get(grid);
+							if (!clone) {
+								clone = cloneTilemapCel(grid);
+								grids.set(grid, clone);
+							}
+							return clone;
+						}),
+					}
+				: {}),
+			...(layer.tilePlaceOnly ? { tilePlaceOnly: true } : {}),
+			...(layer.tileWidth !== undefined ? { tileWidth: layer.tileWidth } : {}),
+			...(layer.tileHeight !== undefined
+				? { tileHeight: layer.tileHeight }
+				: {}),
+			...(layer.tileShape ? { tileShape: layer.tileShape } : {}),
+			...(layer.tileHexOrientation
+				? { tileHexOrientation: layer.tileHexOrientation }
 				: {}),
 		};
 	});
@@ -300,6 +333,9 @@ export function cloneDoc(doc: PixelDoc): PixelDoc {
 						]),
 					),
 				}
+			: {}),
+		...(doc.tilesets?.length
+			? { tilesets: doc.tilesets.map((tileset) => cloneTileset(tileset)) }
 			: {}),
 	};
 }

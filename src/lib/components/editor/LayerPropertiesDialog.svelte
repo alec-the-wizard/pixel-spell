@@ -14,10 +14,19 @@
 	import { isGroupLayer } from "$lib/editor/doc.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
 	import {
+		TILE_HEX_ORIENTATIONS,
+		TILE_SHAPES,
+		isTilemapLayer,
+	} from "$lib/editor/tilemap.js";
+	import {
 		LAYER_COLOR_PRESETS,
 		layerColorName,
 	} from "$lib/editor/layer-color.js";
-	import type { BlendMode } from "$lib/editor/types.js";
+	import type {
+		BlendMode,
+		TileHexOrientation,
+		TileShape,
+	} from "$lib/editor/types.js";
 	import { cn } from "$lib/utils.js";
 
 	let { open = $bindable(false) } = $props();
@@ -27,10 +36,18 @@
 	let color = $state<string | null>(null);
 	let blendMode = $state<BlendMode>("normal");
 	let clipping = $state(false);
+	let tileTilesetId = $state("");
+	let tilePlaceOnly = $state(false);
+	let tileWidth = $state(16);
+	let tileHeight = $state(16);
+	let tileShape = $state<TileShape>("square");
+	let tileHex = $state<TileHexOrientation>("pointy");
 	let wasOpen = false;
 
 	let layer = $derived(editor.activeLayer);
 	let isGroup = $derived(isGroupLayer(editor.activeLayer));
+	let isTilemap = $derived(isTilemapLayer(editor.activeLayer));
+	let tilesets = $derived(editor.doc.tilesets ?? []);
 
 	let blendLabel = $derived(BLEND_MODE_LABELS[blendMode] ?? "Normal");
 
@@ -41,6 +58,16 @@
 			color = editor.activeLayer.color ?? null;
 			blendMode = editor.activeLayer.blendMode ?? "normal";
 			clipping = editor.activeLayer.clipping === true;
+			const active = editor.activeLayer;
+			const tileset = active.tilesetId
+				? tilesets.find((entry) => entry.id === active.tilesetId)
+				: tilesets[0];
+			tileTilesetId = tileset?.id ?? "";
+			tilePlaceOnly = active.tilePlaceOnly === true;
+			tileWidth = active.tileWidth ?? tileset?.tileWidth ?? 16;
+			tileHeight = active.tileHeight ?? tileset?.tileHeight ?? 16;
+			tileShape = active.tileShape ?? tileset?.shape ?? "square";
+			tileHex = active.tileHexOrientation ?? tileset?.hexOrientation ?? "pointy";
 		}
 		wasOpen = open;
 	});
@@ -62,6 +89,27 @@
 		editor.setLayerBlendMode(active.id, blendMode);
 		if (clipping !== (active.clipping === true)) {
 			editor.toggleLayerClipping(active.id);
+		}
+		if (isTilemap) {
+			if (tileTilesetId && tileTilesetId !== active.tilesetId) {
+				editor.setLayerTileset(active.id, tileTilesetId);
+			}
+			const overrides = {
+				tileWidth,
+				tileHeight,
+				shape: tileShape,
+				hexOrientation: tileHex,
+			};
+			const changed =
+				tilePlaceOnly !== (active.tilePlaceOnly === true) ||
+				(tilePlaceOnly &&
+					(tileWidth !== active.tileWidth ||
+						tileHeight !== active.tileHeight ||
+						tileShape !== active.tileShape ||
+						tileHex !== (active.tileHexOrientation ?? "pointy")));
+			if (changed) {
+				editor.setTilemapPlaceOnly(active.id, tilePlaceOnly, overrides);
+			}
 		}
 		open = false;
 	}
@@ -146,6 +194,92 @@
 					</label>
 				</div>
 			</div>
+
+			{#if isTilemap}
+				<div class="grid gap-3 rounded-lg border p-3">
+					<div class="flex items-center justify-between">
+						<span class="text-xs font-medium">Tilemap</span>
+						<span class="text-[10px] text-muted-foreground">
+							{layer.tilemaps?.length ?? 0} frames
+						</span>
+					</div>
+					<div class="grid gap-1.5">
+						<Label for="layer-tileset">Tileset</Label>
+						<select
+							id="layer-tileset"
+							class="h-9 rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							bind:value={tileTilesetId}
+						>
+							{#each tilesets as tileset (tileset.id)}
+								<option value={tileset.id}>{tileset.name}</option>
+							{/each}
+						</select>
+					</div>
+					<label class="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+						<span>
+							Place-only mode
+							<span class="block text-[10px]">Use a layer-specific grid size and shape.</span>
+						</span>
+						<Switch
+							checked={tilePlaceOnly}
+							onCheckedChange={(checked) => (tilePlaceOnly = checked)}
+							aria-label="Place-only mode"
+						/>
+					</label>
+					{#if tilePlaceOnly}
+						<div class="grid grid-cols-2 gap-2">
+							<div class="grid gap-1.5">
+								<Label for="layer-tile-width">Tile width</Label>
+								<Input
+									id="layer-tile-width"
+									type="number"
+									min={1}
+									max={2048}
+									bind:value={tileWidth}
+								/>
+							</div>
+							<div class="grid gap-1.5">
+								<Label for="layer-tile-height">Tile height</Label>
+								<Input
+									id="layer-tile-height"
+									type="number"
+									min={1}
+									max={2048}
+									bind:value={tileHeight}
+								/>
+							</div>
+						</div>
+						<div class="grid grid-cols-2 gap-2">
+							<div class="grid gap-1.5">
+								<Label for="layer-tile-shape">Shape</Label>
+								<select
+									id="layer-tile-shape"
+									class="h-9 rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+									bind:value={tileShape}
+								>
+									{#each TILE_SHAPES as entry (entry.id)}
+										<option value={entry.id}>{entry.label}</option>
+									{/each}
+								</select>
+							</div>
+							{#if tileShape === "hexagonal"}
+								<div class="grid gap-1.5">
+									<Label for="layer-tile-hex">Orientation</Label>
+									<select
+										id="layer-tile-hex"
+										class="h-9 rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+										bind:value={tileHex}
+									>
+										{#each TILE_HEX_ORIENTATIONS as entry (entry.id)}
+											<option value={entry.id}>{entry.label}</option>
+										{/each}
+									</select>
+								</div>
+							{/if}
+						</div>
+					{/if}
+				</div>
+			{/if}
 
 			<div class="grid gap-2">
 				<div class="flex items-center justify-between">

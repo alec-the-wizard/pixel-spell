@@ -13,6 +13,7 @@
 	import FolderInput from "@lucide/svelte/icons/folder-input";
 	import FolderOutput from "@lucide/svelte/icons/folder-output";
 	import FolderPlus from "@lucide/svelte/icons/folder-plus";
+	import LayoutGridPlus from "@lucide/svelte/icons/layout-grid-plus";
 	import Ghost from "@lucide/svelte/icons/ghost";
 	import Lock from "@lucide/svelte/icons/lock";
 	import LockOpen from "@lucide/svelte/icons/lock-open";
@@ -648,6 +649,16 @@
 			aria-label="New group"
 		>
 			<FolderPlus class="size-3.5" />
+		</Button>
+		<Button
+			variant="ghost"
+			size="icon-xs"
+			class="text-muted-foreground"
+			onclick={() => editor.addTilemap()}
+			title="New tilemap layer"
+			aria-label="New tilemap layer"
+		>
+			<LayoutGridPlus class="size-3.5" />
 		</Button>
 		<Button
 			variant="ghost"
@@ -1291,6 +1302,16 @@
 								aria-label="New group"
 							>
 								<FolderPlus class="size-3.5" />
+							</Button>
+							<Button
+								variant="ghost"
+								size="icon-xs"
+								class="flex size-7 text-muted-foreground"
+								onclick={() => editor.addTilemap()}
+								title="New tilemap layer"
+								aria-label="New tilemap layer"
+							>
+								<LayoutGridPlus class="size-3.5" />
 							</Button>
 						</div>
 					</th>

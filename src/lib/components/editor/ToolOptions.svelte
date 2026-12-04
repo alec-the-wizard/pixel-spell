@@ -7,6 +7,7 @@
 	import { Switch } from "$lib/components/ui/switch/index.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
 	import { TOOL_BY_ID, usesPixelPerfect } from "$lib/editor/tools.js";
+	import { isTilesetTool } from "$lib/editor/tilemap.js";
 	import type { GradientDither } from "$lib/editor/types.js";
 	import BrushSettings from "./BrushSettings.svelte";
 	import DitherSettings from "./DitherSettings.svelte";
@@ -54,11 +55,13 @@
 		<div class="min-w-0 flex-1">
 			<div class="flex items-center gap-1.5">
 				<span class="truncate text-xs font-medium">{tool.label}</span>
-				<kbd
-					class="rounded border bg-muted px-1 font-mono text-[10px] text-muted-foreground"
-				>
-					{tool.shortcut}
-				</kbd>
+				{#if tool.shortcut}
+					<kbd
+						class="rounded border bg-muted px-1 font-mono text-[10px] text-muted-foreground"
+					>
+						{tool.shortcut}
+					</kbd>
+				{/if}
 			</div>
 			<p class="truncate text-[10px] text-muted-foreground">{tool.description}</p>
 		</div>
@@ -374,6 +377,24 @@
 								{option.label}
 							</Button>
 						{/each}
+					</div>
+				</div>
+			{:else if isTilesetTool(editor.tool)}
+				<div class="space-y-2.5">
+					<div class="rounded-lg border border-dashed bg-muted/30 p-3">
+						<p class="text-[10px] leading-relaxed text-muted-foreground">
+							Tile tools paint whole cells on the active tilemap layer. Pick
+							tiles, flip them, and enable autotiling in the Tileset panel.
+						</p>
+					</div>
+					<div
+						class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2"
+					>
+						<OptionLabel
+							label="Autotiling"
+							help="Resolve the placed tile from its neighbors' peering bits."
+						/>
+						<Switch bind:checked={editor.tileAutotile} aria-label="Autotiling" />
 					</div>
 				</div>
 			{:else}

@@ -159,6 +159,7 @@ function template(): MenuItemConstructorOptions[] {
 			submenu: [
 				command("project.scale-canvas", "Scale Canvas…"),
 				command("project.resize-canvas", "Resize Canvas…"),
+				command("project.properties", "Project Properties…"),
 				{ type: "separator" },
 				command("project.crop-content", "Crop to Content"),
 				command("project.crop-selection", "Crop to Selection", undefined, {
@@ -184,6 +185,10 @@ function template(): MenuItemConstructorOptions[] {
 						},
 					],
 				},
+				{ type: "separator" },
+				command("layer.add-tilemap", "New Tilemap Layer"),
+				command("tileset.import", "Import Tileset…"),
+				command("tileset.export", "Export Tileset…"),
 			],
 		},
 		{
@@ -286,6 +291,20 @@ function template(): MenuItemConstructorOptions[] {
 					checked: menuState.showReferenceBoard,
 					click: () => sendCommand("view.toggle-reference-board"),
 				},
+				{
+					id: "view.toggle-timeline",
+					label: "Show Timeline",
+					type: "checkbox",
+					checked: menuState.showTimeline,
+					click: () => sendCommand("view.toggle-timeline"),
+				},
+				{
+					id: "view.toggle-tileset",
+					label: "Show Tileset",
+					type: "checkbox",
+					checked: menuState.showTileset,
+					click: () => sendCommand("view.toggle-tileset"),
+				},
 				{ type: "separator" },
 				{
 					id: "view.toggle-double-tool",
@@ -373,6 +392,8 @@ export function updateMenuState(next: Partial<DesktopMenuState>): void {
 	setChecked("view.toggle-preview", menuState.showPreview);
 	setChecked("view.toggle-brush-preview", menuState.showBrushPreview);
 	setChecked("view.toggle-reference-board", menuState.showReferenceBoard);
+	setChecked("view.toggle-timeline", menuState.showTimeline);
+	setChecked("view.toggle-tileset", menuState.showTileset);
 	setChecked("view.toggle-double-tool", menuState.doubleTool);
 	setChecked("project.color-mode-rgba", menuState.colorMode === "rgba");
 	setChecked("project.color-mode-indexed", menuState.colorMode === "indexed");

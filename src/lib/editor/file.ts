@@ -17,7 +17,23 @@ import {
 	MAX_REFERENCE_COUNT,
 	MAX_TOTAL_REFERENCE_BYTES,
 } from "./reference.js";
-import type { Frame, GroupEffect, Layer, PixelDoc, ReferenceImage } from "./types.js";
+import {
+	MAX_TILESET_DIMENSION,
+	MAX_TILESET_TILES,
+	createTilemapCel,
+} from "./tilemap.js";
+import type {
+	Frame,
+	GroupEffect,
+	Layer,
+	PixelDoc,
+	ReferenceImage,
+	TileDef,
+	TileHexOrientation,
+	TilemapCel,
+	TileShape,
+	Tileset,
+} from "./types.js";
 
 export interface LoadedProject {
 	doc: PixelDoc;
@@ -29,7 +45,7 @@ export interface LoadedProject {
 
 const MAGIC = [0x50, 0x58, 0x53, 0x50]; // "PXSP"
 /** Only the current format is accepted; this app has no released legacy files. */
-const FORMAT_VERSION = 7;
+const FORMAT_VERSION = 8;
 const METHOD_RAW = 0;
 const METHOD_RLE = 1;
 const HEADER_SIZE = 4 + 1 + 1 + 2 + 2 + 1 + 2 + 2 + 4;
@@ -51,6 +67,7 @@ interface ProjectMeta {
 	colorMode?: "rgba" | "indexed";
 	/** Project-level ruler guides, in document pixel coordinates. */
 	guides?: { orientation: "horizontal" | "vertical"; position: number }[];
+	tilesets?: TilesetMeta[];
 	layers: {
 		id: string;
 		name: string;
@@ -65,11 +82,28 @@ interface ProjectMeta {
 		collapsed?: boolean;
 		continuous?: boolean;
 		effects?: GroupEffect[];
+		isTilemap?: boolean;
+		tilesetId?: string;
+		tilePlaceOnly?: boolean;
+		tileWidth?: number;
+		tileHeight?: number;
+		tileShape?: TileShape;
+		tileHexOrientation?: TileHexOrientation;
 	}[];
 	/** Per-cel properties, keyed by frame index (frame ids are regenerated). */
 	celProps?: { layerId: string; frame: number; opacity?: number; zIndex?: number }[];
 	/** Linked cel pairs, by frame index. */
 	celLinks?: { layerId: string; a: number; b: number }[];
+}
+
+interface TilesetMeta {
+	id: string;
+	name: string;
+	tileWidth: number;
+	tileHeight: number;
+	shape: TileShape;
+	hexOrientation?: TileHexOrientation;
+	tiles: { probability?: number; peering?: number }[];
 }
 
 interface ReferenceMeta {
@@ -153,6 +187,12 @@ function encodeCel(pixels: Uint32Array): EncodedCel {
 		return { method: METHOD_RLE, bytes: rle };
 	}
 	return { method: METHOD_RAW, bytes: raw };
+}
+
+function padPixels(pixels: Uint32Array, length: number): Uint32Array {
+	const padded = new Uint32Array(Math.max(0, length));
+	padded.set(pixels.subarray(0, Math.min(pixels.length, padded.length)));
+	return padded;
 }
 
 function decodeCel(
@@ -267,6 +307,28 @@ export function serializeProject(
 					})),
 				}
 			: {}),
+		...(doc.tilesets?.length
+			? {
+					tilesets: doc.tilesets.map((tileset) => ({
+						id: tileset.id,
+						name: tileset.name,
+						tileWidth: tileset.tileWidth,
+						tileHeight: tileset.tileHeight,
+						shape: tileset.shape,
+						...(tileset.hexOrientation
+							? { hexOrientation: tileset.hexOrientation }
+							: {}),
+						tiles: tileset.tiles.map((tile) => ({
+							...(tile.probability !== undefined
+								? { probability: tile.probability }
+								: {}),
+							...(tile.peering !== undefined
+								? { peering: tile.peering }
+								: {}),
+						})),
+					})),
+				}
+			: {}),
 		layers: doc.layers.map((layer) => ({
 			id: layer.id,
 			name: layer.name,
@@ -283,6 +345,17 @@ export function serializeProject(
 			...(layer.collapsed ? { collapsed: true } : {}),
 			...(layer.continuous ? { continuous: true } : {}),
 			...(layer.effects?.length ? { effects: layer.effects } : {}),
+			...(layer.isTilemap ? { isTilemap: true } : {}),
+			...(layer.tilesetId ? { tilesetId: layer.tilesetId } : {}),
+			...(layer.tilePlaceOnly ? { tilePlaceOnly: true } : {}),
+			...(layer.tileWidth !== undefined ? { tileWidth: layer.tileWidth } : {}),
+			...(layer.tileHeight !== undefined
+				? { tileHeight: layer.tileHeight }
+				: {}),
+			...(layer.tileShape ? { tileShape: layer.tileShape } : {}),
+			...(layer.tileHexOrientation
+				? { tileHexOrientation: layer.tileHexOrientation }
+				: {}),
 		})),
 	};
 
@@ -328,6 +401,28 @@ export function serializeProject(
 		}
 	}
 
+	// Tile pixels live in their own section so the metadata stays small and
+	// repeated tiles are still stored exactly once per tileset entry.
+	const encodedTiles: EncodedCel[][] = [];
+	for (const tileset of doc.tilesets ?? []) {
+		const tiles: EncodedCel[] = [];
+		for (const tile of tileset.tiles) {
+			const expected = tileset.tileWidth * tileset.tileHeight;
+			tiles.push(
+				encodeCel(
+					tile.pixels.length === expected
+						? tile.pixels
+						: padPixels(tile.pixels, expected),
+				),
+			);
+		}
+		encodedTiles.push(tiles);
+	}
+
+	const tilemapLayers = doc.layers.filter(
+		(layer) => layer.isTilemap === true && !isGroupLayer(layer),
+	);
+
 	let referenceBytes = 0;
 	const referenceMeta: ReferenceMeta[] = doc.references.map((reference) => {
 		if (reference.bytes.length > MAX_REFERENCE_BYTES) {
@@ -366,6 +461,18 @@ export function serializeProject(
 	for (const cel of cels) total += 1 + 4 + cel.bytes.length;
 	total += 4 + referenceMetaBytes.length;
 	for (const reference of doc.references) total += 4 + reference.bytes.length;
+	total += 4;
+	for (const tiles of encodedTiles) {
+		for (const tile of tiles) total += 1 + 4 + tile.bytes.length;
+	}
+	total += 4;
+	for (const layer of tilemapLayers) {
+		for (let frame = 0; frame < frameCount; frame++) {
+			const grid = layer.tilemaps?.[frame];
+			const count = grid ? grid.cols * grid.rows : 0;
+			total += 4 + count * 5;
+		}
+	}
 	if (total > MAX_PROJECT_FILE_BYTES) {
 		throw new Error(
 			`This project is too large to save (${Math.round(MAX_PROJECT_FILE_BYTES / (1024 * 1024))} MB limit).`,
@@ -413,6 +520,40 @@ export function serializeProject(
 		offset += 4;
 		bytes.set(reference.bytes, offset);
 		offset += reference.bytes.length;
+	}
+
+	view.setUint32(offset, encodedTiles.length, true);
+	offset += 4;
+	for (const tiles of encodedTiles) {
+		for (const tile of tiles) {
+			view.setUint8(offset++, tile.method);
+			view.setUint32(offset, tile.bytes.length, true);
+			offset += 4;
+			bytes.set(tile.bytes, offset);
+			offset += tile.bytes.length;
+		}
+	}
+
+	view.setUint32(offset, tilemapLayers.length, true);
+	offset += 4;
+	for (const layer of tilemapLayers) {
+		for (let frame = 0; frame < frameCount; frame++) {
+			const grid = layer.tilemaps?.[frame];
+			const cols = grid?.cols ?? 1;
+			const rows = grid?.rows ?? 1;
+			const count = cols * rows;
+			view.setUint16(offset, Math.min(0xffff, cols), true);
+			offset += 2;
+			view.setUint16(offset, Math.min(0xffff, rows), true);
+			offset += 2;
+			for (let index = 0; index < count; index++) {
+				view.setInt32(offset, grid?.cells[index] ?? -1, true);
+				offset += 4;
+			}
+			for (let index = 0; index < count; index++) {
+				view.setUint8(offset++, grid?.transforms?.[index] ?? 0);
+			}
+		}
 	}
 
 	return bytes;
@@ -567,6 +708,47 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 			...(rawLayer.collapsed === true ? { collapsed: true } : {}),
 			...(rawLayer.continuous === true ? { continuous: true } : {}),
 			...(effects.length > 0 ? { effects } : {}),
+			...(rawLayer.isTilemap === true && !isGroup ? { isTilemap: true } : {}),
+			...(rawLayer.isTilemap === true &&
+			!isGroup &&
+			typeof rawLayer.tilesetId === "string" &&
+			rawLayer.tilesetId
+				? { tilesetId: rawLayer.tilesetId }
+				: {}),
+			...(rawLayer.isTilemap === true && rawLayer.tilePlaceOnly === true
+				? { tilePlaceOnly: true }
+				: {}),
+			...(rawLayer.isTilemap === true &&
+			Number.isFinite(Number(rawLayer.tileWidth))
+				? {
+						tileWidth: clamp(
+							Math.round(Number(rawLayer.tileWidth)),
+							1,
+							MAX_TILESET_DIMENSION,
+						),
+					}
+				: {}),
+			...(rawLayer.isTilemap === true &&
+			Number.isFinite(Number(rawLayer.tileHeight))
+				? {
+						tileHeight: clamp(
+							Math.round(Number(rawLayer.tileHeight)),
+							1,
+							MAX_TILESET_DIMENSION,
+						),
+					}
+				: {}),
+			...(rawLayer.isTilemap === true &&
+			(rawLayer.tileShape === "square" ||
+				rawLayer.tileShape === "isometric" ||
+				rawLayer.tileShape === "hexagonal")
+				? { tileShape: rawLayer.tileShape }
+				: {}),
+			...(rawLayer.isTilemap === true &&
+			(rawLayer.tileHexOrientation === "pointy" ||
+				rawLayer.tileHexOrientation === "flat")
+				? { tileHexOrientation: rawLayer.tileHexOrientation }
+				: {}),
 		});
 	}
 
@@ -660,6 +842,129 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 			locked: rawReference.locked === true,
 		});
 		offset += length;
+	}
+
+	// Tileset metadata is parsed with the rest of the document, while tile
+	// pixel data and tilemap grids follow the reference-board section.
+	const rawTilesets = Array.isArray(meta.tilesets) ? meta.tilesets : [];
+	if (rawTilesets.length > 256) return null;
+	if (offset + 4 > bytes.length) return null;
+	const storedTilesetCount = view.getUint32(offset, true);
+	offset += 4;
+	if (storedTilesetCount !== rawTilesets.length) return null;
+
+	const tilesets: Tileset[] = [];
+	const usedTilesetIds = new Set<string>();
+	for (const rawTileset of rawTilesets) {
+		if (!rawTileset || typeof rawTileset !== "object") return null;
+		const tileWidth = clamp(
+			Math.round(Number(rawTileset.tileWidth) || 1),
+			1,
+			MAX_TILESET_DIMENSION,
+		);
+		const tileHeight = clamp(
+			Math.round(Number(rawTileset.tileHeight) || 1),
+			1,
+			MAX_TILESET_DIMENSION,
+		);
+		const shape: TileShape =
+			rawTileset.shape === "isometric" || rawTileset.shape === "hexagonal"
+				? rawTileset.shape
+				: "square";
+		const hexOrientation: TileHexOrientation =
+			rawTileset.hexOrientation === "flat" ? "flat" : "pointy";
+		const rawTiles = Array.isArray(rawTileset.tiles)
+			? rawTileset.tiles
+			: [];
+		if (rawTiles.length > MAX_TILESET_TILES) return null;
+		let tilesetId =
+			typeof rawTileset.id === "string" && rawTileset.id
+				? rawTileset.id
+				: uid("tileset");
+		if (usedTilesetIds.has(tilesetId)) tilesetId = uid("tileset");
+		usedTilesetIds.add(tilesetId);
+
+		const tiles: TileDef[] = [];
+		for (const rawTile of rawTiles) {
+			if (offset + 5 > bytes.length) return null;
+			const method = view.getUint8(offset++);
+			const length = view.getUint32(offset, true);
+			offset += 4;
+			if (length > bytes.length - offset) return null;
+			const decoded = decodeCel(
+				bytes,
+				offset,
+				length,
+				method,
+				tileWidth * tileHeight,
+			);
+			offset = decoded.nextOffset;
+			const entry = rawTile && typeof rawTile === "object" ? rawTile : {};
+			const tile: TileDef = { pixels: decoded.pixels };
+			if (Number.isFinite(Number(entry.probability))) {
+				tile.probability = clamp(Number(entry.probability), 0, 100);
+			}
+			if (Number.isFinite(Number(entry.peering))) {
+				tile.peering = Math.round(Number(entry.peering)) & 0xff;
+			}
+			tiles.push(tile);
+		}
+
+		tilesets.push({
+			id: tilesetId,
+			name:
+				typeof rawTileset.name === "string" && rawTileset.name.trim()
+					? rawTileset.name.slice(0, 60)
+					: `Tileset ${tilesets.length + 1}`,
+			tileWidth,
+			tileHeight,
+			shape,
+			...(shape === "hexagonal" ? { hexOrientation } : {}),
+			tiles,
+		});
+	}
+
+	const tilemapLayers = layers.filter(
+		(layer) => layer.isTilemap === true && !isGroupLayer(layer),
+	);
+	if (offset + 4 > bytes.length) return null;
+	const storedTilemapLayerCount = view.getUint32(offset, true);
+	offset += 4;
+	if (storedTilemapLayerCount !== tilemapLayers.length) return null;
+	const maxTilemapCells = 4_000_000;
+	for (const layer of tilemapLayers) {
+		const grids: TilemapCel[] = [];
+		for (let frame = 0; frame < frameCount; frame++) {
+			if (offset + 4 > bytes.length) return null;
+			const cols = view.getUint16(offset, true);
+			offset += 2;
+			const rows = view.getUint16(offset, true);
+			offset += 2;
+			const count = cols * rows;
+			if (cols < 1 || rows < 1 || count > maxTilemapCells) return null;
+			if (offset + count * 5 > bytes.length) return null;
+			const cells = new Int32Array(count);
+			for (let index = 0; index < count; index++) {
+				cells[index] = view.getInt32(offset, true);
+				offset += 4;
+			}
+			const transforms = new Uint8Array(count);
+			let hasTransform = false;
+			for (let index = 0; index < count; index++) {
+				const value = view.getUint8(offset++) & 15;
+				transforms[index] = value;
+				if (value !== 0) hasTransform = true;
+			}
+			grids.push(
+				createTilemapCel(
+					cols,
+					rows,
+					cells,
+					hasTransform ? transforms : undefined,
+				),
+			);
+		}
+		layer.tilemaps = grids;
 	}
 
 	if (offset !== bytes.length) return null;
@@ -774,6 +1079,7 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 			...(colorMode === "indexed" ? { colorMode } : {}),
 			...(guides.length ? { guides } : {}),
 			...(celProps ? { celProps } : {}),
+			...(tilesets.length ? { tilesets } : {}),
 		},
 		palette: normalizePalette(meta.palette),
 		activeFrame,

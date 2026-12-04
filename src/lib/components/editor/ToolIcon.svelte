@@ -3,6 +3,9 @@
 	import Dices from "@lucide/svelte/icons/dices";
 	import Droplets from "@lucide/svelte/icons/droplets";
 	import Eraser from "@lucide/svelte/icons/eraser";
+	import Grid2x2Check from "@lucide/svelte/icons/grid-2x2-check";
+	import Grid2x2Plus from "@lucide/svelte/icons/grid-2x2-plus";
+	import Grid2x2X from "@lucide/svelte/icons/grid-2x2-x";
 	import Hand from "@lucide/svelte/icons/hand";
 	import LassoSelect from "@lucide/svelte/icons/lasso-select";
 	import LetterS from "@lucide/svelte/icons/letter-s";
@@ -53,6 +56,20 @@
 	<Droplets class={className} />
 {:else if tool === "jumble"}
 	<Dices class={className} />
+{:else if tool === "tile-pencil"}
+	<Grid2x2Plus class={className} />
+{:else if tool === "tile-line"}
+	<Grid2x2X class={className} />
+{:else if tool === "tile-rect"}
+	<Grid2x2Check class={className} />
+{:else if tool === "tile-eraser"}
+	<Eraser class={className} />
+{:else if tool === "tile-fill"}
+	<PaintBucket class={className} />
+{:else if tool === "tile-picker"}
+	<Pipette class={className} />
+{:else if tool === "tile-select"}
+	<SquareDashed class={className} />
 {:else}
 	<Pipette class={className} />
 {/if}

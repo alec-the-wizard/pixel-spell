@@ -15,7 +15,14 @@ export type ToolId =
 	| "gradient"
 	| "eyedropper"
 	| "blur"
-	| "jumble";
+	| "jumble"
+	| "tile-pencil"
+	| "tile-eraser"
+	| "tile-fill"
+	| "tile-picker"
+	| "tile-line"
+	| "tile-rect"
+	| "tile-select";
 
 /** Raster shapes available to the shape and shape-selection tools. */
 export type ShapeKind = "rectangle" | "ellipse" | "star" | "heart";
@@ -157,6 +164,48 @@ export type BlendMode =
 	| "add"
 	| "subtract";
 
+/** Shape of a tileset's cells. */
+export type TileShape = "square" | "isometric" | "hexagonal";
+
+/** Hex grid orientation; pointy-top rows stagger, flat-top columns stagger. */
+export type TileHexOrientation = "pointy" | "flat";
+
+/** One tile image in a tileset. Pixels use the shared packed RGBA format. */
+export interface TileDef {
+	pixels: Uint32Array;
+	/** Relative chance of being picked when several tiles are selected (0–1+). */
+	probability?: number;
+	/**
+	 * Autotiling peering bits, clockwise from north: N, NE, E, SE, S, SW, W, NW.
+	 * A set bit means the tile connects to that neighbor.
+	 */
+	peering?: number;
+}
+
+/** A collection of equally sized tile images plus its grid geometry. */
+export interface Tileset {
+	id: string;
+	name: string;
+	tileWidth: number;
+	tileHeight: number;
+	shape: TileShape;
+	/** Only meaningful for hexagonal tilesets. */
+	hexOrientation?: TileHexOrientation;
+	tiles: TileDef[];
+}
+
+/** One frame of tile indices for a tilemap layer. */
+export interface TilemapCel {
+	/** Number of tile columns in the grid. */
+	cols: number;
+	/** Number of tile rows in the grid. */
+	rows: number;
+	/** Tile index per cell; -1 is empty. */
+	cells: Int32Array;
+	/** Optional dihedral transform per cell (0 means untransformed). */
+	transforms?: Uint8Array;
+}
+
 export interface Layer {
 	id: string;
 	name: string;
@@ -182,6 +231,22 @@ export interface Layer {
 	continuous?: boolean;
 	/** Non-destructive effect stack for a group node (missing means none). */
 	effects?: GroupEffect[];
+	/** True when this layer stores tile indices instead of free pixels. */
+	isTilemap?: boolean;
+	/** Tileset used by this tilemap layer. */
+	tilesetId?: string;
+	/** One tile grid per animation frame. Empty for non-tilemap layers. */
+	tilemaps?: TilemapCel[];
+	/**
+	 * Place-only mode keeps the layer's own grid size/shape instead of the
+	 * tileset's, so isometric tiles can extend past their grid cell.
+	 */
+	tilePlaceOnly?: boolean;
+	/** Per-layer grid overrides used by place-only mode. */
+	tileWidth?: number;
+	tileHeight?: number;
+	tileShape?: TileShape;
+	tileHexOrientation?: TileHexOrientation;
 }
 
 /** Per-cel presentation properties (opacity and stacking order). */
@@ -247,6 +312,8 @@ export interface PixelDoc {
 	colorMode?: ColorMode;
 	/** Per-cel properties keyed by `${layerId}:${frameId}`. */
 	celProps?: Record<string, CelProps>;
+	/** Project tilesets. Tilemap layers reference one by id. */
+	tilesets?: Tileset[];
 }
 
 export interface ProjectTab {

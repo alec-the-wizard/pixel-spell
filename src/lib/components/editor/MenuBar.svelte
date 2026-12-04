@@ -26,6 +26,8 @@
 	import Images from "@lucide/svelte/icons/images";
 	import Info from "@lucide/svelte/icons/info";
 	import Keyboard from "@lucide/svelte/icons/keyboard";
+	import LayoutDashboard from "@lucide/svelte/icons/layout-dashboard";
+	import LayoutGrid from "@lucide/svelte/icons/layout-grid";
 	import Layers2 from "@lucide/svelte/icons/layers-2";
 	import Link2 from "@lucide/svelte/icons/link-2";
 	import Lock from "@lucide/svelte/icons/lock";
@@ -75,6 +77,7 @@
 		onAbout,
 		onScaleCanvas,
 		onResizeCanvas,
+		onProjectProperties,
 		onGridSettings,
 		onOutline,
 		onDropShadow,
@@ -96,6 +99,7 @@
 		onAbout: () => void;
 		onScaleCanvas: () => void;
 		onResizeCanvas: () => void;
+		onProjectProperties: () => void;
 		onGridSettings: () => void;
 		onOutline: () => void;
 		onDropShadow: () => void;
@@ -277,7 +281,7 @@
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item
 					onSelect={() => editor.copySelection()}
-					disabled={!editor.hasSelection}
+					disabled={!editor.canCopySelection}
 				>
 					<Copy class="size-4" />
 					Copy selection
@@ -287,7 +291,7 @@
 				</DropdownMenu.Item>
 				<DropdownMenu.Item
 					onSelect={() => editor.pasteSelection()}
-					disabled={!editor.hasClipboard}
+					disabled={!editor.canPasteSelection}
 				>
 					<ClipboardPaste class="size-4" />
 					Paste selection
@@ -321,6 +325,10 @@
 				<DropdownMenu.Item onSelect={onResizeCanvas}>
 					<Expand class="size-4" />
 					Resize Canvas…
+				</DropdownMenu.Item>
+				<DropdownMenu.Item onSelect={onProjectProperties}>
+					<Settings2 class="size-4" />
+					Project properties…
 				</DropdownMenu.Item>
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item
@@ -439,6 +447,29 @@
 					<Maximize2 class="size-4" />
 					Fit to window
 				</DropdownMenu.Item>
+				<DropdownMenu.Separator />
+				<DropdownMenu.Sub>
+					<DropdownMenu.SubTrigger title="Show or hide workspace panels.">
+						<LayoutDashboard class="size-4" />
+						Panels
+					</DropdownMenu.SubTrigger>
+					<DropdownMenu.SubContent class="w-48">
+						<DropdownMenu.CheckboxItem
+							checked={editor.showTimeline}
+							onCheckedChange={(checked) => editor.setShowTimeline(checked)}
+						>
+							<Layers2 class="size-4" />
+							Show Timeline
+						</DropdownMenu.CheckboxItem>
+						<DropdownMenu.CheckboxItem
+							checked={editor.showTileset}
+							onCheckedChange={(checked) => editor.setShowTileset(checked)}
+						>
+							<LayoutGrid class="size-4" />
+							Show Tileset
+						</DropdownMenu.CheckboxItem>
+					</DropdownMenu.SubContent>
+				</DropdownMenu.Sub>
 				<DropdownMenu.Separator />
 				<DropdownMenu.CheckboxItem bind:checked={editor.showGrid}>
 					<Grid3x3 class="size-4" />

@@ -115,6 +115,55 @@ export const TOOLS: ToolDef[] = [
 		description: "Scramble pixels in a round area",
 		shortcut: "J",
 	},
+	{
+		id: "tile-pencil",
+		label: "Tile pencil",
+		description: "Paint the selected tile into the active tilemap layer",
+		shortcut: "",
+		enabledByDefault: false,
+	},
+	{
+		id: "tile-eraser",
+		label: "Tile eraser",
+		description: "Remove tiles from the active tilemap layer",
+		shortcut: "",
+		enabledByDefault: false,
+	},
+	{
+		id: "tile-fill",
+		label: "Tile bucket",
+		description: "Fill a connected area with the selected tile",
+		shortcut: "",
+		enabledByDefault: false,
+	},
+	{
+		id: "tile-picker",
+		label: "Tile picker",
+		description: "Pick a tile from the tilemap into the tileset selection",
+		shortcut: "",
+		enabledByDefault: false,
+	},
+	{
+		id: "tile-line",
+		label: "Tile line",
+		description: "Draw a straight line of tiles",
+		shortcut: "",
+		enabledByDefault: false,
+	},
+	{
+		id: "tile-rect",
+		label: "Tile rectangle",
+		description: "Draw a filled rectangle of tiles",
+		shortcut: "",
+		enabledByDefault: false,
+	},
+	{
+		id: "tile-select",
+		label: "Tile select",
+		description: "Select a rectangle of tilemap cells",
+		shortcut: "",
+		enabledByDefault: false,
+	},
 ];
 
 export const TOOL_BY_ID = Object.fromEntries(
