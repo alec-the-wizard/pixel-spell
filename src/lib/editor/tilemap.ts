@@ -354,6 +354,38 @@ export function transformedTilePixels(
  * first, then horizontal/vertical flips. Non-square tiles keep their dimensions;
  * rotation samples around the center and crops pixels that fall outside.
  */
+/**
+ * Maps a destination pixel in a transformed tile back to its source pixel.
+ * Returns null when the inverse lands outside the tile.
+ */
+export function inverseTileTransformPixel(
+	orientation: number,
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+): { x: number; y: number } | null {
+	const value = orientation & 15;
+	const flipH = (value & 1) !== 0;
+	const flipV = (value & 2) !== 0;
+	const rotations = (value >> 2) & 3;
+	const cx = (width - 1) / 2;
+	const cy = (height - 1) / 2;
+	let sx = x;
+	let sy = y;
+	// Undo the clockwise rotation to find the source pixel.
+	for (let step = 0; step < rotations; step++) {
+		const dx = sx - cx;
+		const dy = sy - cy;
+		sx = Math.round(cx + dy);
+		sy = Math.round(cy - dx);
+	}
+	if (flipH) sx = width - 1 - sx;
+	if (flipV) sy = height - 1 - sy;
+	if (sx < 0 || sy < 0 || sx >= width || sy >= height) return null;
+	return { x: sx, y: sy };
+}
+
 export function transformTilePixels(
 	pixels: Uint32Array,
 	width: number,
@@ -362,28 +394,13 @@ export function transformTilePixels(
 ): Uint32Array {
 	const value = orientation & 15;
 	if (value === 0) return pixels;
-	const flipH = (value & 1) !== 0;
-	const flipV = (value & 2) !== 0;
-	const rotations = (value >> 2) & 3;
 	const output = new Uint32Array(width * height);
-	const cx = (width - 1) / 2;
-	const cy = (height - 1) / 2;
 
 	for (let y = 0; y < height; y++) {
 		for (let x = 0; x < width; x++) {
-			let sx = x;
-			let sy = y;
-			// Undo the clockwise rotation to find the source pixel.
-			for (let step = 0; step < rotations; step++) {
-				const dx = sx - cx;
-				const dy = sy - cy;
-				sx = Math.round(cx + dy);
-				sy = Math.round(cy - dx);
-			}
-			if (flipH) sx = width - 1 - sx;
-			if (flipV) sy = height - 1 - sy;
-			if (sx < 0 || sy < 0 || sx >= width || sy >= height) continue;
-			output[y * width + x] = pixels[sy * width + sx]!;
+			const source = inverseTileTransformPixel(value, x, y, width, height);
+			if (!source) continue;
+			output[y * width + x] = pixels[source.y * width + source.x]!;
 		}
 	}
 	return output;

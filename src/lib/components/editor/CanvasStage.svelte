@@ -141,6 +141,12 @@
 		cells: Int32Array;
 		transforms: Uint8Array | null;
 	} | null = null;
+	/** Raster snapshot for pixel tools editing a tilemap layer. */
+	let tilemapPaintSession: {
+		layerId: string;
+		frame: number;
+		before: Uint32Array;
+	} | null = null;
 
 
 	let sprayTimer: ReturnType<typeof setInterval> | null = null;
@@ -279,9 +285,7 @@
 			? String(editor.gridWidth)
 			: "custom",
 	);
-	let isDrawable = $derived(
-		editor.activeLayerDrawable && !editor.activeTilemapLayer,
-	);
+	let isDrawable = $derived(editor.activeLayerDrawable);
 	let isTilemapDrawable = $derived(
 		editor.activeLayerDrawable && !!editor.activeTilemapLayer,
 	);
@@ -1078,7 +1082,9 @@
 	}
 
 	function isEditable(): boolean {
-		return isDrawable;
+		// Selection transforms operate on whole raster cels; tilemap layers must
+		// be edited through their tile pixels instead.
+		return isDrawable && !editor.activeTilemapLayer;
 	}
 
 	function setCursor(point: Point | null): void {
@@ -1652,6 +1658,8 @@
 				cel.set(curveBackup);
 				editor.touch();
 			}
+			// The preview was never committed to tiles, so discard the session.
+			tilemapPaintSession = null;
 		}
 
 		curvePhase = "idle";
@@ -1666,6 +1674,7 @@
 
 	function finishCurve(): void {
 		resetCurveState(false);
+		commitTilemapPixelSession();
 	}
 
 	function appendPixelPerfectPointTo(
@@ -1973,6 +1982,36 @@
 		tileStrokeLast = null;
 		tileSelectStart = null;
 		tileGridBackup = null;
+	}
+
+	/** Captures the pre-stroke raster when a normal tool edits a tilemap. */
+	function startTilemapPixelSession(cel: Uint32Array): void {
+		const layer = editor.activeTilemapLayer;
+		if (!layer) return;
+		if (
+			tilemapPaintSession &&
+			tilemapPaintSession.layerId === layer.id &&
+			tilemapPaintSession.frame === editor.activeFrame
+		) {
+			return;
+		}
+		tilemapPaintSession = {
+			layerId: layer.id,
+			frame: editor.activeFrame,
+			before: new Uint32Array(cel),
+		};
+	}
+
+	/** Writes the finished raster stroke back into tiles and grid cells. */
+	function commitTilemapPixelSession(): void {
+		const session = tilemapPaintSession;
+		if (!session) return;
+		tilemapPaintSession = null;
+		editor.commitTilemapPixelEdit(
+			session.layerId,
+			session.frame,
+			session.before,
+		);
 	}
 
 	function startPan(event: PointerEvent): void {
@@ -3377,6 +3416,7 @@
 		const layer = editor.activeLayer;
 		const cel = layer.cels[editor.activeFrame];
 		if (!cel) return;
+		startTilemapPixelSession(cel);
 
 		if (tool === "curve") {
 			if (curvePhase === "idle") {
@@ -3432,7 +3472,7 @@
 				editor.selection,
 				editor.lockAlpha,
 				() =>
-					editor.pushHistoryCel(
+					editor.pushPaintHistory(
 						layer.id,
 						editor.activeFrame,
 						TOOL_BY_ID.fill.label,
@@ -3440,6 +3480,7 @@
 				strokeDither,
 			);
 			if (changed) editor.touch();
+			commitTilemapPixelSession();
 			return;
 		}
 
@@ -3456,7 +3497,7 @@
 			return;
 		}
 
-		editor.pushHistoryCel(
+		editor.pushPaintHistory(
 			layer.id,
 			editor.activeFrame,
 			TOOL_BY_ID[tool].label,
@@ -3587,7 +3628,7 @@
 				if (!curveEnd || curveEnd.x !== point.x || curveEnd.y !== point.y) {
 					curveEnd = point;
 					if (!curveHistoryPushed) {
-						editor.pushHistoryCel(
+						editor.pushPaintHistory(
 							editor.activeLayerId,
 							editor.activeFrame,
 							TOOL_BY_ID.curve.label,
@@ -3647,7 +3688,7 @@
 				last = point;
 				changed = drawGradient(cel, point, () => {
 					if (gradientHistoryPushed) return;
-					editor.pushHistoryCel(
+					editor.pushPaintHistory(
 						editor.activeLayerId,
 						editor.activeFrame,
 						TOOL_BY_ID.gradient.label,
@@ -3765,6 +3806,7 @@
 			strokeRadial = null;
 			if (commit) editor.touch();
 		}
+		commitTilemapPixelSession();
 		releasePointer(event);
 		setCursor(pixelFromEvent(event));
 	}

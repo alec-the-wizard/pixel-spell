@@ -160,6 +160,7 @@ function template(): MenuItemConstructorOptions[] {
 				command("project.scale-canvas", "Scale Canvas…"),
 				command("project.resize-canvas", "Resize Canvas…"),
 				command("project.properties", "Project Properties…"),
+				command("project.tileset-properties", "Tileset Properties…"),
 				{ type: "separator" },
 				command("project.crop-content", "Crop to Content"),
 				command("project.crop-selection", "Crop to Selection", undefined, {

@@ -1,11 +1,11 @@
 <script lang="ts">
 	import ChevronDown from "@lucide/svelte/icons/chevron-down";
+	import Copy from "@lucide/svelte/icons/copy";
 	import Download from "@lucide/svelte/icons/download";
 	import FileJson from "@lucide/svelte/icons/file-json";
 	import FlipHorizontal2 from "@lucide/svelte/icons/flip-horizontal-2";
 	import FlipVertical2 from "@lucide/svelte/icons/flip-vertical-2";
 	import LayoutGrid from "@lucide/svelte/icons/layout-grid";
-	import PencilLine from "@lucide/svelte/icons/pencil-line";
 	import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
 	import RotateCw from "@lucide/svelte/icons/rotate-cw";
 	import Settings2 from "@lucide/svelte/icons/settings-2";
@@ -92,9 +92,15 @@
 		editor.selectTile(index, additive ? "toggle" : "replace");
 	}
 
-	function editTile(index: number): void {
+	function openTileProperties(index: number): void {
 		editor.selectTile(index, "replace");
-		editor.tileEditorOpen = true;
+		editor.tilePropertiesOpen = true;
+	}
+
+	function duplicateTile(): void {
+		if (!tileset) return;
+		const index = editor.tileSelection[0] ?? 0;
+		editor.duplicateTile(tileset.id, index);
 	}
 
 	function tileTitle(index: number): string {
@@ -137,9 +143,9 @@
 			variant="ghost"
 			size="icon-xs"
 			class="shrink-0 text-muted-foreground"
-			onclick={() => (editor.projectPropertiesOpen = true)}
-			title="Project properties and tilesets"
-			aria-label="Project properties and tilesets"
+			onclick={() => (editor.tilesetPropertiesOpen = true)}
+			title="Tileset properties"
+			aria-label="Tileset properties"
 		>
 			<Settings2 class="size-3.5" />
 		</Button>
@@ -151,7 +157,7 @@
 				<p class="text-sm font-medium">No tileset yet</p>
 				<p class="text-xs text-muted-foreground">
 					Create a tilemap layer to start placing tiles, or import a tileset
-					from the project properties dialog.
+					from the tileset properties dialog.
 				</p>
 				<Button size="sm" onclick={() => editor.addTilemap()}>
 					<LayoutGrid class="size-4" />
@@ -184,7 +190,7 @@
 								{/each}
 							</DropdownMenu.RadioGroup>
 							<DropdownMenu.Separator />
-							<DropdownMenu.Item onSelect={() => (editor.projectPropertiesOpen = true)}>
+							<DropdownMenu.Item onSelect={() => (editor.tilesetPropertiesOpen = true)}>
 								<Settings2 class="size-4" />
 								Manage tilesets…
 							</DropdownMenu.Item>
@@ -317,26 +323,6 @@
 						Flip new tiles vertically
 					</Tooltip.Content>
 				</Tooltip.Root>
-				<Tooltip.Root>
-					<Tooltip.Trigger>
-						{#snippet child({ props })}
-							<Button
-								{...props}
-								variant="ghost"
-								size="icon-xs"
-								class="ml-auto text-muted-foreground"
-								onclick={() => (editor.tileEditorOpen = true)}
-								disabled={layer?.tilePlaceOnly === true}
-								aria-label="Edit selected tile pixels"
-							>
-								<PencilLine class="size-3.5" />
-							</Button>
-						{/snippet}
-					</Tooltip.Trigger>
-					<Tooltip.Content side="bottom" sideOffset={6} class="px-2 py-1 text-xs">
-						Edit the selected tile's pixels
-					</Tooltip.Content>
-				</Tooltip.Root>
 			</div>
 
 			<div class="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5">
@@ -389,7 +375,7 @@
 							Export tilemap JSON…
 						</DropdownMenu.Item>
 						<DropdownMenu.Separator />
-						<DropdownMenu.Item onSelect={() => (editor.projectPropertiesOpen = true)}>
+						<DropdownMenu.Item onSelect={() => (editor.tilesetPropertiesOpen = true)}>
 							<Settings2 class="size-4" />
 							Manage tilesets…
 						</DropdownMenu.Item>
@@ -426,7 +412,7 @@
 									: "border-border",
 							)}
 							onclick={(event) => selectTile(index, event)}
-							ondblclick={() => editTile(index)}
+							ondblclick={() => openTileProperties(index)}
 							oncontextmenu={(event) => {
 								event.preventDefault();
 								editor.selectTile(index, "replace");
@@ -473,6 +459,16 @@
 					variant="ghost"
 					size="icon-xs"
 					class="ml-auto text-muted-foreground"
+					onclick={duplicateTile}
+					title="Duplicate selected tile"
+					aria-label="Duplicate selected tile"
+				>
+					<Copy class="size-3.5" />
+				</Button>
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					class="text-muted-foreground"
 					onclick={() => (editor.tilePropertiesOpen = true)}
 					title="Selected tile properties (probability and peering bits)"
 					aria-label="Selected tile properties"

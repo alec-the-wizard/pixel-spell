@@ -423,8 +423,15 @@ const ACTION_COMMANDS: CommandDef[] = [
 		id: "project.properties",
 		label: "Project properties…",
 		group: "Project",
-		keywords: "name size fps tilesets tile size shape project settings",
+		keywords: "name size fps color mode project settings",
 		run: () => (editor.projectPropertiesOpen = true),
+	},
+	{
+		id: "project.tileset-properties",
+		label: "Tileset properties…",
+		group: "Project",
+		keywords: "tilesets tile size shape isometric hexagonal autotile import export",
+		run: () => (editor.tilesetPropertiesOpen = true),
 	},
 	{
 		id: "tileset.import",
@@ -439,15 +446,6 @@ const ACTION_COMMANDS: CommandDef[] = [
 		group: "Project",
 		keywords: "tiles tileset png atlas godot tres tilemap json",
 		run: () => (editor.tilesetExportOpen = true),
-	},
-	{
-		id: "tile.edit-pixels",
-		label: "Edit tile pixels…",
-		group: "Project",
-		keywords: "tileset tile draw image",
-		enabled: () =>
-			!!editor.activeTileset && editor.activeTilemapLayer?.tilePlaceOnly !== true,
-		run: () => (editor.tileEditorOpen = true),
 	},
 	{
 		id: "tile.properties",

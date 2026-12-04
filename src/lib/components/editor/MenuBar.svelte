@@ -330,6 +330,10 @@
 					<Settings2 class="size-4" />
 					Project properties…
 				</DropdownMenu.Item>
+				<DropdownMenu.Item onSelect={() => (editor.tilesetPropertiesOpen = true)}>
+					<LayoutGrid class="size-4" />
+					Tileset properties…
+				</DropdownMenu.Item>
 				<DropdownMenu.Separator />
 				<DropdownMenu.Item
 					onSelect={() => editor.cropToContent()}

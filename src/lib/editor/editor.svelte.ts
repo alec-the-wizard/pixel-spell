@@ -160,13 +160,16 @@ import type {
 	ViewportSize,
 } from "./types.js";
 import {
+	MAX_TILESET_TILES,
 	autotileTileAt,
 	chooseWeightedTile,
 	cloneTilemapCel,
 	cloneTileset,
+	createTile,
 	createTileset,
 	createTilemapCel,
 	geometryFor,
+	inverseTileTransformPixel,
 	isTilemapLayer,
 	isTilesetTool,
 	layerTileset,
@@ -174,6 +177,7 @@ import {
 	rasterizeTilemap,
 	resampleTilemap,
 	tileCellAt,
+	tileCellOrigin,
 	tileGridSize,
 	tilemapCellIndex,
 	tilemapTileAt,
@@ -597,8 +601,8 @@ export class EditorState {
 		rows: number;
 	} | null>(null);
 	projectPropertiesOpen = $state(false);
+	tilesetPropertiesOpen = $state(false);
 	tilePropertiesOpen = $state(false);
-	tileEditorOpen = $state(false);
 	tilesetImportOpen = $state(false);
 	tilesetExportOpen = $state(false);
 	tilesetExportFormat = $state<"png" | "godot" | "json">("png");
@@ -4645,23 +4649,152 @@ export class EditorState {
 		}
 	}
 
-	/** Replaces one tile's pixels, used by the tile pixel editor. */
-	setTilePixels(tilesetId: string, tileIndex: number, pixels: Uint32Array): void {
-		const tileset = this.tilesets.find((entry) => entry.id === tilesetId);
-		const tile = tileset?.tiles[tileIndex];
-		if (!tileset || !tile) return;
-		const expected = tileset.tileWidth * tileset.tileHeight;
-		const fitted =
-			pixels.length === expected
-				? pixels
-				: (() => {
-						const next = new Uint32Array(expected);
-						next.set(pixels.subarray(0, Math.min(pixels.length, expected)));
-						return next;
-					})();
-		tile.pixels = this.#indexedPixels(fitted);
-		this.refreshTilemapsUsingTileset(tilesetId);
+	/**
+	 * Records a pixel-edit history step. Tilemap layers need a full snapshot
+	 * because editing their raster also rewrites tileset pixels and tile grids.
+	 */
+	pushPaintHistory(
+		layerId: string = this.activeLayerId,
+		frame: number = this.activeFrame,
+		label = "Pixel edit",
+	): void {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		if (isTilemapLayer(layer)) {
+			this.pushHistory(label);
+			return;
+		}
+		this.pushHistoryCel(layerId, frame, label);
+	}
+
+	/**
+	 * Converts the difference between a tilemap layer's previous raster and its
+	 * painted raster into tile pixel edits. Cells with no tile (or with a fully
+	 * transparent tile) receive a fresh tile; other cells edit their existing
+	 * tile in place, so every placed instance updates together.
+	 */
+	commitTilemapPixelEdit(
+		layerId: string,
+		frameIndex: number,
+		before: Uint32Array,
+	): number {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		const tileset = layer ? layerTileset(this.doc, layer) : null;
+		const grid = layer?.tilemaps?.[frameIndex];
+		const cel = layer?.cels[frameIndex];
+		if (!layer || !isTilemapLayer(layer) || !tileset || !grid || !cel) {
+			return 0;
+		}
+		if (before.length !== cel.length) return 0;
+		const geometry = geometryFor(tileset, layer);
+		const width = this.doc.width;
+		const height = this.doc.height;
+		const blankTiles = new Map<number, boolean>();
+		const modifiedTiles = new Set<number>();
+		let changed = 0;
+
+		const isBlankTile = (index: number): boolean => {
+			const cached = blankTiles.get(index);
+			if (cached !== undefined) return cached;
+			const tile = tileset.tiles[index];
+			let blank = true;
+			if (tile) {
+				for (const value of tile.pixels) {
+					if ((value >>> 24) !== 0) {
+						blank = false;
+						break;
+					}
+				}
+			}
+			blankTiles.set(index, blank);
+			return blank;
+		};
+
+		for (let y = 0; y < height; y++) {
+			for (let x = 0; x < width; x++) {
+				const index = y * width + x;
+				const next = cel[index] ?? 0;
+				if (next === (before[index] ?? 0)) continue;
+				const cell = tileCellAt(geometry, x, y);
+				const cellIndex = tilemapCellIndex(grid, cell.col, cell.row);
+				if (cellIndex < 0) continue;
+				const origin = tileCellOrigin(geometry, cell.col, cell.row);
+				const localX = x - origin.x;
+				const localY = y - origin.y;
+				if (
+					localX < 0 ||
+					localY < 0 ||
+					localX >= geometry.tileWidth ||
+					localY >= geometry.tileHeight
+				) {
+					continue;
+				}
+				const transform = grid.transforms?.[cellIndex] ?? 0;
+				const source = inverseTileTransformPixel(
+					transform,
+					localX,
+					localY,
+					geometry.tileWidth,
+					geometry.tileHeight,
+				);
+				if (!source) continue;
+				let tileIndex = grid.cells[cellIndex] ?? -1;
+				if (tileIndex < 0 || isBlankTile(tileIndex)) {
+					if (tileset.tiles.length >= MAX_TILESET_TILES) continue;
+					const tile = createTile(tileset.tileWidth, tileset.tileHeight);
+					const previous = tileset.tiles[tileIndex];
+					if (previous) {
+						if (previous.probability !== undefined) {
+							tile.probability = previous.probability;
+						}
+						if (previous.peering !== undefined) {
+							tile.peering = previous.peering;
+						}
+					}
+					tileset.tiles.push(tile);
+					tileIndex = tileset.tiles.length - 1;
+					grid.cells[cellIndex] = tileIndex;
+					blankTiles.set(tileIndex, false);
+				}
+				const tile = tileset.tiles[tileIndex];
+				if (!tile) continue;
+				tile.pixels[source.y * geometry.tileWidth + source.x] = next;
+				modifiedTiles.add(tileIndex);
+				changed++;
+			}
+		}
+
+		if (changed === 0) return 0;
+		for (const index of modifiedTiles) {
+			const tile = tileset.tiles[index];
+			if (!tile) continue;
+			tile.pixels = this.#indexedPixels(tile.pixels);
+		}
+		this.refreshTilemapLayer(layerId, frameIndex);
 		this.touch();
+		return changed;
+	}
+
+	/** Duplicates a tile and appends the copy to the tileset. */
+	duplicateTile(tilesetId: string, tileIndex: number): number | null {
+		const tileset = this.tilesets.find((entry) => entry.id === tilesetId);
+		const source = tileset?.tiles[tileIndex];
+		if (!tileset || !source || tileset.tiles.length >= MAX_TILESET_TILES) {
+			return null;
+		}
+		this.pushHistory("Duplicate tile");
+		const index = tileset.tiles.length;
+		tileset.tiles.push({
+			pixels: new Uint32Array(source.pixels),
+			...(source.probability !== undefined
+				? { probability: source.probability }
+				: {}),
+			...(source.peering !== undefined ? { peering: source.peering } : {}),
+		});
+		this.tileSelection = [index];
+		this.dirty = true;
+		this.modified = true;
+		this.revision++;
+		return index;
 	}
 
 	updateTileProperties(

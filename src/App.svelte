@@ -19,11 +19,11 @@
 	import RecoveryDialog from "$lib/components/editor/RecoveryDialog.svelte";
 	import TimelineDock from "$lib/components/editor/TimelineDock.svelte";
 	import TilesetDock from "$lib/components/editor/TilesetDock.svelte";
-	import TileEditorDialog from "$lib/components/editor/TileEditorDialog.svelte";
 	import TilePropertiesDialog from "$lib/components/editor/TilePropertiesDialog.svelte";
 	import TilesetExportDialog from "$lib/components/editor/TilesetExportDialog.svelte";
 	import TilesetImportDialog from "$lib/components/editor/TilesetImportDialog.svelte";
 	import ProjectPropertiesDialog from "$lib/components/editor/ProjectPropertiesDialog.svelte";
+	import TilesetPropertiesDialog from "$lib/components/editor/TilesetPropertiesDialog.svelte";
 	import CanvasStage from "$lib/components/editor/CanvasStage.svelte";
 	import LeftPanel from "$lib/components/editor/LeftPanel.svelte";
 	import MenuBar from "$lib/components/editor/MenuBar.svelte";
@@ -579,8 +579,8 @@
 	<CustomShaderDialog bind:open={editor.effectCustomShaderOpen} />
 	<HistoryDialog bind:open={editor.historyOpen} />
 	<ProjectPropertiesDialog bind:open={editor.projectPropertiesOpen} />
+	<TilesetPropertiesDialog bind:open={editor.tilesetPropertiesOpen} />
 	<TilePropertiesDialog bind:open={editor.tilePropertiesOpen} />
-	<TileEditorDialog bind:open={editor.tileEditorOpen} />
 	<TilesetImportDialog bind:open={editor.tilesetImportOpen} />
 	<TilesetExportDialog bind:open={editor.tilesetExportOpen} />
 	<RecoveryDialog
