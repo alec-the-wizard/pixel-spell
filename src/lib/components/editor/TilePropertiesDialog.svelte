@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Trash2 from "@lucide/svelte/icons/trash-2";
 	import { Button } from "$lib/components/ui/button/index.js";
 	import * as Dialog from "$lib/components/ui/dialog/index.js";
 	import { Slider } from "$lib/components/ui/slider/index.js";
@@ -53,6 +54,11 @@
 		if (!tileset) return;
 		peering = detectTilePeering(tileset, tileIndex);
 		commit();
+	}
+
+	function removeTile(): void {
+		if (!tileset) return;
+		if (editor.deleteTiles(tileset.id, [tileIndex]) > 0) open = false;
 	}
 </script>
 
@@ -155,6 +161,19 @@
 		{/if}
 
 		<Dialog.Footer>
+			<Button
+				variant="outline"
+				size="sm"
+				class="mr-auto text-destructive hover:text-destructive"
+				onclick={removeTile}
+				disabled={!tile || (tileset?.tiles.length ?? 0) <= 1}
+				title={!tile || (tileset?.tiles.length ?? 0) <= 1
+					? "A tileset must keep at least one tile"
+					: "Delete this tile and clear the cells that use it"}
+			>
+				<Trash2 class="size-3.5" />
+				Delete tile
+			</Button>
 			<Button variant="outline" onclick={() => (open = false)}>Close</Button>
 		</Dialog.Footer>
 	</Dialog.Content>

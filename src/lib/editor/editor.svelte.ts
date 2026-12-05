@@ -4797,6 +4797,55 @@ export class EditorState {
 		return index;
 	}
 
+	/**
+	 * Deletes tiles from a tileset and remaps every grid that references it.
+	 * Cells using a deleted tile are cleared. At least one tile is kept.
+	 */
+	deleteTiles(tilesetId: string, indices: number[]): number {
+		const tileset = this.tilesets.find((entry) => entry.id === tilesetId);
+		if (!tileset) return 0;
+		const unique = [...new Set(indices)]
+			.filter(
+				(index) =>
+					Number.isInteger(index) && index >= 0 && index < tileset.tiles.length,
+			)
+			.sort((a, b) => a - b);
+		if (unique.length === 0) return 0;
+		if (tileset.tiles.length - unique.length < 1) return 0;
+		this.pushHistory(unique.length === 1 ? "Delete tile" : "Delete tiles");
+		const removed = new Set(unique);
+		const remap = new Int32Array(tileset.tiles.length);
+		let next = 0;
+		for (let index = 0; index < tileset.tiles.length; index++) {
+			remap[index] = removed.has(index) ? -1 : next++;
+		}
+		const keep = tileset.tiles.filter((_tile, index) => !removed.has(index));
+		tileset.tiles.splice(0, tileset.tiles.length, ...keep);
+		const seen = new Set<TilemapCel>();
+		for (const layer of this.doc.layers) {
+			if (!isTilemapLayer(layer) || layer.tilesetId !== tilesetId) continue;
+			for (const grid of layer.tilemaps ?? []) {
+				// Continuous layers share one grid across frames; remap it once.
+				if (seen.has(grid)) continue;
+				seen.add(grid);
+				for (let cell = 0; cell < grid.cells.length; cell++) {
+					const value = grid.cells[cell] ?? -1;
+					if (value < 0 || value >= remap.length) continue;
+					const mapped = remap[value] ?? -1;
+					if (mapped !== value) grid.cells[cell] = mapped;
+				}
+			}
+			this.refreshTilemapLayer(layer.id);
+		}
+		this.tileSelection = [Math.max(0, Math.min(unique[0], tileset.tiles.length - 1))];
+		this.tileCellSelection = null;
+		this.structureRevision++;
+		this.revision++;
+		this.dirty = true;
+		this.modified = true;
+		return unique.length;
+	}
+
 	updateTileProperties(
 		tileIndex: number,
 		patch: { probability?: number; peering?: number },

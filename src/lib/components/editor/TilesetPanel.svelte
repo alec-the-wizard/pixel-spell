@@ -9,6 +9,7 @@
 	import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
 	import RotateCw from "@lucide/svelte/icons/rotate-cw";
 	import Settings2 from "@lucide/svelte/icons/settings-2";
+	import Trash2 from "@lucide/svelte/icons/trash-2";
 	import Upload from "@lucide/svelte/icons/upload";
 	import { Button } from "$lib/components/ui/button/index.js";
 	import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
@@ -44,6 +45,16 @@
 	let usage = $derived(editor.activeTilesetUsage);
 	let selectedSet = $derived(new Set(editor.tileSelection));
 	let hasTilemap = $derived(!!editor.doc.layers.some((item) => item.isTilemap));
+	let removableTiles = $derived(
+		tileset
+			? editor.tileSelection.filter(
+					(index) => index >= 0 && index < tileset.tiles.length,
+				)
+			: [],
+	);
+	let canDeleteTile = $derived(
+		!!tileset && tileset.tiles.length - removableTiles.length >= 1,
+	);
 
 	$effect(() => {
 		// Keep the workspace tile selection valid when the active layer changes
@@ -101,6 +112,13 @@
 		if (!tileset) return;
 		const index = editor.tileSelection[0] ?? 0;
 		editor.duplicateTile(tileset.id, index);
+	}
+
+	function deleteSelectedTiles(): void {
+		if (!tileset || !canDeleteTile) return;
+		if (editor.deleteTiles(tileset.id, removableTiles) > 0) {
+			editor.tilePropertiesOpen = false;
+		}
 	}
 
 	function tileTitle(index: number): string {
@@ -464,6 +482,19 @@
 					aria-label="Duplicate selected tile"
 				>
 					<Copy class="size-3.5" />
+				</Button>
+				<Button
+					variant="ghost"
+					size="icon-xs"
+					class="text-muted-foreground"
+					onclick={deleteSelectedTiles}
+					disabled={!canDeleteTile}
+					title={canDeleteTile
+						? "Delete selected tile"
+						: "At least one tile must remain"}
+					aria-label="Delete selected tile"
+				>
+					<Trash2 class="size-3.5" />
 				</Button>
 				<Button
 					variant="ghost"
