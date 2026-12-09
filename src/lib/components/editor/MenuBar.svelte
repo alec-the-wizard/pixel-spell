@@ -583,7 +583,7 @@
 		</div>
 	</div>
 
-	<div class="flex shrink-0 items-center gap-3 pr-1">
+	<div class="flex shrink-0 items-center gap-2 pr-1">
 		<Tooltip.Root>
 			<Tooltip.Trigger>
 				{#snippet child({ props })}
