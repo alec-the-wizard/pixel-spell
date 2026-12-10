@@ -47,6 +47,11 @@ import {
 	ditherAllows,
 	ditherPatternAt,
 } from "../src/lib/editor/dither.js";
+import {
+	normalizeColorBlindnessType,
+	simulateColorVisionHex,
+	simulateColorVisionPixels,
+} from "../src/lib/editor/colorblind.js";
 import { ditherPixels } from "../src/lib/editor/dither-filter.js";
 import {
 	decodeMask,
@@ -379,6 +384,13 @@ measure("gradientMapPixels 512x512", 10, 2, () => {
 		stops: benchGradientStops,
 		space: "rgb",
 		source: "luminance",
+	});
+});
+
+measure("simulateColorVisionPixels deuteranopia 512x512", 5, 1, () => {
+	simulateColorVisionPixels(cel, width, height, {
+		type: "deuteranopia",
+		intensity: 100,
 	});
 });
 
@@ -2168,6 +2180,70 @@ function assertGradientMap(): void {
 	}
 }
 
+function assertColorVision(): void {
+	const source = new Uint32Array([
+		packColor("#ff0000"),
+		packColor("#00ff00"),
+		packColor("#0000ff"),
+		packColor("#808080", 0),
+	]);
+	const unchanged = simulateColorVisionPixels(source, 4, 1, {
+		type: "none",
+	});
+	if (unchanged.join() !== source.join()) {
+		throw new Error("color vision none changed pixels");
+	}
+	const zero = simulateColorVisionPixels(source, 4, 1, {
+		type: "deuteranopia",
+		intensity: 0,
+	});
+	if (zero.join() !== source.join()) {
+		throw new Error("color vision 0% intensity changed pixels");
+	}
+	const full = simulateColorVisionPixels(source, 4, 1, {
+		type: "deuteranopia",
+		intensity: 100,
+	});
+	if (full[0] === source[0] || full[1] === source[1]) {
+		throw new Error("color vision simulation did not change colors");
+	}
+	if ((full[3]! >>> 24) !== 0) {
+		throw new Error("color vision simulation changed alpha");
+	}
+	const mask = new Uint8Array([1, 0, 0, 0]);
+	const masked = simulateColorVisionPixels(source, 4, 1, {
+		type: "protanopia",
+		intensity: 100,
+		mask,
+	});
+	if (
+		masked[0] === source[0] ||
+		masked[1] !== source[1] ||
+		masked[2] !== source[2]
+	) {
+		throw new Error("color vision selection leaked outside its mask");
+	}
+	if (
+		simulateColorVisionHex("#ff0000", "grayscale") !==
+		simulateColorVisionHex("#ff0000", "grayscale")
+	) {
+		throw new Error("color vision simulation is not deterministic");
+	}
+	if (normalizeColorBlindnessType("not-a-type") !== "deuteranopia") {
+		throw new Error("color blindness normalization changed");
+	}
+	const effect = createGroupEffect("color-blindness");
+	if (
+		effect.options.colorBlindness !== "deuteranopia" ||
+		effect.options.intensity !== 100
+	) {
+		throw new Error("color blindness group effect defaults changed");
+	}
+	if (!groupEffectSummary(effect).includes("Deuteranopia")) {
+		throw new Error("color blindness group effect summary changed");
+	}
+}
+
 assertCanvasSizePresets();
 assertLayerColors();
 assertPaletteSorting();
@@ -2186,6 +2262,7 @@ assertSelectionTransform();
 assertBrushAndDither();
 assertFilters();
 assertGradientMap();
+assertColorVision();
 assertProjectRoundtrip(makeDoc(64, 64, 2, 3, 41), "sparse");
 const opaqueDoc = makeDoc(64, 64, 1, 1, 42);
 for (const cel of opaqueDoc.layers[0]!.cels) cel.fill(0xff336699);

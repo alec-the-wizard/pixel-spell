@@ -1,16 +1,23 @@
 <script lang="ts">
+	import ChevronDown from "@lucide/svelte/icons/chevron-down";
 	import Contrast from "@lucide/svelte/icons/contrast";
 	import ScanEye from "@lucide/svelte/icons/scan-eye";
 	import X from "@lucide/svelte/icons/x";
 	import ZoomIn from "@lucide/svelte/icons/zoom-in";
 	import ZoomOut from "@lucide/svelte/icons/zoom-out";
+	import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
+	import {
+		COLOR_VISION_OPTIONS,
+		colorVisionLabel,
+		normalizeColorVisionType,
+		simulateColorVisionPixels,
+	} from "$lib/editor/colorblind.js";
 	import { compositeFrameCachedIncremental } from "$lib/editor/doc.js";
 	import {
 		PREVIEW_ZOOM_MAX,
 		PREVIEW_ZOOM_MIN,
 		editor,
 	} from "$lib/editor/editor.svelte.js";
-	import { grayscalePixels } from "$lib/editor/grayscale.js";
 	import { drawPixels } from "$lib/editor/render.js";
 	import { cn } from "$lib/utils.js";
 
@@ -18,6 +25,7 @@
 
 	let previewWidth = $derived(editor.doc.width * editor.previewZoom);
 	let previewHeight = $derived(editor.doc.height * editor.previewZoom);
+	let visionLabel = $derived(colorVisionLabel(editor.previewColorVision));
 
 	function changeZoom(delta: number): void {
 		editor.previewZoom = Math.max(
@@ -31,7 +39,7 @@
 		const doc = editor.doc;
 		const frame = editor.activeFrame;
 		editor.revision;
-		const grayscale = editor.previewGrayscale;
+		const vision = editor.previewColorVision;
 		const width = doc.width;
 		const height = doc.height;
 
@@ -45,9 +53,13 @@
 				editor.layerAppearanceRevision,
 				editor.activeLayerId,
 			);
-			const pixels = grayscale
-				? grayscalePixels(source, width, height, { bits: 8 })
-				: source;
+			const pixels =
+				vision === "none"
+					? source
+					: simulateColorVisionPixels(source, width, height, {
+							type: vision,
+							intensity: 100,
+						});
 			drawPixels(canvas, pixels, width, height);
 		});
 		return () => cancelAnimationFrame(id);
@@ -89,21 +101,34 @@
 			</div>
 		</div>
 		<div class="flex h-8 items-center justify-between gap-2 border-t px-2">
-			<button
-				type="button"
-				class={cn(
-					"flex h-6 items-center gap-1 rounded-md px-1.5 text-[10px] transition-colors",
-					editor.previewGrayscale
-						? "bg-accent text-foreground"
-						: "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-				)}
-				aria-pressed={editor.previewGrayscale}
-				onclick={() => (editor.previewGrayscale = !editor.previewGrayscale)}
-				title="Preview the active frame in 8-bit grayscale"
-			>
-				<Contrast class="size-3.5" />
-				Grayscale
-			</button>
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger
+					class={cn(
+						"flex h-6 items-center gap-1 rounded-md px-1.5 text-[10px] transition-colors",
+						editor.previewColorVision !== "none"
+							? "bg-accent text-foreground"
+							: "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+					)}
+					title="Preview the active frame with a color-vision simulation"
+				>
+					<Contrast class="size-3.5" />
+					{visionLabel}
+					<ChevronDown class="size-3 opacity-70" />
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content class="w-44">
+					<DropdownMenu.RadioGroup
+						value={editor.previewColorVision}
+						onValueChange={(value) =>
+							(editor.previewColorVision = normalizeColorVisionType(value))}
+					>
+						{#each COLOR_VISION_OPTIONS as option (option.id)}
+							<DropdownMenu.RadioItem value={option.id}>
+								{option.label}
+							</DropdownMenu.RadioItem>
+						{/each}
+					</DropdownMenu.RadioGroup>
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
 			<div class="flex items-center gap-0.5">
 				<button
 					type="button"

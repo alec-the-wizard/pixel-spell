@@ -3,6 +3,7 @@
 	import FileUp from "@lucide/svelte/icons/file-up";
 	import * as Tooltip from "$lib/components/ui/tooltip/index.js";
 	import AboutDialog from "$lib/components/editor/AboutDialog.svelte";
+	import ColorBlindnessDialog from "$lib/components/editor/ColorBlindnessDialog.svelte";
 	import ColorReplaceDialog from "$lib/components/editor/ColorReplaceDialog.svelte";
 	import CommandPalette from "$lib/components/editor/CommandPalette.svelte";
 	import CustomShaderDialog from "$lib/components/editor/CustomShaderDialog.svelte";
@@ -465,6 +466,7 @@
 		openDither: () => (editor.effectDitherOpen = true),
 		openGradientMap: () => (editor.effectGradientMapOpen = true),
 		openGrayscale: () => (editor.effectGrayscaleOpen = true),
+		openColorBlindness: () => (editor.effectColorBlindnessOpen = true),
 		openCustomShader: () => (editor.effectCustomShaderOpen = true),
 		openShortcuts: () => (shortcutsOpen = true),
 		openAbout: () => (aboutOpen = true),
@@ -535,6 +537,7 @@
 			onDither={() => (editor.effectDitherOpen = true)}
 			onGradientMap={() => (editor.effectGradientMapOpen = true)}
 			onGrayscale={() => (editor.effectGrayscaleOpen = true)}
+			onColorBlindness={() => (editor.effectColorBlindnessOpen = true)}
 			onCustomShader={() => (editor.effectCustomShaderOpen = true)}
 			onHistory={() => (editor.historyOpen = true)}
 		/>
@@ -576,6 +579,7 @@
 	<DitherDialog bind:open={editor.effectDitherOpen} />
 	<GradientMapDialog bind:open={editor.effectGradientMapOpen} />
 	<GrayscaleDialog bind:open={editor.effectGrayscaleOpen} />
+	<ColorBlindnessDialog bind:open={editor.effectColorBlindnessOpen} />
 	<CustomShaderDialog bind:open={editor.effectCustomShaderOpen} />
 	<HistoryDialog bind:open={editor.historyOpen} />
 	<ProjectPropertiesDialog bind:open={editor.projectPropertiesOpen} />

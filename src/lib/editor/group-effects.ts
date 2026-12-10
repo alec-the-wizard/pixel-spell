@@ -7,6 +7,13 @@
  */
 
 import { normalizeHex, packColor } from "./color.js";
+import {
+	colorVisionLabel,
+	normalizeColorBlindnessType,
+	normalizeColorVisionIntensity,
+	simulateColorVisionPixels,
+	type ColorBlindnessType,
+} from "./colorblind.js";
 import { ditherPixels } from "./dither-filter.js";
 import {
 	MAX_EFFECT_THICKNESS,
@@ -62,6 +69,7 @@ export const GROUP_EFFECT_KINDS: GroupEffectKindDefinition[] = [
 	{ id: "dither", label: "Dither", category: "color" },
 	{ id: "gradient-map", label: "Gradient map", category: "color" },
 	{ id: "grayscale", label: "Grayscale", category: "color" },
+	{ id: "color-blindness", label: "Color-blindness", category: "color" },
 	{ id: "custom-shader", label: "Custom shader", category: null },
 ];
 
@@ -72,6 +80,7 @@ export const GROUP_EFFECT_LABELS: Record<GroupEffectKind, string> = {
 	dither: "Dither",
 	"gradient-map": "Gradient map",
 	grayscale: "Grayscale",
+	"color-blindness": "Color-blindness",
 	"custom-shader": "Custom shader",
 };
 
@@ -160,6 +169,8 @@ export function defaultGroupEffectOptions(
 			};
 		case "grayscale":
 			return { bits: 8 };
+		case "color-blindness":
+			return { colorBlindness: "deuteranopia", intensity: 100 };
 		case "custom-shader":
 			return { shader: DEFAULT_SHADER_SOURCE };
 	}
@@ -284,6 +295,11 @@ export function normalizeGroupEffectOptions(
 			};
 		case "grayscale":
 			return { bits: normalizeGrayscaleBits(raw.bits) };
+		case "color-blindness":
+			return {
+				colorBlindness: normalizeColorBlindnessType(raw.colorBlindness),
+				intensity: normalizeColorVisionIntensity(raw.intensity),
+			};
 		case "custom-shader": {
 			const shader =
 				typeof raw.shader === "string" && raw.shader.trim()
@@ -400,6 +416,11 @@ export function applyGroupEffect(
 			return grayscalePixels(pixels, width, height, {
 				bits: normalizeGrayscaleBits(options.bits),
 			});
+		case "color-blindness":
+			return simulateColorVisionPixels(pixels, width, height, {
+				type: normalizeColorBlindnessType(options.colorBlindness),
+				intensity: normalizeColorVisionIntensity(options.intensity),
+			});
 		case "custom-shader": {
 			const result = renderShaderPixels(
 				pixels,
@@ -450,6 +471,13 @@ export function groupEffectSummary(effect: GroupEffect): string {
 		case "grayscale": {
 			const bits: GrayscaleBits = normalizeGrayscaleBits(options.bits);
 			return `${bits}-bit · ${1 << bits} levels`;
+		}
+		case "color-blindness": {
+			const type: ColorBlindnessType = normalizeColorBlindnessType(
+				options.colorBlindness,
+			);
+			const intensity = normalizeColorVisionIntensity(options.intensity);
+			return `${colorVisionLabel(type)} · ${intensity}%`;
 		}
 		case "custom-shader": {
 			const source = options.shader ?? DEFAULT_SHADER_SOURCE;

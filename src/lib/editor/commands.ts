@@ -31,6 +31,7 @@ export interface CommandHost {
 	openDither: () => void;
 	openGradientMap: () => void;
 	openGrayscale: () => void;
+	openColorBlindness: () => void;
 	openCustomShader: () => void;
 	openShortcuts: () => void;
 	openAbout: () => void;
@@ -53,6 +54,7 @@ const NOOP_HOST: CommandHost = {
 	openDither: () => {},
 	openGradientMap: () => {},
 	openGrayscale: () => {},
+	openColorBlindness: () => {},
 	openCustomShader: () => {},
 	openShortcuts: () => {},
 	openAbout: () => {},
@@ -548,6 +550,14 @@ const ACTION_COMMANDS: CommandDef[] = [
 		group: "Effects",
 		keywords: "monochrome gray greyscale luminance 1-bit 2-bit 4-bit 8-bit bits",
 		run: () => host.openGrayscale(),
+	},
+	{
+		id: "effects.color-blindness",
+		label: "Color-blindness…",
+		group: "Effects",
+		keywords:
+			"accessibility colorblind color blindness protanopia deuteranopia tritanopia grayscale simulation intensity",
+		run: () => host.openColorBlindness(),
 	},
 	{
 		id: "effects.custom-shader",

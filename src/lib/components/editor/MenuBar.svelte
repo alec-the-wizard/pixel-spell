@@ -13,6 +13,7 @@
 	import Crosshair from "@lucide/svelte/icons/crosshair";
 	import Eraser from "@lucide/svelte/icons/eraser";
 	import Expand from "@lucide/svelte/icons/expand";
+	import Eye from "@lucide/svelte/icons/eye";
 	import FileDown from "@lucide/svelte/icons/file-down";
 	import FileInput from "@lucide/svelte/icons/file-input";
 	import FilePlus2 from "@lucide/svelte/icons/file-plus-2";
@@ -85,6 +86,7 @@
 		onDither,
 		onGradientMap,
 		onGrayscale,
+		onColorBlindness,
 		onCustomShader,
 		onHistory,
 	}: {
@@ -107,6 +109,7 @@
 		onDither: () => void;
 		onGradientMap: () => void;
 		onGrayscale: () => void;
+		onColorBlindness: () => void;
 		onCustomShader: () => void;
 		onHistory: () => void;
 	} = $props();
@@ -421,6 +424,10 @@
 						<DropdownMenu.Item onSelect={onGrayscale}>
 							<Contrast class="size-4" />
 							Grayscale…
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={onColorBlindness}>
+							<Eye class="size-4" />
+							Color-blindness…
 						</DropdownMenu.Item>
 					</DropdownMenu.SubContent>
 				</DropdownMenu.Sub>

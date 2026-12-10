@@ -19,6 +19,12 @@
 		type DitherMethod,
 		type DitherTarget,
 	} from "$lib/editor/dither-filter.js";
+	import {
+		COLOR_BLINDNESS_OPTIONS,
+		normalizeColorBlindnessType,
+		normalizeColorVisionIntensity,
+		type ColorBlindnessType,
+	} from "$lib/editor/colorblind.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
 	import {
 		MAX_EFFECT_THICKNESS,
@@ -119,6 +125,8 @@
 	let gradientInvert = $state(false);
 
 	let grayscaleBits = $state<GrayscaleBits>(8);
+	let colorBlindness = $state<ColorBlindnessType>("deuteranopia");
+	let colorBlindnessIntensity = $state(100);
 	let shaderSource = $state(DEFAULT_SHADER_SOURCE);
 
 	let feedback = $state("");
@@ -228,6 +236,8 @@
 		gradientSource = normalizeGradientSource(options.gradientSource);
 		gradientInvert = options.gradientInvert === true;
 		grayscaleBits = normalizeGrayscaleBits(options.bits);
+		colorBlindness = normalizeColorBlindnessType(options.colorBlindness);
+		colorBlindnessIntensity = normalizeColorVisionIntensity(options.intensity);
 		shaderSource = options.shader ?? DEFAULT_SHADER_SOURCE;
 		feedback = "";
 	}
@@ -278,6 +288,11 @@
 				};
 			case "grayscale":
 				return { bits: grayscaleBits };
+			case "color-blindness":
+				return {
+					colorBlindness,
+					intensity: colorBlindnessIntensity,
+				};
 			case "custom-shader":
 				return { shader: shaderSource };
 		}
@@ -740,6 +755,59 @@
 						<span>
 							Each pixel becomes 0.2126·R + 0.7152·G + 0.0722·B, then snaps to
 							the nearest ramp value. Alpha and transparency are preserved.
+						</span>
+					</div>
+				{:else if kind === "color-blindness"}
+					<div class="grid gap-1.5">
+						<Label>Type</Label>
+						{@render segmented(
+							COLOR_BLINDNESS_OPTIONS,
+							colorBlindness,
+							(id) => (colorBlindness = normalizeColorBlindnessType(id)),
+							"grid-cols-2",
+						)}
+						<span class="text-[10px] text-muted-foreground">
+							{COLOR_BLINDNESS_OPTIONS.find(
+								(option) => option.id === colorBlindness,
+							)?.description ?? ""}
+						</span>
+					</div>
+
+					<div class="grid gap-1.5">
+						<div class="flex items-center justify-between gap-2">
+							<Label>Intensity</Label>
+							<span class="text-[10px] tabular-nums text-muted-foreground">
+								{colorBlindnessIntensity}%
+							</span>
+						</div>
+						<Slider
+							type="single"
+							min={0}
+							max={100}
+							step={1}
+							value={colorBlindnessIntensity}
+							onValueChange={(value) =>
+								changeSlider(
+									value,
+									(next) => (colorBlindnessIntensity = next),
+								)}
+							aria-label="Color-blindness intensity"
+						/>
+						<span class="text-[10px] text-muted-foreground">
+							0% leaves colors unchanged; 100% applies the full simulation.
+						</span>
+					</div>
+
+					<div
+						class="grid gap-1 rounded-lg border px-3 py-2.5 text-[10px] text-muted-foreground"
+					>
+						<span class="text-xs font-medium text-foreground">
+							Accessibility check
+						</span>
+						<span>
+							Protanopia, deuteranopia, and tritanopia use linear-light color
+							matrices; grayscale keeps perceptual luminance. Alpha and
+							transparency are preserved.
 						</span>
 					</div>
 				{:else}

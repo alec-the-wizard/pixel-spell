@@ -23,6 +23,13 @@
 		formatChannelValue,
 		type ColorModelId,
 	} from "$lib/editor/color-spaces.js";
+	import {
+		COLOR_VISION_OPTIONS,
+		colorVisionLabel,
+		normalizeColorVisionType,
+		simulateColorVisionHex,
+		type ColorVisionType,
+	} from "$lib/editor/colorblind.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
 	import {
 		MAX_PALETTE_COLORS,
@@ -99,6 +106,7 @@
 	let modelValues = $derived(model.fromHex(activeHex, hue));
 
 	let palette = $derived(editor.activePalette);
+	let paletteVision = $state<ColorVisionType>("none");
 	let slotLabel = $derived(slot === "primary" ? "Primary" : "Secondary");
 	let mouseLabel = $derived(slot === "primary" ? "left mouse" : "right mouse");
 	let inPalette = $derived(palette.colors.includes(activeHex));
@@ -404,6 +412,12 @@
 	function choosePaletteColor(color: string): void {
 		setActiveHex(color);
 		editor.setColorAlpha(slot, 255);
+	}
+
+	/** Swatch fill under the current palette-preview simulation. */
+	function palettePreviewHex(color: string): string {
+		if (paletteVision === "none") return color;
+		return simulateColorVisionHex(color, paletteVision, 100);
 	}
 
 	/** Appends the color currently shown by the dialog to the active palette. */
@@ -770,7 +784,7 @@
 								<button
 									type="button"
 									class="relative aspect-square rounded-[4px] ring-1 ring-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-									style={`background-color: ${color}`}
+									style={`background-color: ${palettePreviewHex(color)}`}
 									title={`${color} — color ${index + 1}`}
 									aria-label={`Use palette color ${color}, color ${index + 1}`}
 									onclick={() => choosePaletteColor(color)}
@@ -798,6 +812,37 @@
 						{/if}
 					</p>
 				{/if}
+				<div class="mt-auto grid gap-1.5 border-t pt-2">
+					<div class="flex items-center justify-between gap-2">
+						<Label
+							for="palette-vision-preview"
+							class="text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+						>
+							Palette preview
+						</Label>
+						<span class="truncate text-[10px] text-muted-foreground">
+							{paletteVision === "none"
+								? "Original colors"
+								: `${colorVisionLabel(paletteVision)} simulation`}
+						</span>
+					</div>
+					<select
+						id="palette-vision-preview"
+						class="h-7 w-full cursor-pointer rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						value={paletteVision}
+						onchange={(event) =>
+							(paletteVision = normalizeColorVisionType(event.currentTarget.value))}
+						aria-label="Palette color-vision preview"
+					>
+						{#each COLOR_VISION_OPTIONS as option (option.id)}
+							<option value={option.id}>{option.label}</option>
+						{/each}
+					</select>
+					<span class="text-[10px] text-muted-foreground">
+						Swatches above are simulated only; picking a color still uses its
+						original value.
+					</span>
+				</div>
 			</div>
 		</div>
 

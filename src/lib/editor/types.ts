@@ -1,3 +1,5 @@
+import type { ColorBlindnessType } from "./colorblind.js";
+
 export type ToolId =
 	| "pan"
 	| "zoom"
@@ -85,6 +87,7 @@ export type GroupEffectKind =
 	| "dither"
 	| "gradient-map"
 	| "grayscale"
+	| "color-blindness"
 	| "custom-shader";
 
 /** One color stop in a gradient map; position is 0..1. */
@@ -131,6 +134,10 @@ export interface GroupEffectOptions {
 	// Grayscale
 	/** Bits per pixel color: 1, 2, 4, or 8. */
 	bits?: number;
+	// Color-blindness simulation
+	colorBlindness?: ColorBlindnessType;
+	/** Simulation strength as a percentage, 0–100. */
+	intensity?: number;
 	// Custom shader
 	/** Complete WebGL 2 fragment shader source. */
 	shader?: string;

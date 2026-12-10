@@ -98,6 +98,7 @@ import {
 	type DitherSampler,
 } from "./dither.js";
 import type { PixelMask } from "./mask.js";
+import type { ColorVisionType } from "./colorblind.js";
 import type { BrushPreset } from "./brush.js";
 import { usesDither, usesPixelPerfect } from "./tools.js";
 import { toolLayout } from "./tool-layout.svelte.js";
@@ -483,6 +484,7 @@ export class EditorState {
 	effectDitherOpen = $state(false);
 	effectGradientMapOpen = $state(false);
 	effectGrayscaleOpen = $state(false);
+	effectColorBlindnessOpen = $state(false);
 	effectCustomShaderOpen = $state(false);
 	/** Shared brush/pattern library dialog. */
 	maskLibraryOpen = $state(false);
@@ -580,8 +582,8 @@ export class EditorState {
 	/** Crosshair guides that follow the pointer, off by default. */
 	showMouseGuides = $state(initialMouseGuides.enabled);
 	showPreview = $state(false);
-	/** Preview window converts its copy to 8-bit grayscale without touching cels. */
-	previewGrayscale = $state(false);
+	/** Preview simulation applied to its copy without touching cels. */
+	previewColorVision = $state<ColorVisionType>("none");
 	/** Integer zoom applied only to the floating preview window. */
 	previewZoom = $state(1);
 	showReferenceBoard = $state(false);
