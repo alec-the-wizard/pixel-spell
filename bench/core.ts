@@ -9,7 +9,13 @@
  */
 import { MAX_CANVAS_SIZE } from "../src/lib/editor/canvas.js";
 import { CANVAS_SIZE_PRESETS } from "../src/lib/editor/canvas-presets.js";
-import { packColor, unpackColor } from "../src/lib/editor/color.js";
+import { hexToRgb, packColor, unpackColor } from "../src/lib/editor/color.js";
+import {
+	COLOR_MODELS,
+	channelTrack,
+	formatChannelValue,
+	rgbLuma,
+} from "../src/lib/editor/color-spaces.js";
 import {
 	animationSequence,
 	cloneDoc,
@@ -927,6 +933,89 @@ function assertPaletteRamps(): void {
 	}
 	if (nearestPaletteColor(["#000000", "#ff0000", "#ffffff"], "#fe0102") !== "#ff0000") {
 		throw new Error("palette nearest-color matching changed");
+	}
+}
+
+function assertColorSpaces(): void {
+	const samples = [
+		"#000000",
+		"#ffffff",
+		"#ff0000",
+		"#00ff00",
+		"#0000ff",
+		"#808080",
+		"#123456",
+		"#fedcba",
+		"#00ffff",
+		"#7f3f9f",
+	];
+	for (const model of COLOR_MODELS) {
+		for (const hex of samples) {
+			const values = model.fromHex(hex, 200);
+			if (values.length !== model.channels.length) {
+				throw new Error(`${model.id} channel count changed for ${hex}`);
+			}
+			if (values.some((value) => !Number.isFinite(value))) {
+				throw new Error(`${model.id} produced a non-finite channel for ${hex}`);
+			}
+			for (const [index, channel] of model.channels.entries()) {
+				const value = values[index]!;
+				if (value < channel.min - 1e-6 || value > channel.max + 1e-6) {
+					throw new Error(
+						`${model.id} channel ${channel.id} left its range for ${hex}`,
+					);
+				}
+			}
+			const restored = hexToRgb(model.toHex(values));
+			const original = hexToRgb(hex);
+			for (const key of ["r", "g", "b"] as const) {
+				if (Math.abs(restored[key] - original[key]) > 1) {
+					throw new Error(`${model.id} roundtrip drifted ${key} for ${hex}`);
+				}
+			}
+		}
+	}
+
+	const hslRed = COLOR_MODELS.find((model) => model.id === "hsl")!.fromHex("#ff0000");
+	if (Math.round(hslRed[0]!) !== 0 || Math.round(hslRed[1]!) !== 100 || Math.round(hslRed[2]!) !== 50) {
+		throw new Error("HSL red conversion changed");
+	}
+	const cmykRed = COLOR_MODELS.find((model) => model.id === "cmyk")!.fromHex("#ff0000");
+	if (cmykRed.join() !== [0, 100, 100, 0].join()) {
+		throw new Error("CMYK red conversion changed");
+	}
+	const cmykBlack = COLOR_MODELS.find((model) => model.id === "cmyk")!.fromHex("#000000");
+	if (cmykBlack.join() !== [0, 0, 0, 100].join()) {
+		throw new Error("CMYK black conversion changed");
+	}
+	const hslGray = COLOR_MODELS.find((model) => model.id === "hsl")!.fromHex("#808080", 210);
+	if (Math.round(hslGray[0]!) !== 210 || hslGray[1] !== 0) {
+		throw new Error("HSL achromatic hue fallback changed");
+	}
+	if (Math.abs(rgbLuma({ r: 255, g: 255, b: 255 }) - 1) > 1e-6) {
+		throw new Error("white luma changed");
+	}
+	if (Math.abs(rgbLuma({ r: 0, g: 0, b: 0 })) > 1e-6) {
+		throw new Error("black luma changed");
+	}
+	if (rgbLuma({ r: 0, g: 255, b: 0 }) <= rgbLuma({ r: 255, g: 0, b: 0 })) {
+		throw new Error("luma weights changed");
+	}
+
+	const rgbModel = COLOR_MODELS[0]!;
+	const track = channelTrack(rgbModel, [10, 20, 30], 1);
+	if (!track.startsWith("linear-gradient")) {
+		throw new Error("channel track is not a gradient");
+	}
+	const hueModel = COLOR_MODELS.find((model) => model.id === "hsv")!;
+	if (channelTrack(hueModel, [200, 50, 50], 0) !== channelTrack(hueModel, [10, 50, 50], 0)) {
+		throw new Error("hue track is not the fixed rainbow");
+	}
+	if (formatChannelValue(hueModel.channels[1]!, 50) !== "50") {
+		throw new Error("integer channel formatting changed");
+	}
+	if (formatChannelValue(COLOR_MODELS.find((model) => model.id === "oklab")!.channels[0]!, 0.5) !== "0.500") {
+		throw new Error("decimal channel formatting changed");
 	}
 }
 
@@ -2082,6 +2171,7 @@ function assertGradientMap(): void {
 assertCanvasSizePresets();
 assertLayerColors();
 assertPaletteSorting();
+assertColorSpaces();
 assertPaletteReordering();
 assertPaletteRamps();
 assertPaletteCycling();

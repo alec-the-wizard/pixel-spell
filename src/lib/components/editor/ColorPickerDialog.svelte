@@ -1,5 +1,8 @@
 <script lang="ts">
+	import Circle from "@lucide/svelte/icons/circle";
 	import Plus from "@lucide/svelte/icons/plus";
+	import Square from "@lucide/svelte/icons/square";
+	import Triangle from "@lucide/svelte/icons/triangle";
 	import { Button } from "$lib/components/ui/button/index.js";
 	import * as Dialog from "$lib/components/ui/dialog/index.js";
 	import { Input } from "$lib/components/ui/input/index.js";
@@ -13,6 +16,13 @@
 		rgbToHsv,
 		type Rgb,
 	} from "$lib/editor/color.js";
+	import {
+		COLOR_MODELS,
+		channelTrack,
+		colorModel,
+		formatChannelValue,
+		type ColorModelId,
+	} from "$lib/editor/color-spaces.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
 	import {
 		MAX_PALETTE_COLORS,
@@ -26,24 +36,51 @@
 		slot = "primary",
 	}: { open?: boolean; slot?: ColorSlot } = $props();
 
+	type PickerShape = "square" | "triangle" | "circle";
+
+	/** Workspace preference: the picker shape and channel model survive reloads. */
+	const PICKER_PREF_KEY = "pixel-spell-color-picker";
+
+	function loadPickerPrefs(): { shape: PickerShape; model: ColorModelId } {
+		const fallback = { shape: "square" as PickerShape, model: "rgb" as ColorModelId };
+		try {
+			const raw = localStorage.getItem(PICKER_PREF_KEY);
+			if (!raw) return fallback;
+			const parsed = JSON.parse(raw) as { shape?: unknown; model?: unknown };
+			return {
+				shape:
+					parsed.shape === "triangle" || parsed.shape === "circle"
+						? parsed.shape
+						: "square",
+				model: COLOR_MODELS.some((model) => model.id === parsed.model)
+					? (parsed.model as ColorModelId)
+					: "rgb",
+			};
+		} catch {
+			return fallback;
+		}
+	}
+
+	const initialPrefs = loadPickerPrefs();
+
 	const HUE_TRACK =
 		"linear-gradient(to right, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)";
 
 	const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
-	const clampByte = (value: number) => Math.max(0, Math.min(255, Math.round(value)));
+	const wrapHue = (value: number) => ((value % 360) + 360) % 360;
 	const hexOf = (color: Rgb) => rgbToHex(color.r, color.g, color.b);
 
-	let svArea: HTMLDivElement | undefined;
-	let draggingSv = false;
+	let fieldArea: HTMLDivElement | undefined;
+	let triangleCanvas = $state<HTMLCanvasElement | undefined>(undefined);
+	let draggingField = false;
 
-	let hue = $state(0);
-	let saturation = $state(0);
-	let value = $state(0);
-	let syncedHex = "";
+	let shape = $state<PickerShape>(initialPrefs.shape);
+	let modelId = $state<ColorModelId>(initialPrefs.model);
+	/** Remembered hue so achromatic picks keep the last chosen angle. */
+	let hueAnchor = $state(0);
 
 	let hexDraft = $state("");
 	let hexFocused = $state(false);
-	let mode = $state<"rgb" | "hsv">("rgb");
 
 	let activeHex = $derived(
 		slot === "primary" ? editor.primaryColor : editor.secondaryColor,
@@ -53,6 +90,14 @@
 	);
 	let alphaPercent = $derived(Math.round((activeAlpha / 255) * 100));
 	let rgb = $derived(hexToRgb(activeHex));
+	let hsv = $derived(rgbToHsv(rgb));
+	let hue = $derived(hsv.s > 0 ? hsv.h : hueAnchor);
+	let saturation = $derived(hsv.s);
+	let value = $derived(hsv.v);
+
+	let model = $derived(colorModel(modelId));
+	let modelValues = $derived(model.fromHex(activeHex, hue));
+
 	let palette = $derived(editor.activePalette);
 	let slotLabel = $derived(slot === "primary" ? "Primary" : "Secondary");
 	let mouseLabel = $derived(slot === "primary" ? "left mouse" : "right mouse");
@@ -77,105 +122,111 @@
 						: "Add this color to the palette",
 	);
 
-	let rgbRows = $derived([
-		{
-			id: "r",
-			label: "R",
-			value: rgb.r,
-			max: 255,
-			track: `linear-gradient(to right, rgb(0 ${rgb.g} ${rgb.b}), rgb(255 ${rgb.g} ${rgb.b}))`,
-			apply: (next: number) => commitRgb("r", next),
-		},
-		{
-			id: "g",
-			label: "G",
-			value: rgb.g,
-			max: 255,
-			track: `linear-gradient(to right, rgb(${rgb.r} 0 ${rgb.b}), rgb(${rgb.r} 255 ${rgb.b}))`,
-			apply: (next: number) => commitRgb("g", next),
-		},
-		{
-			id: "b",
-			label: "B",
-			value: rgb.b,
-			max: 255,
-			track: `linear-gradient(to right, rgb(${rgb.r} ${rgb.g} 0), rgb(${rgb.r} ${rgb.g} 255))`,
-			apply: (next: number) => commitRgb("b", next),
-		},
-	]);
+	/** Where the picker handle sits, in percent of the square field box. */
+	let markerPoint = $derived.by(() => {
+		if (shape === "circle") {
+			const radians = (hue * Math.PI) / 180;
+			const radius = saturation * 50;
+			return {
+				x: 50 + Math.sin(radians) * radius,
+				y: 50 - Math.cos(radians) * radius,
+			};
+		}
+		if (shape === "triangle") {
+			// Barycentric weights for the white, black, and hue vertices.
+			const white = value * (1 - saturation);
+			const black = 1 - value;
+			const hueWeight = value * saturation;
+			return {
+				x: (0.5 * white + hueWeight) * 100,
+				y: (black + hueWeight) * 100,
+			};
+		}
+		return { x: saturation * 100, y: (1 - value) * 100 };
+	});
 
-	let hsvRows = $derived([
-		{
-			id: "h",
-			label: "H",
-			value: Math.round(hue),
-			max: 359,
-			track: HUE_TRACK,
-			apply: (next: number) => applyHsv(next, saturation, value),
-		},
-		{
-			id: "s",
-			label: "S",
-			value: Math.round(saturation * 100),
-			max: 100,
-			track: `linear-gradient(to right, ${hexOf(hsvToRgb(hue, 0, value))}, ${hexOf(hsvToRgb(hue, 1, value))})`,
-			apply: (next: number) => applyHsv(hue, clamp01(next / 100), value),
-		},
-		{
-			id: "v",
-			label: "V",
-			value: Math.round(value * 100),
-			max: 100,
-			track: `linear-gradient(to right, #000000, ${hexOf(hsvToRgb(hue, saturation, 1))})`,
-			apply: (next: number) => applyHsv(hue, saturation, clamp01(next / 100)),
-		},
-	]);
+	let valueTrack = $derived(
+		`linear-gradient(to right, #000000, ${hexOf(hsvToRgb(hue, saturation, 1))})`,
+	);
 
-	let channels = $derived(mode === "rgb" ? rgbRows : hsvRows);
+	let fieldAria = $derived.by(() => {
+		if (shape === "circle") {
+			return {
+				now: Math.round(hue),
+				min: 0,
+				max: 359,
+				text: `Hue ${Math.round(hue)}°, saturation ${Math.round(saturation * 100)}%`,
+			};
+		}
+		return {
+			now: Math.round(saturation * 100),
+			min: 0,
+			max: 100,
+			text: `Saturation ${Math.round(saturation * 100)}%, brightness ${Math.round(value * 100)}%`,
+		};
+	});
 
 	$effect(() => {
-		if (!open || activeHex === syncedHex) return;
-		const hsv = rgbToHsv(hexToRgb(activeHex));
-		if (hsv.s > 0) hue = Math.round(hsv.h);
-		saturation = hsv.s;
-		value = hsv.v;
-		syncedHex = activeHex;
+		if (!open || hsv.s <= 0) return;
+		hueAnchor = hsv.h;
 	});
 
 	$effect(() => {
 		if (!hexFocused) hexDraft = activeHex;
 	});
 
+	$effect(() => {
+		try {
+			localStorage.setItem(
+				PICKER_PREF_KEY,
+				JSON.stringify({ shape, model: modelId }),
+			);
+		} catch {
+			// Private-mode storage can be unavailable; the preference just resets.
+		}
+	});
+
+	$effect(() => {
+		if (!open || shape !== "triangle") return;
+		renderTriangle();
+	});
+
 	function setActiveHex(next: string): boolean {
 		const normalized = normalizeHex(next);
 		if (!normalized) return false;
 		editor.setColor(slot, normalized);
-		const hsv = rgbToHsv(hexToRgb(normalized));
-		if (hsv.s > 0) hue = Math.round(hsv.h);
-		saturation = hsv.s;
-		value = hsv.v;
-		syncedHex = normalized;
 		return true;
 	}
 
-	function applyHsv(nextHue = hue, nextSaturation = saturation, nextValue = value): void {
-		const h = ((nextHue % 360) + 360) % 360;
+	function applyHsv(
+		nextHue = hue,
+		nextSaturation = saturation,
+		nextValue = value,
+	): void {
+		const h = wrapHue(nextHue);
 		const s = clamp01(nextSaturation);
 		const v = clamp01(nextValue);
-		const color = hsvToRgb(h, s, v);
-		const next = hexOf(color);
-
-		hue = h;
-		saturation = s;
-		value = v;
-		syncedHex = next;
-		editor.setColor(slot, next);
+		// Keep the remembered hue when the result is achromatic (such as the
+		// wheel's undefined center angle).
+		if (s > 0) hueAnchor = h;
+		editor.setColor(slot, hexOf(hsvToRgb(h, s, v)));
 	}
 
-	function commitRgb(channel: "r" | "g" | "b", next: number): void {
+	/** Hue slider edits always move the anchor, even from a gray color. */
+	function applyHue(nextHue: number): void {
+		hueAnchor = wrapHue(nextHue);
+		editor.setColor(slot, hexOf(hsvToRgb(hueAnchor, saturation, value)));
+	}
+
+	/** Applies one channel edit in the active color model. */
+	function commitChannel(index: number, next: number): void {
 		if (!Number.isFinite(next)) return;
-		const updated = { ...rgb, [channel]: clampByte(next) };
-		setActiveHex(rgbToHex(updated.r, updated.g, updated.b));
+		const channel = model.channels[index];
+		if (!channel) return;
+		const values = [...modelValues];
+		values[index] = Math.max(channel.min, Math.min(channel.max, next));
+		if (model.hueChannel === index) hueAnchor = wrapHue(values[index]!);
+		editor.setColor(slot, model.toHex(values));
 	}
 
 	function onHexInput(event: Event): void {
@@ -187,10 +238,6 @@
 		if (setActiveHex(hexDraft)) editor.snapColorToPalette(slot);
 		hexDraft = activeHex;
 		hexFocused = false;
-	}
-
-	function onHueInput(event: Event): void {
-		applyHsv(Number((event.currentTarget as HTMLInputElement).value), saturation, value);
 	}
 
 	function onAlphaInput(event: Event): void {
@@ -206,50 +253,152 @@
 		);
 	}
 
-	function updateFromPointer(event: PointerEvent): void {
-		if (!svArea) return;
-		const rect = svArea.getBoundingClientRect();
-		if (rect.width === 0 || rect.height === 0) return;
-		const s = clamp01((event.clientX - rect.left) / rect.width);
-		const v = 1 - clamp01((event.clientY - rect.top) / rect.height);
-		applyHsv(hue, s, v);
+	/** Barycentric weights inside the hue triangle: white, black, hue. */
+	function triangleWeights(
+		x: number,
+		y: number,
+	): { white: number; black: number; hue: number } {
+		const ax = 0.5;
+		const ay = 0;
+		const bx = 0;
+		const by = 1;
+		const cx = 1;
+		const cy = 1;
+		const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+		let white = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det;
+		let black = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det;
+		let hueWeight = 1 - white - black;
+		white = Math.max(0, white);
+		black = Math.max(0, black);
+		hueWeight = Math.max(0, hueWeight);
+		const total = white + black + hueWeight || 1;
+		return { white: white / total, black: black / total, hue: hueWeight / total };
 	}
 
-	function onSvPointerDown(event: PointerEvent): void {
+	function updateFromPointer(event: PointerEvent): void {
+		if (!fieldArea) return;
+		const rect = fieldArea.getBoundingClientRect();
+		if (rect.width === 0 || rect.height === 0) return;
+		const x = (event.clientX - rect.left) / rect.width;
+		const y = (event.clientY - rect.top) / rect.height;
+
+		if (shape === "circle") {
+			const dx = x - 0.5;
+			const dy = y - 0.5;
+			const radius = Math.hypot(dx, dy);
+			const angle = wrapHue((Math.atan2(dx, -dy) * 180) / Math.PI);
+			applyHsv(angle, Math.min(1, radius / 0.5), value);
+			return;
+		}
+
+		if (shape === "triangle") {
+			const weights = triangleWeights(x, y);
+			const hueColor = hsvToRgb(hue, 1, 1);
+			const channel = (pure: number) =>
+				Math.round(weights.white * 255 + weights.hue * pure);
+			editor.setColor(
+				slot,
+				rgbToHex(channel(hueColor.r), channel(hueColor.g), channel(hueColor.b)),
+			);
+			return;
+		}
+
+		applyHsv(hue, clamp01(x), 1 - clamp01(y));
+	}
+
+	function onFieldPointerDown(event: PointerEvent): void {
 		if (event.button !== 0) return;
 		event.preventDefault();
-		draggingSv = true;
+		draggingField = true;
 		try {
-			svArea?.setPointerCapture(event.pointerId);
+			fieldArea?.setPointerCapture(event.pointerId);
 		} catch {
 			// Synthetic pointer events may not own a capture target.
 		}
 		updateFromPointer(event);
 	}
 
-	function onSvPointerMove(event: PointerEvent): void {
-		if (!draggingSv) return;
+	function onFieldPointerMove(event: PointerEvent): void {
+		if (!draggingField) return;
 		updateFromPointer(event);
 	}
 
-	function onSvPointerUp(event: PointerEvent): void {
-		draggingSv = false;
-		if (svArea?.hasPointerCapture(event.pointerId)) {
-			svArea.releasePointerCapture(event.pointerId);
+	function onFieldPointerUp(event: PointerEvent): void {
+		draggingField = false;
+		if (fieldArea?.hasPointerCapture(event.pointerId)) {
+			fieldArea.releasePointerCapture(event.pointerId);
 		}
 		// Palette lock snaps only when the picker is released, so dragging
 		// remains smooth and still previews intermediate colors.
 		editor.snapColorToPalette(slot);
 	}
 
-	function onSvKeydown(event: KeyboardEvent): void {
+	function onFieldKeydown(event: KeyboardEvent): void {
 		const step = event.shiftKey ? 0.1 : 0.02;
-		if (event.key === "ArrowLeft") applyHsv(hue, saturation - step, value);
-		else if (event.key === "ArrowRight") applyHsv(hue, saturation + step, value);
-		else if (event.key === "ArrowUp") applyHsv(hue, saturation, value + step);
-		else if (event.key === "ArrowDown") applyHsv(hue, saturation, value - step);
+		if (event.key === "ArrowLeft") applyHsv(undefined, saturation - step);
+		else if (event.key === "ArrowRight") applyHsv(undefined, saturation + step);
+		else if (event.key === "ArrowUp") applyHsv(undefined, undefined, value + step);
+		else if (event.key === "ArrowDown") applyHsv(undefined, undefined, value - step);
 		else return;
 		event.preventDefault();
+	}
+
+	/**
+	 * Paints the hue triangle: white at the top, black bottom-left, the current
+	 * hue bottom-right. Per-pixel barycentric interpolation is needed because
+	 * CSS gradients cannot blend three independent vertices.
+	 */
+	let triangleImage: ImageData | null = null;
+
+	function renderTriangle(): void {
+		const canvas = triangleCanvas;
+		if (!canvas) return;
+		const size = 256;
+		if (canvas.width !== size || canvas.height !== size) {
+			canvas.width = size;
+			canvas.height = size;
+			triangleImage = null;
+		}
+		const context = canvas.getContext("2d");
+		if (!context) return;
+
+		if (!triangleImage) triangleImage = context.createImageData(size, size);
+		const image = triangleImage;
+		const data = image.data;
+		const hueColor = hsvToRgb(hue, 1, 1);
+		const ax = size / 2;
+		const ay = 0;
+		const bx = 0;
+		const by = size;
+		const cx = size;
+		const cy = size;
+		const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+
+		for (let y = 0; y < size; y++) {
+			const py = y + 0.5;
+			for (let x = 0; x < size; x++) {
+				const px = x + 0.5;
+				let white = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / det;
+				let black = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / det;
+				let hueWeight = 1 - white - black;
+				white = Math.max(0, white);
+				black = Math.max(0, black);
+				hueWeight = Math.max(0, hueWeight);
+				const total = white + black + hueWeight || 1;
+				const offset = (y * size + x) * 4;
+				data[offset] = Math.round(
+					(white / total) * 255 + (hueWeight / total) * hueColor.r,
+				);
+				data[offset + 1] = Math.round(
+					(white / total) * 255 + (hueWeight / total) * hueColor.g,
+				);
+				data[offset + 2] = Math.round(
+					(white / total) * 255 + (hueWeight / total) * hueColor.b,
+				);
+				data[offset + 3] = 255;
+			}
+		}
+		context.putImageData(image, 0, 0);
 	}
 
 	function choosePaletteColor(color: string): void {
@@ -264,190 +413,351 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-lg">
+	<Dialog.Content class="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-3xl">
 		<Dialog.Header>
 			<Dialog.Title>{slotLabel} color</Dialog.Title>
 			<Dialog.Description>
 				Choose the {slotLabel.toLowerCase()} color ({mouseLabel}) with the picker,
-				channel sliders, or a palette swatch. Changes apply immediately.
+				channel sliders, or a palette swatch. The picker can be a square field, a
+				hue triangle, or a hue wheel. Changes apply immediately.
 			</Dialog.Description>
 		</Dialog.Header>
 
-		<div class="grid gap-4">
-			<div class="flex items-end gap-3">
-				<div
-					class="checkerboard relative size-14 shrink-0 overflow-hidden rounded-lg ring-1 ring-border"
-					aria-hidden="true"
-				>
-					<span
-						class="absolute inset-0"
-						style={`background-color: ${colorWithAlpha(activeHex, activeAlpha / 255)}`}
-					></span>
-				</div>
-				<div class="grid flex-1 gap-1.5">
-					<Label for="color-hex">Hex</Label>
-					<Input
-						id="color-hex"
-						value={hexDraft}
-						oninput={onHexInput}
-						onfocus={() => (hexFocused = true)}
-						onblur={commitHex}
-						onkeydown={(event) => {
-							if (event.key === "Enter") event.currentTarget.blur();
-						}}
-						maxlength={7}
-						spellcheck={false}
-						aria-label={`${slotLabel} hex color`}
-						class="h-8 px-2 font-mono text-xs uppercase"
-					/>
-				</div>
-				<div class="grid gap-1.5">
-					<Label for="color-alpha">Alpha</Label>
-					<Input
-						id="color-alpha"
-						type="number"
-						min={0}
-						max={100}
-						step={1}
-						value={alphaPercent}
-						onchange={commitAlphaPercent}
-						aria-label={`${slotLabel} alpha percent`}
-						class="h-8 w-20 px-2 text-right font-mono text-xs tabular-nums"
-					/>
-				</div>
-			</div>
-
-			<div class="space-y-2">
-				<div
-					bind:this={svArea}
-					role="slider"
-					tabindex="0"
-					aria-label={`${slotLabel} saturation and brightness`}
-					aria-valuemin={0}
-					aria-valuemax={100}
-					aria-valuenow={Math.round(value * 100)}
-					aria-valuetext={`Saturation ${Math.round(saturation * 100)}%, brightness ${Math.round(value * 100)}%`}
-					class="relative h-40 w-full touch-none overflow-hidden rounded-lg ring-1 ring-border outline-none focus-visible:ring-2 focus-visible:ring-ring"
-					onpointerdown={onSvPointerDown}
-					onpointermove={onSvPointerMove}
-					onpointerup={onSvPointerUp}
-					onpointercancel={onSvPointerUp}
-					onkeydown={onSvKeydown}
-				>
-					<span
-						class="absolute inset-0"
-						style={`background-color: hsl(${hue} 100% 50%)`}
-					></span>
-					<span class="absolute inset-0 bg-linear-to-r from-white to-transparent"></span>
-					<span class="absolute inset-0 bg-linear-to-t from-black to-transparent"></span>
-					<span
-						class="pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
-						style={`left: ${saturation * 100}%; top: ${(1 - value) * 100}%;`}
-					></span>
-				</div>
-
-				<input
-					type="range"
-					min={0}
-					max={359}
-					step={1}
-					value={Math.round(hue)}
-					oninput={onHueInput}
-					onchange={() => editor.snapColorToPalette(slot)}
-					class="color-range"
-					style={`background: ${HUE_TRACK}`}
-					aria-label={`${slotLabel} hue`}
-				/>
-
-				<div
-					class="checkerboard relative h-3 overflow-hidden rounded-full ring-1 ring-border focus-within:ring-2 focus-within:ring-ring"
-				>
-					<span
-						class="absolute inset-0"
-						style={`background: linear-gradient(to right, ${colorWithAlpha(activeHex, 0)}, ${colorWithAlpha(activeHex, 1)})`}
-					></span>
-					<input
-						type="range"
-						min={0}
-						max={255}
-						step={1}
-						value={activeAlpha}
-						oninput={onAlphaInput}
-						class="color-range absolute inset-0 h-full w-full bg-transparent"
-						aria-label={`${slotLabel} alpha`}
-					/>
-				</div>
-			</div>
-
-			<div class="space-y-2">
-				<div class="flex items-center justify-between">
-					<span class="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-						Channels
-					</span>
-					<div class="flex items-center gap-0.5 rounded-lg border p-0.5">
-						{#each ["rgb", "hsv"] as option (option)}
-							<button
-								type="button"
-								class={cn(
-									"rounded-md px-2 py-0.5 text-[10px] font-medium uppercase transition-colors",
-									mode === option
-										? "bg-accent text-foreground"
-										: "text-muted-foreground hover:bg-accent/60",
-								)}
-								onclick={() => (mode = option as "rgb" | "hsv")}
-								aria-pressed={mode === option}
-							>
-								{option}
-							</button>
-						{/each}
+		<div class="grid gap-5 md:grid-cols-[minmax(0,1fr)_14rem]">
+			<div class="space-y-4">
+				<div class="flex items-end gap-3">
+					<div
+						class="checkerboard relative size-14 shrink-0 overflow-hidden rounded-lg ring-1 ring-border"
+						aria-hidden="true"
+					>
+						<span
+							class="absolute inset-0"
+							style={`background-color: ${colorWithAlpha(activeHex, activeAlpha / 255)}`}
+						></span>
+					</div>
+					<div class="grid flex-1 gap-1.5">
+						<Label for="color-hex">Hex</Label>
+						<Input
+							id="color-hex"
+							value={hexDraft}
+							oninput={onHexInput}
+							onfocus={() => (hexFocused = true)}
+							onblur={commitHex}
+							onkeydown={(event) => {
+								if (event.key === "Enter") event.currentTarget.blur();
+							}}
+							maxlength={7}
+							spellcheck={false}
+							aria-label={`${slotLabel} hex color`}
+							class="h-8 px-2 font-mono text-xs uppercase"
+						/>
+					</div>
+					<div class="grid gap-1.5">
+						<Label for="color-alpha">Alpha</Label>
+						<Input
+							id="color-alpha"
+							type="number"
+							min={0}
+							max={100}
+							step={1}
+							value={alphaPercent}
+							onchange={commitAlphaPercent}
+							aria-label={`${slotLabel} alpha percent`}
+							class="h-8 w-20 px-2 text-right font-mono text-xs tabular-nums"
+						/>
 					</div>
 				</div>
 
-				<div class="space-y-1.5">
-					{#each channels as channel (channel.id)}
-						<div class="flex items-center gap-2">
-							<span class="w-3 shrink-0 text-[10px] font-medium text-muted-foreground">
-								{channel.label}
-							</span>
+				<div class="space-y-2">
+					<div class="flex items-center justify-between">
+						<span class="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+							Picker
+						</span>
+						<div
+							class="flex items-center gap-0.5 rounded-lg border p-0.5"
+							role="group"
+							aria-label="Picker shape"
+						>
+							<button
+								type="button"
+								class={cn(
+									"flex size-6 items-center justify-center rounded-md transition-colors",
+									shape === "square"
+										? "bg-accent text-foreground"
+										: "text-muted-foreground hover:bg-accent/60",
+								)}
+								onclick={() => (shape = "square")}
+								title="Square saturation/brightness field"
+								aria-label="Square picker"
+								aria-pressed={shape === "square"}
+							>
+								<Square class="size-3.5" />
+							</button>
+							<button
+								type="button"
+								class={cn(
+									"flex size-6 items-center justify-center rounded-md transition-colors",
+									shape === "triangle"
+										? "bg-accent text-foreground"
+										: "text-muted-foreground hover:bg-accent/60",
+								)}
+								onclick={() => (shape = "triangle")}
+								title="Hue triangle"
+								aria-label="Triangle picker"
+								aria-pressed={shape === "triangle"}
+							>
+								<Triangle class="size-3.5" />
+							</button>
+							<button
+								type="button"
+								class={cn(
+									"flex size-6 items-center justify-center rounded-md transition-colors",
+									shape === "circle"
+										? "bg-accent text-foreground"
+										: "text-muted-foreground hover:bg-accent/60",
+								)}
+								onclick={() => (shape = "circle")}
+								title="Hue wheel"
+								aria-label="Circle picker"
+								aria-pressed={shape === "circle"}
+							>
+								<Circle class="size-3.5" />
+							</button>
+						</div>
+					</div>
+
+					<div class="flex justify-center">
+						<div
+							bind:this={fieldArea}
+							role="slider"
+							tabindex="0"
+							aria-label={`${slotLabel} color field`}
+							aria-valuemin={fieldAria.min}
+							aria-valuemax={fieldAria.max}
+							aria-valuenow={fieldAria.now}
+							aria-valuetext={fieldAria.text}
+							class="relative size-56 touch-none rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							onpointerdown={onFieldPointerDown}
+							onpointermove={onFieldPointerMove}
+							onpointerup={onFieldPointerUp}
+							onpointercancel={onFieldPointerUp}
+							onkeydown={onFieldKeydown}
+						>
+							<div
+								class={cn(
+									"absolute inset-0 overflow-hidden",
+									shape === "square" && "rounded-lg ring-1 ring-border",
+									shape === "circle" && "rounded-full ring-1 ring-border",
+								)}
+								style={shape === "triangle"
+									? "clip-path: polygon(50% 0%, 0% 100%, 100% 100%);"
+									: undefined}
+							>
+								{#if shape === "circle"}
+									<div class="absolute inset-0">
+										<span
+											class="absolute inset-0"
+											style="background: conic-gradient(from 0deg, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);"
+										></span>
+										<span
+											class="absolute inset-0"
+											style="background: radial-gradient(circle closest-side, #ffffff 0%, rgba(255, 255, 255, 0) 100%);"
+										></span>
+										<!-- Alpha blending in sRGB matches HSV value; a CSS filter would dim in linear space. -->
+										<span
+											class="absolute inset-0 bg-black"
+											style={`opacity: ${1 - value};`}
+										></span>
+									</div>
+								{:else if shape === "triangle"}
+									<canvas
+										bind:this={triangleCanvas}
+										class="absolute inset-0 size-full"
+										aria-hidden="true"
+									></canvas>
+								{:else}
+									<span
+										class="absolute inset-0"
+										style={`background-color: hsl(${hue} 100% 50%);`}
+									></span>
+									<span
+										class="absolute inset-0 bg-linear-to-r from-white to-transparent"
+									></span>
+									<span
+										class="absolute inset-0 bg-linear-to-t from-black to-transparent"
+									></span>
+								{/if}
+							</div>
+
+							{#if shape === "triangle"}
+								<svg
+									class="pointer-events-none absolute inset-0 size-full text-border"
+									viewBox="0 0 100 100"
+									preserveAspectRatio="none"
+									aria-hidden="true"
+								>
+									<polygon
+										points="50,0 0,100 100,100"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1"
+										vector-effect="non-scaling-stroke"
+									/>
+								</svg>
+							{/if}
+
+							<span
+								class="pointer-events-none absolute size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
+								style={`left: ${markerPoint.x}%; top: ${markerPoint.y}%;`}
+							></span>
+						</div>
+					</div>
+
+					<div class="space-y-2">
+						{#if shape === "circle"}
+							<div class="flex items-center gap-2">
+								<span class="w-3 shrink-0 text-[10px] font-medium text-muted-foreground">
+									V
+								</span>
+								<input
+									type="range"
+									min={0}
+									max={100}
+									step={1}
+									value={Math.round(value * 100)}
+									oninput={(event) =>
+										applyHsv(hue, saturation, Number(event.currentTarget.value) / 100)}
+									onchange={() => editor.snapColorToPalette(slot)}
+									class="color-range min-w-0 flex-1"
+									style={`background: ${valueTrack};`}
+									aria-label={`${slotLabel} brightness`}
+								/>
+								<Input
+									type="number"
+									min={0}
+									max={100}
+									step={1}
+									value={Math.round(value * 100)}
+									onchange={(event) =>
+										applyHsv(hue, saturation, Number(event.currentTarget.value) / 100)}
+									aria-label={`${slotLabel} brightness value`}
+									class="h-7 w-16 shrink-0 px-1.5 text-right font-mono text-[11px] tabular-nums"
+								/>
+							</div>
+						{/if}
+
+						<input
+							type="range"
+							min={0}
+							max={359}
+							step={1}
+							value={Math.round(hue)}
+							oninput={(event) => applyHue(Number(event.currentTarget.value))}
+							onchange={() => editor.snapColorToPalette(slot)}
+							class="color-range"
+							style={`background: ${HUE_TRACK};`}
+							aria-label={`${slotLabel} hue`}
+						/>
+
+						<div
+							class="checkerboard relative h-3 overflow-hidden rounded-full ring-1 ring-border focus-within:ring-2 focus-within:ring-ring"
+						>
+							<span
+								class="absolute inset-0"
+								style={`background: linear-gradient(to right, ${colorWithAlpha(activeHex, 0)}, ${colorWithAlpha(activeHex, 1)});`}
+							></span>
 							<input
 								type="range"
 								min={0}
-								max={channel.max}
+								max={255}
 								step={1}
-								value={channel.value}
-								oninput={(event) =>
-									channel.apply(Number(event.currentTarget.value))}
-								onchange={() => editor.snapColorToPalette(slot)}
-								class="color-range min-w-0 flex-1"
-								style={`background: ${channel.track}`}
-								aria-label={`${slotLabel} ${channel.label}`}
-							/>
-							<Input
-								type="number"
-								min={0}
-								max={channel.max}
-								step={1}
-								value={channel.value}
-								onchange={(event) =>
-									channel.apply(Number(event.currentTarget.value))}
-								aria-label={`${slotLabel} ${channel.label} value`}
-								class="h-7 w-16 shrink-0 px-1.5 text-right font-mono text-[11px] tabular-nums"
+								value={activeAlpha}
+								oninput={onAlphaInput}
+								class="color-range absolute inset-0 h-full w-full bg-transparent"
+								aria-label={`${slotLabel} alpha`}
 							/>
 						</div>
-					{/each}
+					</div>
+				</div>
+
+				<div class="space-y-2">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<span class="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+							Channels
+						</span>
+						<div
+							class="flex flex-wrap items-center gap-0.5 rounded-lg border p-0.5"
+							role="group"
+							aria-label="Color model"
+						>
+							{#each COLOR_MODELS as option (option.id)}
+								<button
+									type="button"
+									class={cn(
+										"rounded-md px-2 py-0.5 text-[10px] font-medium uppercase transition-colors",
+										modelId === option.id
+											? "bg-accent text-foreground"
+											: "text-muted-foreground hover:bg-accent/60",
+									)}
+									onclick={() => (modelId = option.id)}
+									aria-pressed={modelId === option.id}
+								>
+									{option.label}
+								</button>
+							{/each}
+						</div>
+					</div>
+
+					<div class="space-y-1.5">
+						{#each model.channels as channel, index (channel.id)}
+							{@const channelValue = modelValues[index] ?? channel.min}
+							<div class="flex items-center gap-2">
+								<span
+									class="w-3 shrink-0 text-[10px] font-medium text-muted-foreground"
+									title={channel.name}
+								>
+									{channel.label}
+								</span>
+								<input
+									type="range"
+									min={channel.min}
+									max={channel.max}
+									step={channel.step}
+									value={channelValue}
+									oninput={(event) =>
+										commitChannel(index, Number(event.currentTarget.value))}
+									onchange={() => editor.snapColorToPalette(slot)}
+									class="color-range min-w-0 flex-1"
+									style={`background: ${channelTrack(model, modelValues, index)};`}
+									aria-label={`${slotLabel} ${channel.name}`}
+								/>
+								<Input
+									type="number"
+									min={channel.min}
+									max={channel.max}
+									step={channel.step}
+									value={formatChannelValue(channel, channelValue)}
+									onchange={(event) =>
+										commitChannel(index, Number(event.currentTarget.value))}
+									aria-label={`${slotLabel} ${channel.name} value`}
+									class="h-7 w-20 shrink-0 px-1.5 text-right font-mono text-[11px] tabular-nums"
+								/>
+							</div>
+						{/each}
+					</div>
 				</div>
 			</div>
 
-			<div class="space-y-1.5">
-				<div class="flex items-center justify-between">
+			<div class="flex min-h-0 flex-col gap-2 md:border-l md:pl-5">
+				<div class="flex items-center justify-between gap-2">
 					<span class="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
 						Palette
 					</span>
-					<span class="truncate pl-2 text-[10px] text-muted-foreground">
+					<span class="truncate text-[10px] text-muted-foreground">
 						{palette.name}
 					</span>
 				</div>
-				<div class="max-h-28 overflow-y-auto p-1">
+				<div class="max-h-72 min-h-24 overflow-y-auto p-1">
 					{#if palette.colors.length === 0}
 						<p
 							class="rounded-md border border-dashed px-2 py-2 text-center text-[10px] text-muted-foreground"
@@ -455,7 +765,7 @@
 							This palette has no colors.
 						</p>
 					{:else}
-						<div class="grid grid-cols-12 gap-1">
+						<div class="grid grid-cols-8 gap-1">
 							{#each palette.colors as color, index}
 								<button
 									type="button"
