@@ -5,73 +5,77 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Palette derives from Visual Studio Code's "Light 2026" theme
+   (extensions/theme-defaults/themes/2026-light.json). */
 :root {
-	--background: oklch(0.972 0 0);
-	--foreground: oklch(0.185 0 0);
-	--card: oklch(0.991 0 0);
-	--card-foreground: oklch(0.185 0 0);
-	--popover: oklch(0.991 0 0);
-	--popover-foreground: oklch(0.185 0 0);
-	--primary: oklch(0.55 0.16 241.966);
-	--primary-foreground: oklch(0.99 0 0);
-	--secondary: oklch(0.918 0 0);
-	--secondary-foreground: oklch(0.22 0 0);
-	--muted: oklch(0.935 0 0);
-	--muted-foreground: oklch(0.5 0 0);
-	--accent: oklch(0.9 0 0);
-	--accent-foreground: oklch(0.22 0 0);
-	--destructive: oklch(0.56 0.235 27.325);
-	--border: oklch(0.868 0 0);
-	--input: oklch(0.85 0 0);
-	--ring: oklch(0.55 0.16 241.966);
-	--chart-1: oklch(0.87 0 0);
-	--chart-2: oklch(0.556 0 0);
-	--chart-3: oklch(0.439 0 0);
-	--chart-4: oklch(0.371 0 0);
-	--chart-5: oklch(0.269 0 0);
+	--background: oklch(0.986 0.004 286.3); /* #fafafd workbench chrome */
+	--foreground: oklch(0.244 0 0); /* #202020 */
+	--card: oklch(1 0 0); /* #ffffff surface / editor */
+	--card-foreground: oklch(0.244 0 0);
+	--popover: oklch(1 0 0); /* #ffffff dialogs and menus */
+	--popover-foreground: oklch(0.244 0 0);
+	--primary: oklch(0.529 0.174 254.9); /* #0069cc */
+	--primary-foreground: oklch(1 0 0); /* #ffffff */
+	--secondary: oklch(0.937 0 0); /* #eaeaea */
+	--secondary-foreground: oklch(0.244 0 0);
+	--muted: oklch(0.962 0.004 286.3); /* #f2f2f5 */
+	--muted-foreground: oklch(0.489 0 0); /* #606060 */
+	--accent: oklch(0.929 0.004 286.3); /* #e7e7ea */
+	--accent-foreground: oklch(0.244 0 0);
+	--destructive: oklch(0.472 0.19 28.8); /* #ad0707 */
+	--border: oklch(0.921 0.002 247.8); /* #e4e5e6 */
+	--input: oklch(0.882 0 0); /* #d8d8d8 */
+	--ring: oklch(0.529 0.174 254.9);
+	--chart-1: oklch(0.548 0.25 263.5); /* #1a5cff */
+	--chart-2: oklch(0.563 0.146 142.6); /* #388a34 */
+	--chart-3: oklch(0.682 0.143 69); /* #d18616 */
+	--chart-4: oklch(0.472 0.19 28.8); /* #ad0707 */
+	--chart-5: oklch(0.424 0.158 306.8); /* #652d90 */
 	--radius: 0.625rem;
-	--sidebar: oklch(0.956 0 0);
-	--sidebar-foreground: oklch(0.185 0 0);
-	--sidebar-primary: oklch(0.55 0.16 241.966);
-	--sidebar-primary-foreground: oklch(0.99 0 0);
-	--sidebar-accent: oklch(0.9 0 0);
-	--sidebar-accent-foreground: oklch(0.22 0 0);
-	--sidebar-border: oklch(0.868 0 0);
-	--sidebar-ring: oklch(0.55 0.16 241.966);
+	--sidebar: oklch(0.986 0.004 286.3);
+	--sidebar-foreground: oklch(0.244 0 0);
+	--sidebar-primary: oklch(0.529 0.174 254.9);
+	--sidebar-primary-foreground: oklch(1 0 0);
+	--sidebar-accent: oklch(0.929 0.004 286.3);
+	--sidebar-accent-foreground: oklch(0.244 0 0);
+	--sidebar-border: oklch(0.921 0.002 247.8);
+	--sidebar-ring: oklch(0.529 0.174 254.9);
 }
 
+/* Palette derives from Visual Studio Code's "Dark 2026" theme
+   (extensions/theme-defaults/themes/2026-dark.json). */
 .dark {
-	--background: oklch(0.21 0 0);
-	--foreground: oklch(0.97 0 0);
-	--card: oklch(0.262 0 0);
-	--card-foreground: oklch(0.97 0 0);
-	--popover: oklch(0.29 0 0);
-	--popover-foreground: oklch(0.97 0 0);
-	--primary: oklch(0.746 0.16 232.661);
-	--primary-foreground: oklch(0.205 0 0);
-	--secondary: oklch(0.33 0 0);
-	--secondary-foreground: oklch(0.97 0 0);
-	--muted: oklch(0.31 0 0);
-	--muted-foreground: oklch(0.74 0 0);
-	--accent: oklch(0.365 0 0);
-	--accent-foreground: oklch(0.97 0 0);
-	--destructive: oklch(0.704 0.191 22.216);
-	--border: oklch(1 0 0 / 15%);
-	--input: oklch(1 0 0 / 23%);
-	--ring: oklch(0.746 0.16 232.661);
-	--chart-1: oklch(0.87 0 0);
-	--chart-2: oklch(0.556 0 0);
-	--chart-3: oklch(0.439 0 0);
-	--chart-4: oklch(0.371 0 0);
-	--chart-5: oklch(0.269 0 0);
-	--sidebar: oklch(0.235 0 0);
-	--sidebar-foreground: oklch(0.97 0 0);
-	--sidebar-primary: oklch(0.746 0.16 232.661);
-	--sidebar-primary-foreground: oklch(0.205 0 0);
-	--sidebar-accent: oklch(0.365 0 0);
-	--sidebar-accent-foreground: oklch(0.97 0 0);
-	--sidebar-border: oklch(1 0 0 / 15%);
-	--sidebar-ring: oklch(0.746 0.16 232.661);
+	--background: oklch(0.217 0.002 247.9); /* #191a1b workbench chrome */
+	--foreground: oklch(0.805 0 0); /* #bfbfbf */
+	--card: oklch(0.186 0.003 248); /* #121314 editor surface */
+	--card-foreground: oklch(0.805 0 0);
+	--popover: oklch(0.247 0.002 247.9); /* #202122 dialogs and menus */
+	--popover-foreground: oklch(0.805 0 0);
+	--primary: oklch(0.668 0.102 230); /* #48a0c7 */
+	--primary-foreground: oklch(0.185 0.012 226); /* #0d1417 */
+	--secondary: oklch(0.288 0.002 247.9); /* #2a2b2c */
+	--secondary-foreground: oklch(0.805 0 0);
+	--muted: oklch(0.255 0.002 247.9); /* #222324 */
+	--muted-foreground: oklch(0.64 0 0); /* #8c8c8c */
+	--accent: oklch(0.312 0.003 228.9); /* #2f3132 */
+	--accent-foreground: oklch(0.946 0 0); /* #ededed */
+	--destructive: oklch(0.738 0.138 32.5); /* #f48771 */
+	--border: oklch(0.288 0.002 247.9); /* #2a2b2c */
+	--input: oklch(0.327 0.003 228.9); /* #333536 */
+	--ring: oklch(0.63 0.104 230.7); /* #3994bc */
+	--chart-1: oklch(0.705 0.146 252.9); /* #57a3f8 */
+	--chart-2: oklch(0.788 0.125 144.3); /* #86cf86 */
+	--chart-3: oklch(0.807 0.087 76.9); /* #e0b97f */
+	--chart-4: oklch(0.732 0.131 31.9); /* #ef8773 */
+	--chart-5: oklch(0.677 0.133 307); /* #ad80d7 */
+	--sidebar: oklch(0.217 0.002 247.9);
+	--sidebar-foreground: oklch(0.805 0 0);
+	--sidebar-primary: oklch(0.668 0.102 230);
+	--sidebar-primary-foreground: oklch(0.185 0.012 226);
+	--sidebar-accent: oklch(0.312 0.003 228.9);
+	--sidebar-accent-foreground: oklch(0.946 0 0);
+	--sidebar-border: oklch(0.288 0.002 247.9);
+	--sidebar-ring: oklch(0.63 0.104 230.7);
 }
 
 @theme inline {
@@ -133,8 +137,8 @@
    --------------------------------------------------------------------------- */
 
 :root {
-	--checker-light: #f7f7f8;
-	--checker-dark: #e7e7ea;
+	--checker-light: #ffffff;
+	--checker-dark: #eaeaea;
 	--grid-line: rgb(0 0 0 / 0.16);
 	--pixel-grid-line: rgb(0 0 0 / 0.07);
 	--canvas-dot: rgb(0 0 0 / 0.13);
@@ -142,8 +146,8 @@
 }
 
 .dark {
-	--checker-light: #1f1f22;
-	--checker-dark: #2c2c31;
+	--checker-light: #121314;
+	--checker-dark: #1e1f20;
 	--grid-line: rgb(255 255 255 / 0.13);
 	--pixel-grid-line: rgb(255 255 255 / 0.06);
 	--canvas-dot: rgb(255 255 255 / 0.1);

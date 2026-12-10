@@ -41,7 +41,7 @@ A focused pixel art editor that runs locally in the browser or as a desktop app.
 - **Projects** — save and open portable `.pixelspell` files; opened files get their own tab. Reference-board images are stored inside the project file, so they travel with the artwork.
 - **Canvas controls** — fit-to-window or manual zoom, scroll-wheel zoom, middle-mouse panning that always keeps part of the sprite on stage, canvas rotation from −180° to +180° in 15° steps, independent pixel and main grids, and a live cursor preview. The main grid supports square cells with separate width and height, isometric diamonds, and pointy- or flat-top hexagons, each with a configurable offset; the pixel grid can be toggled separately. The grid controls and settings dial live at the bottom left of the canvas, while rotation and zoom controls sit at the bottom right. A compact menu-bar readout shows the canvas size, last cursor coordinate, current frame, and active layer.
 - **Preview window** — a copy of the active frame floats in the upper-right of the canvas stage, with 1×–8× zoom and an 8-bit grayscale toggle at the bottom. Close it to leave a circular scan-eye button; toggle it from **View → Show preview**. The preview updates while the animation plays.
-- **Light and dark themes** with a sky-blue accent, persisted in `localStorage`.
+- **Light and dark themes** styled after Visual Studio Code's **Light 2026** and **Dark 2026** themes, persisted in `localStorage`.
 
 ## Tech stack
 
