@@ -29,6 +29,7 @@
 		pointerId: number;
 		dx: number;
 		dy: number;
+		target: HTMLElement;
 	} | null>(null);
 
 	const STAGE_MARGIN = 12;
@@ -68,7 +69,8 @@
 		if (target?.closest("button")) return;
 		const element = panel;
 		const stage = element?.parentElement;
-		if (!element || !stage) return;
+		const captureTarget = event.currentTarget;
+		if (!element || !stage || !(captureTarget instanceof HTMLElement)) return;
 
 		const rect = element.getBoundingClientRect();
 		const stageRect = stage.getBoundingClientRect();
@@ -82,9 +84,12 @@
 			pointerId: event.pointerId,
 			dx: event.clientX - rect.left,
 			dy: event.clientY - rect.top,
+			target: captureTarget,
 		};
 		try {
-			element.setPointerCapture(event.pointerId);
+			// Capture on the header that owns the move/up handlers. Capturing the
+			// panel instead retargets events away from those handlers.
+			captureTarget.setPointerCapture(event.pointerId);
 		} catch {
 			// Synthetic pointer events used in automated checks may not capture.
 		}
@@ -107,16 +112,14 @@
 	}
 
 	function endDrag(): void {
-		if (!dragging) return;
-		const element = panel;
-		if (element) {
-			try {
-				element.releasePointerCapture(dragging.pointerId);
-			} catch {
-				// The pointer may already have been released.
-			}
-		}
+		const current = dragging;
+		if (!current) return;
 		dragging = null;
+		try {
+			current.target.releasePointerCapture(current.pointerId);
+		} catch {
+			// The pointer may already have been released.
+		}
 	}
 
 	function snapHome(): void {
@@ -219,6 +222,7 @@
 			onpointermove={moveDrag}
 			onpointerup={endDrag}
 			onpointercancel={endDrag}
+			onlostpointercapture={endDrag}
 			title="Drag to move the preview"
 		>
 			<span class="text-[11px] font-medium">Preview</span>
