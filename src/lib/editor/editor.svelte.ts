@@ -670,6 +670,7 @@ export class EditorState {
 				name: this.name,
 				dirty: this.dirty,
 				modified: this.modified,
+				sharedId: id,
 			},
 		];
 		this.activeProjectId = id;
@@ -1078,13 +1079,20 @@ export class EditorState {
 		this.historyLimit = next;
 		saveHistoryLimit(next);
 		this.#trimHistory();
+		// Duplicate views share one undo array, so trim and recount each unique
+		// stack once instead of once per tab.
+		const seen = new Set<HistoryEntry[]>();
 		for (const snapshot of this.#states.values()) {
+			if (seen.has(snapshot.undo)) continue;
+			seen.add(snapshot.undo);
 			while (snapshot.undo.length > next) {
 				const removed = snapshot.undo.shift();
 				if (!removed) break;
-				snapshot.undoBytes -= this.#entryBytes(removed);
 			}
-			if (snapshot.undoBytes < 0) snapshot.undoBytes = 0;
+			snapshot.undoBytes = snapshot.undo.reduce(
+				(total, entry) => total + this.#entryBytes(entry),
+				0,
+			);
 		}
 		this.undoCount = this.#undo.length;
 		this.redoCount = this.#redo.length;
@@ -2605,7 +2613,7 @@ export class EditorState {
 	#autosaveActiveProject(active: boolean): AutosaveRecord | null {
 		if (!this.dirty) return null;
 		const record = this.#autosaveRecord(
-			this.activeProjectId,
+			this.#activeSharedId(),
 			this.doc,
 			this.name,
 			this.activeFrame,
@@ -2614,7 +2622,8 @@ export class EditorState {
 			Math.max(
 				0,
 				this.projects.findIndex(
-					(project) => project.id === this.activeProjectId,
+					(project) =>
+						this.#sharedIdOf(project) === this.#activeSharedId(),
 				),
 			),
 			this.activeFilePath,
@@ -2632,7 +2641,7 @@ export class EditorState {
 		const api = desktopApi();
 		const filePath = this.activeFilePath;
 		if (!record || !api || !filePath || !this.desktopAutosave) return;
-		const projectId = this.activeProjectId;
+		const sharedId = this.#activeSharedId();
 		const projectName = this.name;
 		const revision = this.revision;
 		const structureRevision = this.structureRevision;
@@ -2640,7 +2649,7 @@ export class EditorState {
 			.writeProjectFile(filePath, record.bytes, this.name, false)
 			.then((result) => {
 				if (!result.ok) return;
-				if (this.activeProjectId !== projectId) return;
+				if (this.#activeSharedId() !== sharedId) return;
 				if (
 					this.revision !== revision ||
 					this.structureRevision !== structureRevision ||
@@ -2673,12 +2682,16 @@ export class EditorState {
 	autosaveAll(): void {
 		const record = this.#autosaveActiveProject(true);
 		this.#writeDesktopAutosave(record);
+		const written = new Set<string>([this.#activeSharedId()]);
 		for (const project of this.projects) {
 			if (project.id === this.activeProjectId) continue;
+			const sharedId = this.#sharedIdOf(project);
+			if (written.has(sharedId)) continue;
+			written.add(sharedId);
 			const snapshot = this.#states.get(project.id);
 			if (!snapshot || !project.dirty) continue;
 			const record = this.#autosaveRecord(
-				project.id,
+				sharedId,
 				snapshot.doc,
 				project.name,
 				snapshot.activeFrame,
@@ -2686,7 +2699,9 @@ export class EditorState {
 				false,
 				Math.max(
 					0,
-					this.projects.findIndex((item) => item.id === project.id),
+					this.projects.findIndex(
+						(item) => this.#sharedIdOf(item) === sharedId,
+					),
 				),
 				project.filePath,
 			);
@@ -2985,6 +3000,45 @@ export class EditorState {
 			anchorId && valid.has(anchorId) ? anchorId : (activeId ?? null);
 	}
 
+	/** Underlying project id shared by duplicate views of the same document. */
+	#sharedIdOf(project: ProjectTab): string {
+		return project.sharedId ?? project.id;
+	}
+
+	/** Shared project id of the active view. */
+	#activeSharedId(): string {
+		const tab = this.projects.find(
+			(project) => project.id === this.activeProjectId,
+		);
+		return tab ? this.#sharedIdOf(tab) : this.activeProjectId;
+	}
+
+	/** Copies live name/dirty/path metadata to every view of one project. */
+	#propagateTabMetadata(sharedId: string): void {
+		for (const tab of this.projects) {
+			if (this.#sharedIdOf(tab) !== sharedId) continue;
+			tab.name = this.name;
+			tab.dirty = this.dirty;
+			tab.modified = this.modified;
+			tab.filePath = this.activeFilePath ?? undefined;
+		}
+	}
+
+	/** Number of tabs that show one underlying project (at least one). */
+	projectViewCount(id: string): number {
+		const tab = this.projects.find((project) => project.id === id);
+		if (!tab) return 0;
+		const sharedId = this.#sharedIdOf(tab);
+		return this.projects.filter(
+			(project) => this.#sharedIdOf(project) === sharedId,
+		).length;
+	}
+
+	/** True when closing this tab closes the project's last remaining view. */
+	isLastViewOfProject(id: string): boolean {
+		return this.projectViewCount(id) <= 1;
+	}
+
 	#syncActiveProject(): void {
 		if (this.floating) this.commitFloatingSelection();
 
@@ -2997,29 +3051,37 @@ export class EditorState {
 		// the last project), so a discarded autosave cannot be resurrected.
 		this.#autosaveActiveProject(false);
 
-		tab.name = this.name;
-		tab.dirty = this.dirty;
-		tab.modified = this.modified;
-		tab.filePath = this.activeFilePath ?? undefined;
-		snapshot.doc = this.doc;
+		const sharedId = this.#sharedIdOf(tab);
+		this.#propagateTabMetadata(sharedId);
+
+		// Duplicate views share one document, history, and pixel selection, so
+		// every sibling snapshot receives the live values before the active view
+		// changes. View-only fields stay untouched on the inactive siblings.
+		for (const sibling of this.projects) {
+			if (this.#sharedIdOf(sibling) !== sharedId) continue;
+			const state = this.#states.get(sibling.id);
+			if (!state) continue;
+			state.doc = this.doc;
+			state.undo = this.#undo;
+			state.redo = this.#redo;
+			state.undoBytes = this.#undoBytes;
+			state.redoBytes = this.#redoBytes;
+			state.selection = this.selection;
+			state.activeReferenceId = this.activeReferenceId;
+			state.activeTilesetId = this.activeTilesetId;
+			state.tileSelection = this.tileSelection;
+		}
+
 		snapshot.activeLayerId = this.activeLayerId;
 		snapshot.activeFrame = this.activeFrame;
-		snapshot.activeReferenceId = this.activeReferenceId;
 		snapshot.layerSelection = this.layerSelection;
 		snapshot.layerAnchorId = this.#layerAnchorId;
 		snapshot.frameSelection = this.frameSelection;
 		snapshot.frameAnchorId = this.#frameAnchorId;
-		snapshot.activeTilesetId = this.activeTilesetId;
-		snapshot.tileSelection = this.tileSelection;
 		snapshot.zoom = this.zoom;
 		snapshot.panX = this.panX;
 		snapshot.panY = this.panY;
 		snapshot.rotation = this.rotation;
-		snapshot.selection = this.selection;
-		snapshot.undo = this.#undo;
-		snapshot.redo = this.#redo;
-		snapshot.undoBytes = this.#undoBytes;
-		snapshot.redoBytes = this.#redoBytes;
 	}
 
 	#activateProject(id: string): void {
@@ -3030,7 +3092,8 @@ export class EditorState {
 		this.activeProjectId = id;
 		this.doc = snapshot.doc;
 		this.activeLayerId = snapshot.activeLayerId;
-		this.activeFrame = snapshot.activeFrame;
+		// A duplicate view can outlive frames that were deleted in another view.
+		this.activeFrame = clamp(snapshot.activeFrame, 0, this.doc.frames.length - 1);
 		this.activeReferenceId = snapshot.activeReferenceId;
 		this.activeTilesetId = snapshot.activeTilesetId;
 		this.tileSelection = [...snapshot.tileSelection];
@@ -3096,32 +3159,47 @@ export class EditorState {
 
 	isProjectDirty(id: string): boolean {
 		if (id === this.activeProjectId) return this.dirty;
-		return this.projects.find((project) => project.id === id)?.dirty ?? false;
+		const tab = this.projects.find((project) => project.id === id);
+		if (!tab) return false;
+		// Duplicate views report the live state of the shared project.
+		if (this.#sharedIdOf(tab) === this.#activeSharedId()) return this.dirty;
+		return tab.dirty;
 	}
 
 	isProjectModified(id: string): boolean {
 		if (id === this.activeProjectId) return this.modified;
-		return this.projects.find((project) => project.id === id)?.modified ?? false;
+		const tab = this.projects.find((project) => project.id === id);
+		if (!tab) return false;
+		if (this.#sharedIdOf(tab) === this.#activeSharedId()) return this.modified;
+		return tab.modified;
 	}
 
 	projectName(id: string): string {
 		if (id === this.activeProjectId) return this.name;
-		return this.projects.find((project) => project.id === id)?.name ?? "Untitled";
+		const tab = this.projects.find((project) => project.id === id);
+		if (!tab) return "Untitled";
+		if (this.#sharedIdOf(tab) === this.#activeSharedId()) return this.name;
+		return tab.name;
 	}
 
 	/** Desktop project path for a tab, or null when it has never been saved. */
 	projectFilePath(id: string): string | null {
 		if (id === this.activeProjectId) return this.activeFilePath;
-		return this.projects.find((project) => project.id === id)?.filePath ?? null;
+		const tab = this.projects.find((project) => project.id === id);
+		if (!tab) return null;
+		if (this.#sharedIdOf(tab) === this.#activeSharedId()) return this.activeFilePath;
+		return tab.filePath ?? null;
 	}
 
 	/** Associates the active tab with a desktop file path. */
 	setActiveFilePath(filePath: string | null): void {
 		this.activeFilePath = filePath;
-		const tab = this.projects.find(
-			(project) => project.id === this.activeProjectId,
-		);
-		if (tab) tab.filePath = filePath ?? undefined;
+		const sharedId = this.#activeSharedId();
+		for (const tab of this.projects) {
+			if (this.#sharedIdOf(tab) === sharedId) {
+				tab.filePath = filePath ?? undefined;
+			}
+		}
 	}
 
 	setDesktopAutosave(enabled: boolean): void {
@@ -3145,15 +3223,7 @@ export class EditorState {
 		this.name = trimmed;
 		this.dirty = true;
 		this.modified = true;
-
-		const tab = this.projects.find(
-			(project) => project.id === this.activeProjectId,
-		);
-		if (tab) {
-			tab.name = trimmed;
-			tab.dirty = true;
-			tab.modified = true;
-		}
+		this.#propagateTabMetadata(this.#activeSharedId());
 		return true;
 	}
 
@@ -3162,6 +3232,56 @@ export class EditorState {
 		if (!this.projects.some((project) => project.id === id)) return;
 		this.#syncActiveProject();
 		this.#activateProject(id);
+	}
+
+	/**
+	 * Opens another view of the same underlying project. The new tab shares the
+	 * document, history, and unsaved state, while zoom, pan, rotation, and the
+	 * timeline frame/layer selection stay independent per view.
+	 */
+	duplicateView(id: string = this.activeProjectId): string | null {
+		if (!this.projects.some((project) => project.id === id)) return null;
+		this.#syncActiveProject();
+
+		const source = this.projects.find((project) => project.id === id);
+		const sourceState = this.#states.get(id);
+		if (!source || !sourceState) return null;
+
+		const viewId = uid("project");
+		const sharedId = this.#sharedIdOf(source);
+		this.#states.set(viewId, {
+			doc: sourceState.doc,
+			activeLayerId: sourceState.activeLayerId,
+			activeFrame: sourceState.activeFrame,
+			activeReferenceId: sourceState.activeReferenceId,
+			layerSelection: [...sourceState.layerSelection],
+			layerAnchorId: sourceState.layerAnchorId,
+			frameSelection: [...sourceState.frameSelection],
+			frameAnchorId: sourceState.frameAnchorId,
+			activeTilesetId: sourceState.activeTilesetId,
+			tileSelection: [...sourceState.tileSelection],
+			zoom: sourceState.zoom,
+			panX: sourceState.panX,
+			panY: sourceState.panY,
+			rotation: sourceState.rotation,
+			selection: sourceState.selection,
+			undo: sourceState.undo,
+			redo: sourceState.redo,
+			undoBytes: sourceState.undoBytes,
+			redoBytes: sourceState.redoBytes,
+		});
+
+		const index = this.projects.findIndex((project) => project.id === id);
+		this.projects.splice(index + 1, 0, {
+			id: viewId,
+			name: source.name,
+			dirty: source.dirty,
+			modified: source.modified,
+			sharedId,
+			...(source.filePath ? { filePath: source.filePath } : {}),
+		});
+		this.#activateProject(viewId);
+		return viewId;
 	}
 
 	/**
@@ -3189,10 +3309,22 @@ export class EditorState {
 		if (this.projects.length === 1 && !this.isProjectModified(id)) return;
 
 		const wasActive = id === this.activeProjectId;
+		const closing = this.projects[index]!;
+		const sharedId = this.#sharedIdOf(closing);
+		// Closing the last view discards the whole project; closing one of
+		// several views leaves the shared document untouched.
+		const lastView = this.isLastViewOfProject(id);
+
+		// Propagate the live document/history to the sibling views before the
+		// active snapshot disappears.
+		if (wasActive) this.#syncActiveProject();
+
 		this.projects.splice(index, 1);
 		this.#states.delete(id);
-		// Closing without saving explicitly discards the recoverable work.
-		void deleteAutosave(id);
+		if (lastView) {
+			// Closing without saving explicitly discards the recoverable work.
+			void deleteAutosave(sharedId);
+		}
 
 		if (this.projects.length === 0) {
 			this.newProject(32, 32);
@@ -3251,7 +3383,7 @@ export class EditorState {
 			undoBytes: 0,
 			redoBytes: 0,
 		});
-		this.projects.push({ id, name, dirty: false, modified: false });
+		this.projects.push({ id, name, dirty: false, modified: false, sharedId: id });
 		this.#activateProject(id);
 	}
 
@@ -3294,6 +3426,7 @@ export class EditorState {
 			name,
 			dirty: options.dirty === true,
 			modified: true,
+			sharedId: id,
 			...(options.filePath ? { filePath: options.filePath } : {}),
 		});
 		this.#activateProject(id);
@@ -3356,7 +3489,7 @@ export class EditorState {
 			undoBytes: 0,
 			redoBytes: 0,
 		});
-		this.projects.push({ id, name, dirty: true, modified: true });
+		this.projects.push({ id, name, dirty: true, modified: true, sharedId: id });
 		this.#activateProject(id);
 	}
 
@@ -3625,7 +3758,7 @@ export class EditorState {
 		this.dirty = false;
 		this.modified = true;
 		// A saved project no longer needs a crash-recovery snapshot.
-		void deleteAutosave(this.activeProjectId);
+		void deleteAutosave(this.#activeSharedId());
 		this.#syncActiveProject();
 	}
 
@@ -3699,10 +3832,7 @@ export class EditorState {
 				this.setActiveFilePath(savedPath);
 				if (result.name && result.name !== this.name) {
 					this.name = result.name.slice(0, 60);
-					const tab = this.projects.find(
-						(project) => project.id === this.activeProjectId,
-					);
-					if (tab) tab.name = this.name;
+					this.#propagateTabMetadata(this.#activeSharedId());
 					// The dialog wrote the old metadata name; rewrite so reopening the
 					// file matches the renamed tab.
 					const renamed = await api.writeProjectFile(

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Columns2 from "@lucide/svelte/icons/columns-2";
 	import Plus from "@lucide/svelte/icons/plus";
 	import X from "@lucide/svelte/icons/x";
 	import { tick } from "svelte";
@@ -20,6 +21,9 @@
 	let draggingId = $state<string | null>(null);
 	/** Insertion gap among the project tabs while a tab drag is in progress. */
 	let dropIndex = $state<number | null>(null);
+	/** Right-click menu for a project tab, positioned in viewport coordinates. */
+	let tabMenu = $state<{ id: string; x: number; y: number } | null>(null);
+	let tabMenuElement = $state<HTMLDivElement | null>(null);
 
 	/** Number of tab midpoints the pointer has passed from the left. */
 	function insertionIndex(clientX: number): number {
@@ -92,7 +96,9 @@
 
 	function requestClose(id: string): void {
 		if (editor.projects.length === 1 && !editor.isProjectModified(id)) return;
-		if (!editor.isProjectDirty(id)) {
+		// Closing one of several views of the same project never loses work, so
+		// only the last view asks to confirm unsaved changes.
+		if (!editor.isLastViewOfProject(id) || !editor.isProjectDirty(id)) {
 			editor.closeProject(id);
 			return;
 		}
@@ -111,6 +117,49 @@
 		closeDialogOpen = false;
 		pendingCloseId = null;
 		if (id) editor.closeProject(id);
+	}
+
+	function openTabMenu(event: MouseEvent, id: string): void {
+		event.preventDefault();
+		event.stopPropagation();
+		tabMenu = { id, x: event.clientX, y: event.clientY };
+	}
+
+	function duplicateTabView(id: string): void {
+		tabMenu = null;
+		editor.duplicateView(id);
+	}
+
+	function closeFromTabMenu(id: string): void {
+		tabMenu = null;
+		requestClose(id);
+	}
+
+	/** Keeps the measured context menu inside the viewport. */
+	$effect(() => {
+		const menu = tabMenuElement;
+		if (!menu || !tabMenu) return;
+		const margin = 8;
+		const maxX = Math.max(margin, window.innerWidth - menu.offsetWidth - margin);
+		const maxY = Math.max(margin, window.innerHeight - menu.offsetHeight - margin);
+		const x = Math.min(Math.max(margin, tabMenu.x), maxX);
+		const y = Math.min(Math.max(margin, tabMenu.y), maxY);
+		if (x !== tabMenu.x || y !== tabMenu.y) {
+			tabMenu = { ...tabMenu, x, y };
+		}
+	});
+
+	function handleWindowPointerDown(event: PointerEvent): void {
+		if (!tabMenu) return;
+		const target = event.target;
+		if (target instanceof Element && target.closest("[data-project-menu]")) return;
+		tabMenu = null;
+	}
+
+	function handleWindowKeydown(event: KeyboardEvent): void {
+		if (!tabMenu || event.key !== "Escape") return;
+		event.stopImmediatePropagation();
+		tabMenu = null;
 	}
 
 	$effect(() => {
@@ -139,12 +188,14 @@
 			{@const name = editor.projectName(project.id)}
 			{@const dirty = editor.isProjectDirty(project.id)}
 			{@const filePath = editor.projectFilePath(project.id)}
+			{@const sharedView = editor.projectViewCount(project.id) > 1}
 			{@const closeDisabled =
 				editor.projects.length === 1 && !editor.isProjectModified(project.id)}
 
 			<div
 				role="presentation"
 				data-project-tab
+				oncontextmenu={(event) => openTabMenu(event, project.id)}
 				class={cn(
 					"group relative flex h-8 min-w-0 max-w-52 shrink-0 items-center rounded-t-md border text-xs transition-colors",
 					active
@@ -193,8 +244,14 @@
 							event.stopPropagation();
 							startRename(project.id);
 						}}
-						title={`${name} — double-click to rename${filePath ? `\n${filePath}` : ""}`}
+						title={`${name} — double-click to rename${sharedView ? " · shared view" : ""}${filePath ? `\n${filePath}` : ""}`}
 					>
+						{#if sharedView}
+							<Columns2
+								class="size-3 shrink-0 text-muted-foreground"
+								aria-hidden="true"
+							/>
+						{/if}
 						<span class="max-w-36 truncate">{name}</span>
 						{#if dirty}
 							<span
@@ -244,6 +301,42 @@
 	</Button>
 </div>
 
+{#if tabMenu}
+	{@const menuId = tabMenu.id}
+	{@const canClose = !(
+		editor.projects.length === 1 && !editor.isProjectModified(menuId)
+	)}
+	<div
+		bind:this={tabMenuElement}
+		data-project-menu
+		class="fixed z-50 w-44 rounded-md border bg-popover p-1 text-popover-foreground shadow-lg"
+		role="menu"
+		aria-label="Project tab actions"
+		style:left={`${tabMenu.x}px`}
+		style:top={`${tabMenu.y}px`}
+	>
+		<button
+			type="button"
+			role="menuitem"
+			class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors outline-none hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-40"
+			disabled={!canClose}
+			onclick={() => closeFromTabMenu(menuId)}
+		>
+			<X class="size-3.5 text-muted-foreground" />
+			Close
+		</button>
+		<button
+			type="button"
+			role="menuitem"
+			class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors outline-none hover:bg-accent hover:text-accent-foreground"
+			onclick={() => duplicateTabView(menuId)}
+		>
+			<Columns2 class="size-3.5 text-muted-foreground" />
+			Duplicate View
+		</button>
+	</div>
+{/if}
+
 <Dialog.Root bind:open={closeDialogOpen}>
 	<Dialog.Content class="sm:max-w-md">
 		<Dialog.Header>
@@ -260,3 +353,8 @@
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>
+
+<svelte:window
+	onpointerdown={handleWindowPointerDown}
+	onkeydown={handleWindowKeydown}
+/>

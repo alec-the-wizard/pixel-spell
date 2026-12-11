@@ -124,9 +124,16 @@
 	async function closeDesktopWindow(api: PixelSpellDesktopApi): Promise<void> {
 		// Flush the crash-recovery snapshot before showing the native prompt.
 		editor.autosaveNow();
-		const dirtyNames = editor.projects
-			.filter((project) => editor.isProjectDirty(project.id))
-			.map((project) => editor.projectName(project.id));
+		// Duplicate views share one project, so name each dirty project once.
+		const dirtyGroups = new Map<string, string>();
+		for (const project of editor.projects) {
+			if (!editor.isProjectDirty(project.id)) continue;
+			const sharedId = project.sharedId ?? project.id;
+			if (!dirtyGroups.has(sharedId)) {
+				dirtyGroups.set(sharedId, editor.projectName(project.id));
+			}
+		}
+		const dirtyNames = [...dirtyGroups.values()];
 		if (dirtyNames.length === 0) {
 			api.closeWindow(true);
 			return;

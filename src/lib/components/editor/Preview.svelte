@@ -22,6 +22,16 @@
 	import { cn } from "$lib/utils.js";
 
 	let canvas = $state<HTMLCanvasElement>();
+	let panel = $state<HTMLDivElement | null>(null);
+	/** Moved top-left position in stage pixels; null keeps the home corner. */
+	let position = $state<{ x: number; y: number } | null>(null);
+	let dragging = $state<{
+		pointerId: number;
+		dx: number;
+		dy: number;
+	} | null>(null);
+
+	const STAGE_MARGIN = 12;
 
 	let previewWidth = $derived(editor.doc.width * editor.previewZoom);
 	let previewHeight = $derived(editor.doc.height * editor.previewZoom);
@@ -33,6 +43,115 @@
 			Math.min(PREVIEW_ZOOM_MAX, editor.previewZoom + delta),
 		);
 	}
+
+	function clampToStage(
+		x: number,
+		y: number,
+		width: number,
+		height: number,
+	): { x: number; y: number } {
+		const stage = panel?.parentElement;
+		const stageWidth = stage?.clientWidth ?? editor.viewport.w;
+		const stageHeight = stage?.clientHeight ?? editor.viewport.h;
+		const maxX = Math.max(STAGE_MARGIN, stageWidth - width - STAGE_MARGIN);
+		const maxY = Math.max(STAGE_MARGIN, stageHeight - height - STAGE_MARGIN);
+		return {
+			x: Math.round(Math.min(Math.max(STAGE_MARGIN, x), maxX)),
+			y: Math.round(Math.min(Math.max(STAGE_MARGIN, y), maxY)),
+		};
+	}
+
+	function beginDrag(event: PointerEvent): void {
+		if (event.button !== 0) return;
+		const target = event.target as HTMLElement | null;
+		// Header buttons keep their own click behavior.
+		if (target?.closest("button")) return;
+		const element = panel;
+		const stage = element?.parentElement;
+		if (!element || !stage) return;
+
+		const rect = element.getBoundingClientRect();
+		const stageRect = stage.getBoundingClientRect();
+		position = clampToStage(
+			rect.left - stageRect.left,
+			rect.top - stageRect.top,
+			element.offsetWidth,
+			element.offsetHeight,
+		);
+		dragging = {
+			pointerId: event.pointerId,
+			dx: event.clientX - rect.left,
+			dy: event.clientY - rect.top,
+		};
+		try {
+			element.setPointerCapture(event.pointerId);
+		} catch {
+			// Synthetic pointer events used in automated checks may not capture.
+		}
+		event.preventDefault();
+	}
+
+	function moveDrag(event: PointerEvent): void {
+		if (!dragging || event.pointerId !== dragging.pointerId) return;
+		const element = panel;
+		const stage = element?.parentElement;
+		if (!element || !stage) return;
+		const stageRect = stage.getBoundingClientRect();
+		position = clampToStage(
+			event.clientX - stageRect.left - dragging.dx,
+			event.clientY - stageRect.top - dragging.dy,
+			element.offsetWidth,
+			element.offsetHeight,
+		);
+		event.preventDefault();
+	}
+
+	function endDrag(): void {
+		if (!dragging) return;
+		const element = panel;
+		if (element) {
+			try {
+				element.releasePointerCapture(dragging.pointerId);
+			} catch {
+				// The pointer may already have been released.
+			}
+		}
+		dragging = null;
+	}
+
+	function snapHome(): void {
+		position = null;
+	}
+
+	function openAtHome(): void {
+		position = null;
+		editor.showPreview = true;
+	}
+
+	// Keep a moved preview inside the stage when the viewport or its own size
+	// changes (document resize, zoom, panel toggles).
+	$effect(() => {
+		const current = position;
+		editor.viewport.w;
+		editor.viewport.h;
+		editor.doc.width;
+		editor.doc.height;
+		editor.previewZoom;
+		editor.showPreview;
+		if (!current) return;
+		const id = requestAnimationFrame(() => {
+			const element = panel;
+			if (!element || !position) return;
+			const next = clampToStage(
+				position.x,
+				position.y,
+				element.offsetWidth,
+				element.offsetHeight,
+			);
+			if (next.x !== position.x || next.y !== position.y) position = next;
+		});
+		return () => cancelAnimationFrame(id);
+	});
 
 	$effect(() => {
 		if (!editor.showPreview) return;
@@ -67,10 +186,41 @@
 </script>
 
 {#if editor.showPreview}
+	{#if position}
+		<button
+			type="button"
+			class="absolute right-3 top-3 z-20 grid size-8 place-items-center rounded-full border bg-background/90 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
+			onclick={snapHome}
+			title="Snap preview to corner"
+			aria-label="Snap preview to corner"
+		>
+			<ScanEye class="size-4" />
+		</button>
+	{/if}
 	<div
-		class="absolute right-3 top-3 z-10 max-w-[calc(100%_-_1.5rem)] overflow-hidden rounded-lg border bg-background/95 shadow-lg backdrop-blur"
+		bind:this={panel}
+		class={cn(
+			"absolute z-10 max-w-[calc(100%_-_1.5rem)] overflow-hidden rounded-lg border bg-background/95 shadow-lg backdrop-blur",
+			!position && "right-3 top-3",
+		)}
+		role="group"
+		aria-label="Preview window"
+		style:left={position ? `${position.x}px` : undefined}
+		style:top={position ? `${position.y}px` : undefined}
+		onpointerdown={(event) => event.stopPropagation()}
+		onpointermove={(event) => event.stopPropagation()}
+		onpointerup={(event) => event.stopPropagation()}
 	>
-		<div class="flex h-8 items-center justify-between gap-4 border-b px-2.5">
+		<div
+			class="flex h-8 touch-none cursor-grab select-none items-center justify-between gap-4 border-b px-2.5 active:cursor-grabbing"
+			role="group"
+			aria-label="Preview window header"
+			onpointerdown={beginDrag}
+			onpointermove={moveDrag}
+			onpointerup={endDrag}
+			onpointercancel={endDrag}
+			title="Drag to move the preview"
+		>
 			<span class="text-[11px] font-medium">Preview</span>
 			<button
 				type="button"
@@ -160,7 +310,7 @@
 	<button
 		type="button"
 		class="absolute right-3 top-3 z-10 grid size-8 place-items-center rounded-full border bg-background/90 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
-		onclick={() => (editor.showPreview = true)}
+		onclick={openAtHome}
 		title="Show preview"
 		aria-label="Show preview"
 	>

@@ -7,6 +7,7 @@
 	import ChevronDown from "@lucide/svelte/icons/chevron-down";
 	import ClipboardPaste from "@lucide/svelte/icons/clipboard-paste";
 	import CodeXml from "@lucide/svelte/icons/code-xml";
+	import Columns2 from "@lucide/svelte/icons/columns-2";
 	import Contrast from "@lucide/svelte/icons/contrast";
 	import Copy from "@lucide/svelte/icons/copy";
 	import Crop from "@lucide/svelte/icons/crop";
@@ -332,6 +333,10 @@
 				<DropdownMenu.Item onSelect={onProjectProperties}>
 					<Settings2 class="size-4" />
 					Project properties…
+				</DropdownMenu.Item>
+				<DropdownMenu.Item onSelect={() => editor.duplicateView()}>
+					<Columns2 class="size-4" />
+					Duplicate View
 				</DropdownMenu.Item>
 				<DropdownMenu.Item onSelect={() => (editor.tilesetPropertiesOpen = true)}>
 					<LayoutGrid class="size-4" />

@@ -208,7 +208,8 @@ Key files:
 
 ## Projects and tabs
 
-- The workspace holds multiple projects. `editor.projects` is a `$state<ProjectTab[]>` of tab metadata (`id`, `name`, `dirty`, `modified`); `editor.activeProjectId` selects one.
+- The workspace holds multiple projects. `editor.projects` is a `$state<ProjectTab[]>` of tab metadata (`id`, `name`, `dirty`, `modified`, `sharedId`); `editor.activeProjectId` selects one.
+- `ProjectTab.sharedId` groups **duplicate views** of one project (`editor.duplicateView()` from **Project → Duplicate View** or the tab context menu). Views share `#states` document/history/selection references and live tab metadata, but keep their own zoom, pan, rotation, active frame/layer, and timeline selections. `#syncActiveProject` propagates the shared document, history, and pixel selection to every sibling snapshot before switching. Autosave records are keyed by `sharedId`, so duplicate views produce one recovery tab. Only `isLastViewOfProject(id)` may prompt about unsaved changes; closing an extra view never warns or deletes the shared autosave.
 - The active project's live state lives in the top-level `editor` fields: `doc`, `activeLayerId`, `activeFrame`, `activeReferenceId`, `zoom`, `panX`, `panY`, `name`, `dirty`, `modified`, the undo/redo arrays, and counts.
 - Inactive project state is stored in the private `#states` map as a `ProjectSnapshot` (doc, active layer/frame/reference, zoom, pan, undo/redo).
 - Before switching, creating, opening, or saving, `#syncActiveProject()` copies live state into the active tab/snapshot. `#activateProject(id)` loads a target snapshot and tab metadata into the live fields.

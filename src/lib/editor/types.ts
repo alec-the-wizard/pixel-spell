@@ -330,6 +330,12 @@ export interface ProjectTab {
 	modified: boolean;
 	/** Absolute project path in the desktop app; missing for browser tabs. */
 	filePath?: string;
+	/**
+	 * Underlying project shared by duplicate views. Tabs with the same
+	 * `sharedId` show one document and history with independent view state.
+	 * Missing means the tab is its own project (its id is the shared id).
+	 */
+	sharedId?: string;
 }
 
 export interface Point {

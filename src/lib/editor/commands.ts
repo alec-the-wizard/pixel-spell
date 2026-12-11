@@ -429,6 +429,13 @@ const ACTION_COMMANDS: CommandDef[] = [
 		run: () => (editor.projectPropertiesOpen = true),
 	},
 	{
+		id: "project.duplicate-view",
+		label: "Duplicate View",
+		group: "Project",
+		keywords: "split view second window zoom tab same project",
+		run: () => editor.duplicateView(),
+	},
+	{
 		id: "project.tileset-properties",
 		label: "Tileset properties…",
 		group: "Project",
