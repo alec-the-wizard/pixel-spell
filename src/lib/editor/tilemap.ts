@@ -16,9 +16,6 @@ export const TILESET_TOOL_IDS = new Set<ToolId>([
 	"tile-eraser",
 	"tile-fill",
 	"tile-picker",
-	"tile-line",
-	"tile-rect",
-	"tile-select",
 ]);
 
 export function isTilesetTool(tool: ToolId): boolean {

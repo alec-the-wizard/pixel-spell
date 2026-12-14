@@ -1,3 +1,4 @@
+import { isTilesetTool } from "./tilemap.js";
 import { TOOLS, TOOL_BY_ID, type ToolDef } from "./tools.js";
 import type { ToolId } from "./types.js";
 
@@ -94,13 +95,13 @@ class ToolLayoutState {
 	/** Tools rendered in the strip, in order. */
 	get enabledTools(): ToolDef[] {
 		return this.order
-			.filter((id) => this.isEnabled(id))
+			.filter((id) => this.isEnabled(id) && !isTilesetTool(id))
 			.map((id) => TOOL_BY_ID[id]);
 	}
 
 	get enabledCount(): number {
 		return this.order.reduce(
-			(count, id) => count + (this.isEnabled(id) ? 1 : 0),
+			(count, id) => count + (this.isEnabled(id) && !isTilesetTool(id) ? 1 : 0),
 			0,
 		);
 	}
@@ -110,7 +111,9 @@ class ToolLayoutState {
 	}
 
 	firstEnabled(): ToolId | null {
-		return this.order.find((id) => this.isEnabled(id)) ?? null;
+		return (
+			this.order.find((id) => !isTilesetTool(id) && this.isEnabled(id)) ?? null
+		);
 	}
 
 	/** Hides or shows a tool. The last visible tool cannot be hidden. */

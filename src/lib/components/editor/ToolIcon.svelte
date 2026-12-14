@@ -58,18 +58,12 @@
 	<Dices class={className} />
 {:else if tool === "tile-pencil"}
 	<Grid2x2Plus class={className} />
-{:else if tool === "tile-line"}
-	<Grid2x2X class={className} />
-{:else if tool === "tile-rect"}
-	<Grid2x2Check class={className} />
 {:else if tool === "tile-eraser"}
-	<Eraser class={className} />
+	<Grid2x2X class={className} />
 {:else if tool === "tile-fill"}
 	<PaintBucket class={className} />
 {:else if tool === "tile-picker"}
-	<Pipette class={className} />
-{:else if tool === "tile-select"}
-	<SquareDashed class={className} />
+	<Grid2x2Check class={className} />
 {:else}
 	<Pipette class={className} />
 {/if}

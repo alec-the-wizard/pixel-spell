@@ -554,7 +554,6 @@ export class EditorState {
 	selectionRevision = $state(0);
 	hasClipboard = $state(false);
 	hasFrameClipboard = $state(false);
-	hasTileCellClipboard = $state(false);
 	/** Temporary preview content that has not been written into a cel yet. */
 	floating = $state<FloatingSelection | null>(null);
 
@@ -596,12 +595,6 @@ export class EditorState {
 	tileSelection = $state<number[]>([0]);
 	tileTransform = $state(0);
 	tileAutotile = $state(false);
-	tileCellSelection = $state<{
-		col: number;
-		row: number;
-		cols: number;
-		rows: number;
-	} | null>(null);
 	projectPropertiesOpen = $state(false);
 	tilesetPropertiesOpen = $state(false);
 	tilePropertiesOpen = $state(false);
@@ -651,12 +644,6 @@ export class EditorState {
 	#states = new Map<string, ProjectSnapshot>();
 	#clipboard: SelectionClipboard | null = null;
 	#frameClipboard: FrameClipboard | null = null;
-	#tileCellClipboard: {
-		cols: number;
-		rows: number;
-		cells: Int32Array;
-		transforms: Uint8Array;
-	} | null = null;
 	#layerAnchorId: string | null = this.doc.layers[0].id;
 	#frameAnchorId: string | null = this.doc.frames[0]!.id;
 	#playbackSequence: number[] = [];
@@ -1261,23 +1248,18 @@ export class EditorState {
 		return this.selection !== null;
 	}
 
-	/** True when the active tilemap layer has a rectangular cell selection. */
-	get hasTileCellSelection(): boolean {
-		return this.tileCellSelection !== null && !!this.activeTilemapLayer;
-	}
-
 	get canCopySelection(): boolean {
-		if (this.activeTilemapLayer) return this.tileCellSelection !== null;
+		if (this.activeTilemapLayer) return false;
 		return this.hasSelection;
 	}
 
 	get canPasteSelection(): boolean {
-		if (this.activeTilemapLayer) return this.hasTileCellClipboard;
+		if (this.activeTilemapLayer) return false;
 		return this.hasClipboard;
 	}
 
 	get canDeleteSelection(): boolean {
-		if (this.activeTilemapLayer) return this.tileCellSelection !== null;
+		if (this.activeTilemapLayer) return false;
 		return this.hasSelection;
 	}
 
@@ -1536,9 +1518,7 @@ export class EditorState {
 
 	/** Copies the selected pixels of the active cel into the internal clipboard. */
 	copySelection(): boolean {
-		if (this.activeTilemapLayer) {
-			return this.tileCellSelection ? this.copyTileCells() : false;
-		}
+		if (this.activeTilemapLayer) return false;
 		const data = this.#captureSelection();
 		if (!data) return false;
 		this.#clipboard = data;
@@ -1754,9 +1734,7 @@ export class EditorState {
 	 * the cel until the user deselects or starts another selection.
 	 */
 	pasteSelection(): boolean {
-		if (this.activeTilemapLayer) {
-			return this.hasTileCellClipboard ? this.pasteTileCells() : false;
-		}
+		if (this.activeTilemapLayer) return false;
 		const clipboard = this.#clipboard;
 		if (!clipboard) return false;
 
@@ -3135,14 +3113,12 @@ export class EditorState {
 		const tileset = this.activeTileset;
 		if (!tileset) {
 			this.tileSelection = [];
-			this.tileCellSelection = null;
 			return;
 		}
 		this.tileSelection = this.tileSelection
 			.filter((index) => index >= 0 && index < tileset.tiles.length)
 			.slice(0, 256);
 		if (this.tileSelection.length === 0) this.tileSelection = [0];
-		this.tileCellSelection = null;
 	}
 
 	#nextUntitledName(): string {
@@ -4513,7 +4489,6 @@ export class EditorState {
 		if (!this.tilesets.some((tileset) => tileset.id === id)) return;
 		this.activeTilesetId = id;
 		this.tileSelection = [0];
-		this.tileCellSelection = null;
 	}
 
 	/** Selects one or more tiles in the tileset panel. */
@@ -4970,7 +4945,6 @@ export class EditorState {
 			this.refreshTilemapLayer(layer.id);
 		}
 		this.tileSelection = [Math.max(0, Math.min(unique[0], tileset.tiles.length - 1))];
-		this.tileCellSelection = null;
 		this.structureRevision++;
 		this.revision++;
 		this.dirty = true;
@@ -5161,133 +5135,6 @@ export class EditorState {
 		this.revision++;
 		return accepted.length;
 	}
-
-	/** Copies the current canvas tile-cell selection. */
-	copyTileCells(): boolean {
-		const layer = this.activeTilemapLayer;
-		const grid = layer?.tilemaps?.[this.activeFrame];
-		const selection = this.tileCellSelection;
-		if (!grid || !selection) return false;
-		const cols = Math.max(1, Math.min(selection.cols, grid.cols - selection.col));
-		const rows = Math.max(1, Math.min(selection.rows, grid.rows - selection.row));
-		const cells = new Int32Array(cols * rows);
-		const transforms = new Uint8Array(cols * rows);
-		for (let row = 0; row < rows; row++) {
-			for (let col = 0; col < cols; col++) {
-				const source = tilemapCellIndex(
-					grid,
-					selection.col + col,
-					selection.row + row,
-				);
-				if (source < 0) continue;
-				const target = row * cols + col;
-				cells[target] = grid.cells[source] ?? -1;
-				transforms[target] = grid.transforms?.[source] ?? 0;
-			}
-		}
-		this.#tileCellClipboard = { cols, rows, cells, transforms };
-		this.hasTileCellClipboard = true;
-		return true;
-	}
-
-	/** Pastes copied tile cells at the current tile-cell selection. */
-	pasteTileCells(): boolean {
-		const clipboard = this.#tileCellClipboard;
-		const layer = this.activeTilemapLayer;
-		const grid = layer?.tilemaps?.[this.activeFrame];
-		if (!clipboard || !grid) return false;
-		const selection = this.tileCellSelection;
-		const startCol = selection ? selection.col : 0;
-		const startRow = selection ? selection.row : 0;
-		this.pushHistory("Paste tiles");
-		const cols = Math.max(1, Math.min(clipboard.cols, grid.cols - startCol));
-		const rows = Math.max(1, Math.min(clipboard.rows, grid.rows - startRow));
-		for (let row = 0; row < rows; row++) {
-			for (let col = 0; col < cols; col++) {
-				const target = tilemapCellIndex(grid, startCol + col, startRow + row);
-				if (target < 0) continue;
-				const source = row * clipboard.cols + col;
-				grid.cells[target] = clipboard.cells[source] ?? -1;
-				const transform = clipboard.transforms[source] ?? 0;
-				if (transform === 0) {
-					if (grid.transforms) grid.transforms[target] = 0;
-				} else {
-					if (!grid.transforms) {
-						grid.transforms = new Uint8Array(grid.cols * grid.rows);
-					}
-					grid.transforms[target] = transform;
-				}
-			}
-		}
-		this.tileCellSelection = {
-			col: startCol,
-			row: startRow,
-			cols,
-			rows,
-		};
-		this.refreshActiveTilemap();
-		this.touch();
-		return true;
-	}
-
-	/** Clears every cell in the current canvas tile-cell selection. */
-	clearSelectedTileCells(): boolean {
-		const layer = this.activeTilemapLayer;
-		const grid = layer?.tilemaps?.[this.activeFrame];
-		const selection = this.tileCellSelection;
-		if (!grid || !selection) return false;
-		this.pushHistory("Clear tiles");
-		let changed = false;
-		const cols = Math.max(1, selection.cols);
-		const rows = Math.max(1, selection.rows);
-		for (let row = 0; row < rows; row++) {
-			for (let col = 0; col < cols; col++) {
-				const index = tilemapCellIndex(
-					grid,
-					selection.col + col,
-					selection.row + row,
-				);
-				if (index < 0) continue;
-				if ((grid.cells[index] ?? -1) === -1) continue;
-				grid.cells[index] = -1;
-				if (grid.transforms) grid.transforms[index] = 0;
-				changed = true;
-			}
-		}
-		if (!changed) return false;
-		this.refreshActiveTilemap();
-		this.touch();
-		return true;
-	}
-
-	selectTileCells(
-		col: number,
-		row: number,
-		cols: number,
-		rows: number,
-	): void {
-		const layer = this.activeTilemapLayer;
-		const grid = layer?.tilemaps?.[this.activeFrame];
-		if (!grid) {
-			this.tileCellSelection = null;
-			return;
-		}
-		const clampedCol = clamp(Math.round(col), 0, grid.cols - 1);
-		const clampedRow = clamp(Math.round(row), 0, grid.rows - 1);
-		const width = clamp(Math.round(cols), 1, grid.cols - clampedCol);
-		const height = clamp(Math.round(rows), 1, grid.rows - clampedRow);
-		this.tileCellSelection = {
-			col: clampedCol,
-			row: clampedRow,
-			cols: width,
-			rows: height,
-		};
-	}
-
-	clearTileCellSelection(): void {
-		this.tileCellSelection = null;
-	}
-
 
 	/** Wraps every selected layer in a new group at the topmost selection. */
 	groupSelectedLayers(): void {
@@ -5926,10 +5773,7 @@ export class EditorState {
 	}
 
 	deleteSelection(): void {
-		if (this.activeTilemapLayer) {
-			if (this.tileCellSelection) this.clearSelectedTileCells();
-			return;
-		}
+		if (this.activeTilemapLayer) return;
 		if (this.floating) {
 			// Deleting a floating selection discards its unapplied content.
 			this.floating = null;

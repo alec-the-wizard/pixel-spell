@@ -5,13 +5,15 @@
 	import { Switch } from "$lib/components/ui/switch/index.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
 	import { keybindings } from "$lib/editor/keybindings.svelte.js";
+	import { isTilesetTool } from "$lib/editor/tilemap.js";
 	import { toolLayout } from "$lib/editor/tool-layout.svelte.js";
 	import type { ToolId } from "$lib/editor/types.js";
 	import ToolIcon from "./ToolIcon.svelte";
 
 	let { open = $bindable(false) } = $props();
 
-	const tools = $derived(toolLayout.tools);
+	// Tile tools live in the Tileset panel; the strip and this list are pixel tools only.
+	const tools = $derived(toolLayout.tools.filter((tool) => !isTilesetTool(tool.id)));
 
 	function shortcutLabel(id: string): string {
 		return keybindings.primaryLabel(`tool.${id}`) || "Unbound";

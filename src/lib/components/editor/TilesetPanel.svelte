@@ -35,9 +35,6 @@
 		"tile-eraser",
 		"tile-fill",
 		"tile-picker",
-		"tile-line",
-		"tile-rect",
-		"tile-select",
 	];
 
 	let tileset = $derived(editor.activeTileset);

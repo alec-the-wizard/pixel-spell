@@ -21,10 +21,7 @@ export type ToolId =
 	| "tile-pencil"
 	| "tile-eraser"
 	| "tile-fill"
-	| "tile-picker"
-	| "tile-line"
-	| "tile-rect"
-	| "tile-select";
+	| "tile-picker";
 
 /** Raster shapes available to the shape and shape-selection tools. */
 export type ShapeKind = "rectangle" | "ellipse" | "star" | "heart";
