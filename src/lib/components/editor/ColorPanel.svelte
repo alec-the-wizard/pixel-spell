@@ -54,6 +54,7 @@
 
 	let activePalette = $derived(editor.activePalette);
 	let paletteEditable = $derived(editor.paletteEditable);
+	let canDeletePalette = $derived(editor.canDeleteActivePalette);
 	let paletteColorCount = $derived(activePalette.colors.length);
 	let canAddPaletteColor = $derived(
 		!editor.paletteLocked && paletteColorCount < MAX_PALETTE_COLORS,
@@ -63,16 +64,12 @@
 			? "Unlock the palette to edit colors"
 			: paletteColorCount >= MAX_PALETTE_COLORS
 				? "Palette is full"
-				: activePalette.builtin
-					? "Add primary color to an editable copy of the default palette"
-					: "Add primary color to palette",
+				: "Add primary color to palette",
 	);
 	let canRemovePaletteColor = $derived(paletteEditable && paletteColorCount > 0);
 	let removePaletteColorTitle = $derived(
 		!paletteEditable
-			? activePalette.builtin
-				? "The default palette cannot be modified"
-				: "Unlock the palette to edit colors"
+			? "Unlock the palette to edit colors"
 			: paletteColorCount === 0
 				? "Palette is empty"
 				: "Remove last color from palette",
@@ -90,22 +87,18 @@
 		paletteEditable && paletteColorCount < MAX_PALETTE_COLORS,
 	);
 	let generateRampTitle = $derived(
-		activePalette.builtin
-			? "The default palette is read-only"
-			: editor.paletteLocked
-				? "Unlock the palette to generate ramps"
-				: paletteColorCount >= MAX_PALETTE_COLORS
-					? "Palette is full"
-					: "Generate a ramp of colors",
+		editor.paletteLocked
+			? "Unlock the palette to generate ramps"
+			: paletteColorCount >= MAX_PALETTE_COLORS
+				? "Palette is full"
+				: "Generate a ramp of colors",
 	);
 	let generateRampLabel = $derived(
-		activePalette.builtin
-			? "Generate ramp… (read-only)"
-			: editor.paletteLocked
-				? "Generate ramp… (locked)"
-				: paletteColorCount >= MAX_PALETTE_COLORS
-					? "Generate ramp… (palette full)"
-					: "Generate ramp…",
+		editor.paletteLocked
+			? "Generate ramp… (locked)"
+			: paletteColorCount >= MAX_PALETTE_COLORS
+				? "Generate ramp… (palette full)"
+				: "Generate ramp…",
 	);
 
 	function onPaletteSortChange(value: string): void {
@@ -409,9 +402,7 @@
 								disabled={!paletteEditable}
 								title={paletteEditable
 									? "Remove colors that no frame or layer uses"
-									: activePalette.builtin
-										? "The default palette cannot be modified"
-										: "Unlock the palette to edit colors"}
+									: "Unlock the palette to edit colors"}
 								onSelect={removeUnusedPaletteColors}
 							>
 								Remove unused colors
@@ -514,11 +505,9 @@
 					class="shrink-0 text-muted-foreground"
 					onclick={startPaletteRename}
 					disabled={!paletteEditable}
-					title={activePalette.builtin
-						? "The default palette cannot be renamed"
-						: paletteEditable
-							? "Rename palette"
-							: "Unlock the palette to rename it"}
+					title={paletteEditable
+						? "Rename palette"
+						: "Unlock the palette to rename it"}
 					aria-label="Rename palette"
 				>
 					<Pencil class="size-3.5" />
@@ -528,12 +517,12 @@
 					size="icon-xs"
 					class="shrink-0 text-muted-foreground"
 					onclick={deletePalette}
-					disabled={!paletteEditable}
-					title={activePalette.builtin
-						? "The default palette cannot be deleted"
-						: paletteEditable
+					disabled={!paletteEditable || !canDeletePalette}
+					title={!paletteEditable
+						? "Unlock the palette to delete it"
+						: canDeletePalette
 							? "Delete palette"
-							: "Unlock the palette to delete it"}
+							: "Modify the Default palette or add another palette before deleting it"}
 					aria-label="Delete palette"
 				>
 					<Trash2 class="size-3.5" />

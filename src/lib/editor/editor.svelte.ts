@@ -106,6 +106,7 @@ import {
 	DEFAULT_PALETTE_ID,
 	MAX_PALETTE_COLORS,
 	createDefaultPalette,
+	isUnmodifiedDefaultPalette,
 	loadPaletteState,
 	nearestPaletteColor,
 	reorderPaletteColor,
@@ -802,9 +803,19 @@ export class EditorState {
 		);
 	}
 
-	/** The active palette can be edited when it is custom and unlocked. */
+	/** The active palette can be edited while the palette is unlocked. */
 	get paletteEditable(): boolean {
-		return !this.activePalette.builtin && !this.paletteLocked;
+		return !this.paletteLocked;
+	}
+
+	/**
+	 * The last remaining palette cannot be deleted while it is still the
+	 * untouched default palette, since it would be recreated immediately.
+	 */
+	get canDeleteActivePalette(): boolean {
+		if (this.paletteLocked) return false;
+		if (this.palettes.length > 1) return true;
+		return !isUnmodifiedDefaultPalette(this.activePalette);
 	}
 
 	/** The active document's color workflow (`rgba` when unset). */
@@ -2160,13 +2171,22 @@ export class EditorState {
 	deletePalette(id: string): void {
 		const index = this.palettes.findIndex((palette) => palette.id === id);
 		if (index < 0) return;
+		if (this.paletteLocked) return;
 		const palette = this.palettes[index]!;
-		if (palette.builtin || this.paletteLocked) return;
+		if (this.palettes.length === 1 && isUnmodifiedDefaultPalette(palette)) {
+			return;
+		}
 
 		const wasActive = this.activePaletteId === id;
 		this.palettes.splice(index, 1);
-		if (wasActive) {
-			this.activePaletteId = DEFAULT_PALETTE_ID;
+		if (this.palettes.length === 0) {
+			const fallback = createDefaultPalette();
+			this.palettes.push(fallback);
+			this.activePaletteId = fallback.id;
+		} else if (wasActive) {
+			this.activePaletteId = this.palettes[
+				Math.min(index, this.palettes.length - 1)
+			]!.id;
 		}
 		this.#persistPalettes();
 		if (wasActive) this.#enforceIndexedPalette();
@@ -2174,7 +2194,7 @@ export class EditorState {
 
 	renamePalette(id: string, name: string): void {
 		const palette = this.palettes.find((item) => item.id === id);
-		if (!palette || palette.builtin || this.paletteLocked) return;
+		if (!palette || this.paletteLocked) return;
 		const trimmed = name.trim();
 		if (!trimmed) return;
 		palette.name = trimmed.slice(0, 40);
@@ -2182,49 +2202,15 @@ export class EditorState {
 	}
 
 	/**
-	 * Copies a read-only palette (the built-in default) into an editable
-	 * workspace palette with the same colors and makes it active. Adding a color
-	 * to a read-only palette forks it instead of failing, so the color dialog's
-	 * **Add to palette** button always has a sensible destination.
-	 */
-	#forkReadonlyPalette(source: Palette): Palette {
-		const baseName = `${source.name} copy`.slice(0, 40);
-		const usedNames = new Set(
-			this.palettes.map((palette) => palette.name.toLowerCase()),
-		);
-		let name = baseName;
-		let suffixIndex = 2;
-		while (usedNames.has(name.toLowerCase())) {
-			const suffix = ` (${suffixIndex})`;
-			name = `${baseName.slice(0, Math.max(1, 40 - suffix.length))}${suffix}`;
-			suffixIndex++;
-		}
-
-		const palette: Palette = {
-			id: uid("palette"),
-			name,
-			colors: [...source.colors],
-			originalColors: [...(source.originalColors ?? source.colors)],
-			sortMode: source.sortMode ?? "original",
-		};
-		this.palettes.push(palette);
-		this.activePaletteId = palette.id;
-		return palette;
-	}
-
-	/**
 	 * Appends a color to the active palette. Duplicates are allowed (the palette
-	 * tools can remove them). Read-only palettes are forked first. Returns false
-	 * when the palette is locked or full.
+	 * tools can remove them). Returns false when the palette is locked or full.
 	 */
 	addPaletteColor(color: string = this.primaryColor): boolean {
 		if (this.paletteLocked) return false;
 		const normalized = normalizeHex(color);
 		if (!normalized) return false;
 
-		const palette = this.activePalette.builtin
-			? this.#forkReadonlyPalette(this.activePalette)
-			: this.activePalette;
+		const palette = this.activePalette;
 		if (palette.colors.length >= MAX_PALETTE_COLORS) return false;
 
 		palette.colors.push(normalized);
@@ -2293,10 +2279,10 @@ export class EditorState {
 		this.#enforceIndexedPalette();
 	}
 
-	/** Sorts a custom palette without losing its original add/import order. */
+	/** Sorts a palette without losing its original add/import order. */
 	sortPalette(id: string, mode: PaletteSortMode): void {
 		const palette = this.palettes.find((item) => item.id === id);
-		if (!palette || palette.builtin || this.paletteLocked) return;
+		if (!palette || this.paletteLocked) return;
 
 		const original = palette.originalColors ?? palette.colors;
 		palette.originalColors = [...original];
@@ -2305,10 +2291,10 @@ export class EditorState {
 		this.#persistPalettes();
 	}
 
-	/** Removes duplicate colors from a custom palette and its original order. */
+	/** Removes duplicate colors from a palette and its original order. */
 	dedupePalette(id: string): void {
 		const palette = this.palettes.find((item) => item.id === id);
-		if (!palette || palette.builtin || this.paletteLocked) return;
+		if (!palette || this.paletteLocked) return;
 
 		const colors = [...new Set(palette.colors)];
 		const originalColors = [
@@ -2334,8 +2320,8 @@ export class EditorState {
 	}
 
 	/**
-	 * Removes palette entries that no layer uses in any frame. The built-in or
-	 * locked palettes are never touched. Returns the number of removed colors.
+	 * Removes palette entries that no layer uses in any frame. Locked palettes
+	 * are never touched. Returns the number of removed colors.
 	 */
 	removeUnusedPaletteColors(): number {
 		const palette = this.activePalette;

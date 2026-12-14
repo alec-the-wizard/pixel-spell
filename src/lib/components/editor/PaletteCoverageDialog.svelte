@@ -26,9 +26,7 @@
 	let readOnlyNotice = $derived(
 		editor.paletteLocked
 			? "The palette is locked. Unlock it to remove unused colors."
-			: palette.builtin
-				? "The Default palette is read-only. Create an editable palette to prune colors."
-				: "",
+			: "",
 	);
 
 	const hue = (index: number) => Math.round((index * 360) / analysis.hueBins.length);

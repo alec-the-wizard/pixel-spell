@@ -125,9 +125,7 @@
 				? "Palette is full"
 				: inPalette
 					? "This color is already in the palette"
-					: palette.builtin
-						? "Add to an editable copy of the default palette"
-						: "Add this color to the palette",
+					: "Add this color to the palette",
 	);
 
 	/** Where the picker handle sits, in percent of the square field box. */

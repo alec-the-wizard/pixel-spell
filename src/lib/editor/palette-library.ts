@@ -6,6 +6,8 @@
  * original palettes are released as CC0. Author and legal fields are optional
  * so entries that need neither can leave them blank.
  */
+import { DEFAULT_PALETTE } from "./palette.js";
+
 export interface PaletteLibraryEntry {
 	id: string;
 	name: string;
@@ -27,6 +29,13 @@ const GRAYSCALE_256 = Array.from({ length: 256 }, (_, index) => {
 
 export const PALETTE_LIBRARY: PaletteLibraryEntry[] = [
 	// Original palettes -------------------------------------------------------
+	{
+		id: "pixel-spell-default",
+		name: "Default",
+		colors: [...DEFAULT_PALETTE],
+		author: PIXEL_SPELL_AUTHOR,
+		legal: CC0,
+	},
 	{
 		id: "one-bit",
 		name: "1-bit",

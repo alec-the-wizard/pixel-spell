@@ -114,6 +114,8 @@ import {
 	normalizeLayerColor,
 } from "../src/lib/editor/layer-color.js";
 import {
+	createDefaultPalette,
+	isUnmodifiedDefaultPalette,
 	nearestPaletteColor,
 	reorderPaletteColor,
 	sortPaletteColors,
@@ -945,6 +947,36 @@ function assertPaletteRamps(): void {
 	}
 	if (nearestPaletteColor(["#000000", "#ff0000", "#ffffff"], "#fe0102") !== "#ff0000") {
 		throw new Error("palette nearest-color matching changed");
+	}
+}
+
+function assertDefaultPalette(): void {
+	const palette = createDefaultPalette();
+	if (!isUnmodifiedDefaultPalette(palette)) {
+		throw new Error("default palette was not recognized as unmodified");
+	}
+	if (isUnmodifiedDefaultPalette({ ...palette, id: "custom" })) {
+		throw new Error("a custom palette was recognized as the default palette");
+	}
+	if (isUnmodifiedDefaultPalette({ ...palette, name: "Custom" })) {
+		throw new Error("a renamed default palette was recognized as unmodified");
+	}
+	if (
+		isUnmodifiedDefaultPalette({
+			...palette,
+			colors: [...palette.colors, "#123456"],
+			originalColors: [...palette.colors, "#123456"],
+		})
+	) {
+		throw new Error("an extended default palette was recognized as unmodified");
+	}
+	if (
+		isUnmodifiedDefaultPalette({
+			...palette,
+			colors: [...palette.colors].reverse(),
+		})
+	) {
+		throw new Error("a reordered default palette was recognized as unmodified");
 	}
 }
 
@@ -2250,6 +2282,7 @@ assertPaletteSorting();
 assertColorSpaces();
 assertPaletteReordering();
 assertPaletteRamps();
+assertDefaultPalette();
 assertPaletteCycling();
 assertPaletteAnalysis();
 assertIndexedColor();

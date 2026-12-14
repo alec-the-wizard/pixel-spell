@@ -43,6 +43,7 @@ export const DEFAULT_PALETTE = [
 export const MAX_PALETTE_COLORS = 256;
 export const DEFAULT_PALETTE_ID = "default";
 const STORAGE_KEY = "pixel-spell-palettes";
+const STORAGE_VERSION = 2;
 
 /**
  * Finds the perceptually closest palette entry. Used when the palette is
@@ -83,8 +84,6 @@ export interface Palette {
 	originalColors?: string[];
 	/** Last applied sort mode; missing means original order. */
 	sortMode?: PaletteSortMode;
-	/** The built-in palette cannot be renamed, deleted, or edited. */
-	builtin?: boolean;
 }
 
 export function createDefaultPalette(): Palette {
@@ -94,8 +93,22 @@ export function createDefaultPalette(): Palette {
 		colors: [...DEFAULT_PALETTE],
 		originalColors: [...DEFAULT_PALETTE],
 		sortMode: "original",
-		builtin: true,
 	};
+}
+
+/**
+ * True when a palette is still the untouched default palette. The last palette
+ * cannot be deleted in that state, since deleting it would recreate the same
+ * palette immediately.
+ */
+export function isUnmodifiedDefaultPalette(palette: Palette): boolean {
+	if (palette.id !== DEFAULT_PALETTE_ID) return false;
+	if (palette.name !== "Default") return false;
+	if ((palette.sortMode ?? "original") !== "original") return false;
+	return (
+		palette.colors.length === DEFAULT_PALETTE.length &&
+		palette.colors.every((color, index) => color === DEFAULT_PALETTE[index])
+	);
 }
 
 export function isPaletteSortMode(value: unknown): value is PaletteSortMode {
@@ -193,30 +206,37 @@ function normalizePaletteColors(value: unknown): string[] {
 	return colors;
 }
 
-/** Loads custom palettes from localStorage, always including the built-in palette. */
-export function loadPaletteState(): {
+function fallbackPaletteState(): {
 	palettes: Palette[];
 	activeId: string;
 	locked: boolean;
 } {
 	const defaultPalette = createDefaultPalette();
+	return {
+		palettes: [defaultPalette],
+		activeId: defaultPalette.id,
+		locked: false,
+	};
+}
+
+/** Loads workspace palettes from localStorage. */
+export function loadPaletteState(): {
+	palettes: Palette[];
+	activeId: string;
+	locked: boolean;
+} {
 	try {
 		const raw = localStorage.getItem(STORAGE_KEY);
-		if (!raw) {
-			return {
-				palettes: [defaultPalette],
-				activeId: DEFAULT_PALETTE_ID,
-				locked: false,
-			};
-		}
+		if (!raw) return fallbackPaletteState();
 
 		const parsed = JSON.parse(raw) as {
+			version?: unknown;
 			palettes?: unknown;
 			activeId?: unknown;
 			locked?: unknown;
 		};
-		const palettes: Palette[] = [defaultPalette];
-		const usedIds = new Set([DEFAULT_PALETTE_ID]);
+		const palettes: Palette[] = [];
+		const usedIds = new Set<string>();
 
 		if (Array.isArray(parsed.palettes)) {
 			for (const entry of parsed.palettes) {
@@ -235,7 +255,7 @@ export function loadPaletteState(): {
 				const name =
 					typeof rawPalette.name === "string" && rawPalette.name.trim()
 						? rawPalette.name.trim().slice(0, 40)
-						: `Palette ${palettes.length}`;
+						: `Palette ${palettes.length + 1}`;
 				const colors = normalizePaletteColors(rawPalette.colors);
 				const savedOriginal = normalizePaletteColors(
 					rawPalette.originalColors,
@@ -256,44 +276,57 @@ export function loadPaletteState(): {
 			}
 		}
 
-		const activeId =
+		// Older records only persisted custom palettes, so add a pristine default
+		// once while upgrading. Newer records keep the user's palette list,
+		// including a deleted default palette.
+		const legacy = parsed.version !== STORAGE_VERSION;
+		if (
+			legacy &&
+			!palettes.some((palette) => palette.id === DEFAULT_PALETTE_ID)
+		) {
+			palettes.unshift(createDefaultPalette());
+		}
+		if (palettes.length === 0) {
+			palettes.push(createDefaultPalette());
+		}
+
+		const storedActive =
 			typeof parsed.activeId === "string" &&
 			palettes.some((palette) => palette.id === parsed.activeId)
 				? parsed.activeId
-				: DEFAULT_PALETTE_ID;
+				: null;
 		return {
 			palettes,
-			activeId,
+			activeId: storedActive ?? palettes[0]!.id,
 			locked: parsed.locked === true,
 		};
 	} catch {
-		return {
-			palettes: [defaultPalette],
-			activeId: DEFAULT_PALETTE_ID,
-			locked: false,
-		};
+		return fallbackPaletteState();
 	}
 }
 
-/** Persists custom palettes (the built-in palette is recreated on load). */
+/** Persists every workspace palette, including the editable default palette. */
 export function savePaletteState(
 	palettes: Palette[],
 	activeId: string,
 	locked = false,
 ): void {
 	try {
-		const custom = palettes
-			.filter((palette) => !palette.builtin)
-			.map((palette) => ({
-				id: palette.id,
-				name: palette.name,
-				colors: [...palette.colors],
-				originalColors: [...(palette.originalColors ?? palette.colors)],
-				sortMode: palette.sortMode ?? "original",
-			}));
+		const stored = palettes.map((palette) => ({
+			id: palette.id,
+			name: palette.name,
+			colors: [...palette.colors],
+			originalColors: [...(palette.originalColors ?? palette.colors)],
+			sortMode: palette.sortMode ?? "original",
+		}));
 		localStorage.setItem(
 			STORAGE_KEY,
-			JSON.stringify({ palettes: custom, activeId, locked }),
+			JSON.stringify({
+				version: STORAGE_VERSION,
+				palettes: stored,
+				activeId,
+				locked,
+			}),
 		);
 	} catch {
 		// Storage can be unavailable in private browsing contexts.

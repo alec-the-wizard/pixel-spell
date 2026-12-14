@@ -55,9 +55,6 @@
 	let stepCount = $derived(ramp.length);
 	let full = $derived(capacity === 0);
 	let unavailableMessage = $derived.by(() => {
-		if (palette.builtin) {
-			return "The Default palette is read-only. Select or create a palette to generate ramps.";
-		}
 		if (editor.paletteLocked) {
 			return "The palette is locked. Unlock it to generate ramps.";
 		}
