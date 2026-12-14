@@ -7,6 +7,7 @@ export type ToolId =
 	| "shape-select"
 	| "lasso"
 	| "select-color"
+	| "move"
 	| "pencil"
 	| "spray"
 	| "eraser"
@@ -18,6 +19,7 @@ export type ToolId =
 	| "eyedropper"
 	| "blur"
 	| "jumble"
+	| "shading"
 	| "tile-pencil"
 	| "tile-eraser"
 	| "tile-picker";
@@ -39,6 +41,9 @@ export type BackgroundKind = "transparent" | "white" | "black";
 
 /** Which mouse button a color is assigned to. */
 export type ColorSlot = "primary" | "secondary";
+
+/** Direction of the Shading tool's brightness adjustment. */
+export type ShadingMode = "lighten" | "darken";
 
 export type MirrorKind = "x" | "y" | "diagonal-down" | "diagonal-up";
 

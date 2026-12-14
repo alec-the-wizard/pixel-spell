@@ -11,6 +11,7 @@ import type {
 	GradientShape,
 	MirrorAxis,
 	RadialSymmetry,
+	ShadingMode,
 	ShapeKind,
 } from "./types.js";
 
@@ -1136,6 +1137,76 @@ export function jumblePixels(
 		cel[a] = cel[b]!;
 		cel[b] = value;
 		changed = true;
+	}
+
+	return changed;
+}
+
+/**
+ * Lightens or darkens every opaque pixel inside a disk. `power` (0–100) scales
+ * the adjustment and a radial falloff softens the edge, so repeated passes
+ * build the shading up gradually. Transparent pixels are never painted.
+ */
+export function shadingPixels(
+	cel: Uint32Array,
+	width: number,
+	height: number,
+	centerX: number,
+	centerY: number,
+	radius: number,
+	power: number,
+	mode: ShadingMode,
+	clip: Uint8Array | null = null,
+): boolean {
+	const span = Math.max(1, Math.round(radius));
+	const strength = Math.max(0, Math.min(1, power / 100));
+	if (strength <= 0) return false;
+
+	const minX = Math.max(0, centerX - span);
+	const maxX = Math.min(width - 1, centerX + span);
+	const minY = Math.max(0, centerY - span);
+	const maxY = Math.min(height - 1, centerY + span);
+	const radiusSquared = span * span;
+	// Lighten blends toward white, darken toward black.
+	const target = mode === "darken" ? 0 : 255;
+	let changed = false;
+
+	for (let y = minY; y <= maxY; y++) {
+		for (let x = minX; x <= maxX; x++) {
+			const dx = x - centerX;
+			const dy = y - centerY;
+			const distanceSquared = dx * dx + dy * dy;
+			if (distanceSquared > radiusSquared) continue;
+
+			const index = y * width + x;
+			if (clip && !clip[index]) continue;
+
+			const value = cel[index]!;
+			const alpha = value >>> 24;
+			if (alpha === 0) continue;
+
+			// Soft edge: full strength at the center, none at the rim.
+			const amount = strength * (1 - Math.sqrt(distanceSquared) / span);
+			if (amount <= 0) continue;
+
+			const red = value & 0xff;
+			const green = (value >>> 8) & 0xff;
+			const blue = (value >>> 16) & 0xff;
+			const nextRed = Math.round(lerp(red, target, amount));
+			const nextGreen = Math.round(lerp(green, target, amount));
+			const nextBlue = Math.round(lerp(blue, target, amount));
+			if (nextRed === red && nextGreen === green && nextBlue === blue) {
+				continue;
+			}
+
+			cel[index] =
+				((alpha << 24) |
+					(nextBlue << 16) |
+					(nextGreen << 8) |
+					nextRed) >>>
+				0;
+			changed = true;
+		}
 	}
 
 	return changed;

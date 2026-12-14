@@ -152,6 +152,7 @@ import type {
 	ProjectTab,
 	RadialSymmetry,
 	ReferenceImage,
+	ShadingMode,
 	ShapeKind,
 	TileDef,
 	TileHexOrientation,
@@ -519,6 +520,10 @@ export class EditorState {
 	blurPower = $state(50);
 	jumbleRadius = $state(4);
 	jumblePower = $state(100);
+	/** Shading tool radius and adjustment strength (1–100). */
+	shadingRadius = $state(4);
+	shadingPower = $state(25);
+	shadingMode = $state<ShadingMode>("lighten");
 	mirrorX = $state(false);
 	mirrorY = $state(false);
 	mirrorDiagonalDown = $state(false);
@@ -1563,6 +1568,38 @@ export class EditorState {
 	}
 
 	/**
+	 * Captures the whole active cel as floating content for the Move tool. Unlike
+	 * `createFloatingSelection` it ignores the current selection, so a drag moves
+	 * every pixel on the canvas without requiring a marquee first. Returns null
+	 * when the cel holds nothing but transparency.
+	 */
+	createFloatingCanvas(): FloatingSelection | null {
+		const layer = this.activeLayer;
+		const cel = layer?.cels[this.activeFrame];
+		if (!layer || !cel) return null;
+
+		const pixels = new Uint32Array(cel);
+		if (!pixels.some((value) => value >>> 24 !== 0)) return null;
+
+		const width = this.doc.width;
+		const height = this.doc.height;
+		const mask = new Uint8Array(width * height);
+		mask.fill(1);
+
+		return {
+			layerId: layer.id,
+			frame: this.activeFrame,
+			originX: 0,
+			originY: 0,
+			width,
+			height,
+			pixels,
+			mask,
+			historyPushed: false,
+		};
+	}
+
+	/**
 	 * Starts moving an existing selection: pushes one history entry, removes the
 	 * source pixels, and places the content in the floating layer.
 	 */
@@ -1570,12 +1607,13 @@ export class EditorState {
 		floating: FloatingSelection,
 		targetX: number,
 		targetY: number,
+		label = "Move selection",
 	): boolean {
 		const layer = this.doc.layers.find((item) => item.id === floating.layerId);
 		const cel = layer?.cels[floating.frame];
 		if (!cel) return false;
 
-		this.pushHistoryCel(floating.layerId, floating.frame, "Move selection");
+		this.pushHistoryCel(floating.layerId, floating.frame, label);
 
 		const width = this.doc.width;
 		const height = this.doc.height;

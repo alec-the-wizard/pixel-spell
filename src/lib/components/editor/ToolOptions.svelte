@@ -165,6 +165,13 @@
 					Selects every pixel on the active layer that exactly matches the clicked color.
 				</p>
 				{@render deselectAction()}
+			{:else if editor.tool === "move"}
+				<div class="rounded-lg border border-dashed bg-muted/30 p-3">
+					<p class="text-[10px] leading-relaxed text-muted-foreground">
+						Drag anywhere on the canvas to shift every pixel on the active layer. No selection
+						is needed; the move is applied when you release the pointer.
+					</p>
+				</div>
 			{:else if editor.tool === "eyedropper"}
 				<div
 					class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2"
@@ -281,6 +288,55 @@
 						</span>
 					</div>
 					<Slider type="single" min={1} max={100} step={1} bind:value={editor.jumblePower} />
+				</div>
+			{:else if editor.tool === "shading"}
+				<div class="space-y-2.5">
+					<span class="text-xs font-medium">Shading</span>
+					<div class="grid grid-cols-2 gap-1.5" role="group" aria-label="Shading direction">
+						<Button
+							variant={editor.shadingMode === "lighten" ? "secondary" : "outline"}
+							size="sm"
+							onclick={() => (editor.shadingMode = "lighten")}
+							aria-pressed={editor.shadingMode === "lighten"}
+						>
+							Lighten
+						</Button>
+						<Button
+							variant={editor.shadingMode === "darken" ? "secondary" : "outline"}
+							size="sm"
+							onclick={() => (editor.shadingMode = "darken")}
+							aria-pressed={editor.shadingMode === "darken"}
+						>
+							Darken
+						</Button>
+					</div>
+				</div>
+
+				<div class="space-y-2.5">
+					<div class="flex items-center justify-between">
+						<span class="text-xs font-medium">Area radius</span>
+						<span
+							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+						>
+							{editor.shadingRadius}px
+						</span>
+					</div>
+					<Slider type="single" min={1} max={32} step={1} bind:value={editor.shadingRadius} />
+				</div>
+
+				<div class="space-y-2.5">
+					<div class="flex items-center justify-between">
+						<OptionLabel
+							label="Shading power"
+							help="Pass over an area repeatedly to build up the lightening or darkening."
+						/>
+						<span
+							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+						>
+							{editor.shadingPower}%
+						</span>
+					</div>
+					<Slider type="single" min={1} max={100} step={1} bind:value={editor.shadingPower} />
 				</div>
 			{:else if editor.tool === "fill"}
 				<div class="space-y-2.5">

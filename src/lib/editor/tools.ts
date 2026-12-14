@@ -50,6 +50,13 @@ export const TOOLS: ToolDef[] = [
 		shortcut: "C",
 	},
 	{
+		id: "move",
+		label: "Move",
+		description: "Drag every pixel on the active layer to a new position",
+		shortcut: "",
+		enabledByDefault: false,
+	},
+	{
 		id: "pencil",
 		label: "Pencil",
 		description: "Draw freehand pixels",
@@ -114,6 +121,13 @@ export const TOOLS: ToolDef[] = [
 		label: "Jumble",
 		description: "Scramble pixels in a round area",
 		shortcut: "J",
+	},
+	{
+		id: "shading",
+		label: "Shading",
+		description: "Lighten or darken pixels in a round area",
+		shortcut: "",
+		enabledByDefault: false,
 	},
 	{
 		id: "tile-pencil",

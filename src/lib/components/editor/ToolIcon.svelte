@@ -2,13 +2,15 @@
 	import Blend from "@lucide/svelte/icons/blend";
 	import Dices from "@lucide/svelte/icons/dices";
 	import Droplets from "@lucide/svelte/icons/droplets";
+	import Eclipse from "@lucide/svelte/icons/eclipse";
 	import Eraser from "@lucide/svelte/icons/eraser";
 	import Grid2x2Check from "@lucide/svelte/icons/grid-2x2-check";
 	import Grid2x2Plus from "@lucide/svelte/icons/grid-2x2-plus";
 	import Grid2x2X from "@lucide/svelte/icons/grid-2x2-x";
 	import Hand from "@lucide/svelte/icons/hand";
-	import LassoSelect from "@lucide/svelte/icons/lasso-select";
+	import Lasso from "@lucide/svelte/icons/lasso";
 	import LetterS from "@lucide/svelte/icons/letter-s";
+	import Move from "@lucide/svelte/icons/move";
 	import PaintBucket from "@lucide/svelte/icons/paint-bucket";
 	import Pencil from "@lucide/svelte/icons/pencil";
 	import Pipette from "@lucide/svelte/icons/pipette";
@@ -33,9 +35,11 @@
 {:else if tool === "shape-select"}
 	<SquareDashed class={className} />
 {:else if tool === "lasso"}
-	<LassoSelect class={className} />
+	<Lasso class={className} />
 {:else if tool === "select-color"}
 	<SwatchBook class={className} />
+{:else if tool === "move"}
+	<Move class={className} />
 {:else if tool === "pencil"}
 	<Pencil class={className} />
 {:else if tool === "spray"}
@@ -56,6 +60,8 @@
 	<Droplets class={className} />
 {:else if tool === "jumble"}
 	<Dices class={className} />
+{:else if tool === "shading"}
+	<Eclipse class={className} />
 {:else if tool === "tile-pencil"}
 	<Grid2x2Plus class={className} />
 {:else if tool === "tile-eraser"}

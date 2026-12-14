@@ -26,6 +26,7 @@
 		plotCubicCurve,
 		plotLine,
 		plotShape,
+		shadingPixels,
 		sprayPixels,
 		stampMask,
 	} from "$lib/editor/draw.js";
@@ -189,6 +190,8 @@
 	let moveApplied = false;
 	/** True when the drag started on content that was already floating. */
 	let moveExistingFloating = false;
+	/** True while the Move tool drags the whole cel instead of a selection. */
+	let moveAllPixels = false;
 
 	/** Which selection-transform handle is currently being dragged, if any. */
 	type TransformHandle =
@@ -321,7 +324,9 @@
 				? editor.blurRadius
 				: editor.tool === "jumble"
 					? editor.jumbleRadius
-					: 0,
+					: editor.tool === "shading"
+						? editor.shadingRadius
+						: 0,
 	);
 
 	let showBrushCursor = $derived(
@@ -337,6 +342,7 @@
 			!hoveringRuler &&
 			editor.tool !== "pan" &&
 			editor.tool !== "zoom" &&
+			editor.tool !== "move" &&
 			!isSelectionTool(editor.tool),
 	);
 
@@ -388,7 +394,9 @@
 														? mirrorCursor(hoveringMirror)
 														: panning
 															? "cursor-grabbing"
-															: "cursor-crosshair",
+															: editor.tool === "move"
+																? "cursor-move"
+																: "cursor-crosshair",
 	);
 
 	let stageCursor = $derived(
@@ -416,7 +424,9 @@
 												? "cursor-grabbing"
 												: editor.tool === "pan"
 													? "cursor-grab"
-													: "",
+													: editor.tool === "move"
+														? "cursor-move"
+														: "",
 	);
 
 	$effect(() => {
@@ -1481,6 +1491,29 @@
 				editor.lockAlpha,
 			);
 		}
+		if (strokeTool === "shading") {
+			const changed = shadingPixels(
+				cel,
+				editor.doc.width,
+				editor.doc.height,
+				point.x,
+				point.y,
+				editor.shadingRadius,
+				editor.shadingPower,
+				editor.shadingMode,
+				editor.selection,
+			);
+			// Shading interpolates toward white or black; indexed documents snap
+			// the shaded disk back onto the palette.
+			if (changed) {
+				editor.snapActiveCelRegionToPalette(
+					point.x,
+					point.y,
+					editor.shadingRadius,
+				);
+			}
+			return changed;
+		}
 		return false;
 	}
 
@@ -2127,6 +2160,24 @@
 		lassoLastClickPoint = null;
 	}
 
+	/**
+	 * Starts the Move tool gesture: the whole active cel becomes floating content
+	 * without creating a visible selection first.
+	 */
+	function beginMoveAll(point: Point): void {
+		const content = editor.createFloatingCanvas();
+		if (!content) return;
+
+		movingSelection = true;
+		moveStart = point;
+		moveContent = content;
+		moveOriginX = content.originX;
+		moveOriginY = content.originY;
+		moveApplied = false;
+		moveExistingFloating = false;
+		moveAllPixels = true;
+	}
+
 	function beginSelectionMove(point: Point): void {
 		if (!editor.selection) return;
 
@@ -2170,7 +2221,12 @@
 			if (moveExistingFloating) {
 				editor.moveFloatingSelection(targetX, targetY);
 			} else {
-				editor.beginFloatingMove(moveContent, targetX, targetY);
+				editor.beginFloatingMove(
+					moveContent,
+					targetX,
+					targetY,
+					moveAllPixels ? "Move pixels" : "Move selection",
+				);
 			}
 			moveApplied = true;
 			return;
@@ -2185,11 +2241,14 @@
 		if (moveApplied && !moveExistingFloating) {
 			editor.commitFloatingSelection();
 		}
+		// The Move tool drags the whole cel, so it never leaves a marquee behind.
+		if (moveAllPixels) editor.clearSelection();
 		movingSelection = false;
 		moveStart = null;
 		moveContent = null;
 		moveApplied = false;
 		moveExistingFloating = false;
+		moveAllPixels = false;
 	}
 
 	/** Bounds of the current selection or floating content, or null. */
@@ -3286,6 +3345,15 @@
 			return;
 		}
 
+		if (tool === "move") {
+			// Whole-cel moves target raster cels; tilemap layers stay grid-based.
+			if (!isEditable()) return;
+			if (editor.floating) editor.commitFloatingSelection();
+			if (editor.selection) editor.clearSelection();
+			beginMoveAll(point);
+			return;
+		}
+
 		if (!isDrawable) return;
 
 		const layer = editor.activeLayer;
@@ -3387,7 +3455,7 @@
 		if (tool === "spray") {
 			if (sprayAt(cel, point, 1)) editor.touch();
 			startSpray();
-		} else if (tool === "blur" || tool === "jumble") {
+		} else if (tool === "blur" || tool === "jumble" || tool === "shading") {
 			if (applyAreaTool(cel, point)) editor.touch();
 		} else if (tool === "pencil" || tool === "eraser") {
 			paintAt(cel, point.x, point.y);
@@ -3553,7 +3621,7 @@
 		} else if (strokeTool === "spray") {
 			// The spray timer paints while the pointer is held still.
 			last = point;
-		} else if (strokeTool === "blur" || strokeTool === "jumble") {
+		} else if (strokeTool === "blur" || strokeTool === "jumble" || strokeTool === "shading") {
 			if (!last || last.x !== point.x || last.y !== point.y) {
 				last = point;
 				changed = applyAreaTool(cel, point);
