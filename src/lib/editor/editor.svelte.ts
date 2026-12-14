@@ -98,6 +98,14 @@ import {
 	type DitherSampler,
 } from "./dither.js";
 import type { PixelMask } from "./mask.js";
+import {
+	loadTextSettings,
+	normalizeTextLineHeight,
+	normalizeTextSize,
+	saveTextSettings,
+	TEXT_MAX_LENGTH,
+} from "./text.js";
+import { DEFAULT_TEXT_FONT_ID } from "./font-library.svelte.js";
 import type { ColorVisionType } from "./colorblind.js";
 import type { BrushPreset } from "./brush.js";
 import { usesDither, usesPixelPerfect } from "./tools.js";
@@ -338,6 +346,7 @@ function readDesktopAutosave(): boolean {
 const initialGrid = loadGridSettings();
 const initialRulers = loadRulerSettings();
 const initialMouseGuides = loadMouseGuideSettings();
+const initialTextSettings = loadTextSettings();
 
 interface CelPatch {
 	layerId: string;
@@ -559,6 +568,12 @@ export class EditorState {
 	gradientDither = $state<GradientDither>("bayer2");
 	sampleAllLayers = $state(true);
 	magicWandDiagonal = $state(false);
+	/** Workspace-wide Text tool settings; not stored in project files. */
+	textContent = $state(initialTextSettings.content);
+	textFontId = $state(initialTextSettings.fontId || DEFAULT_TEXT_FONT_ID);
+	textFontSize = $state(initialTextSettings.fontSize);
+	textLineHeight = $state(initialTextSettings.lineHeight);
+	textAntialias = $state(initialTextSettings.antialias);
 
 	/** Selected pixel mask for the active document, or null when nothing is selected. */
 	selection = $state<Uint8Array | null>(null);
@@ -2659,6 +2674,32 @@ export class EditorState {
 		this.gridOffsetX = DEFAULT_GRID_SETTINGS.offsetX;
 		this.gridOffsetY = DEFAULT_GRID_SETTINGS.offsetY;
 		this.gridHexOrientation = DEFAULT_GRID_SETTINGS.hexOrientation;
+	}
+
+	setTextContent(value: string): void {
+		this.textContent = value.replace(/\r\n?/g, "\n").slice(0, TEXT_MAX_LENGTH);
+	}
+
+	setTextFont(id: string): void {
+		this.textFontId = id || DEFAULT_TEXT_FONT_ID;
+	}
+
+	setTextSize(value: number): void {
+		this.textFontSize = normalizeTextSize(value, this.textFontSize);
+	}
+
+	setTextLineHeight(value: number): void {
+		this.textLineHeight = normalizeTextLineHeight(value, this.textLineHeight);
+	}
+
+	persistTextSettings(): void {
+		saveTextSettings({
+			content: this.textContent,
+			fontId: this.textFontId,
+			fontSize: this.textFontSize,
+			lineHeight: this.textLineHeight,
+			antialias: this.textAntialias,
+		});
 	}
 
 	setRotation(degrees: number): void {

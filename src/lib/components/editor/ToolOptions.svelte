@@ -14,6 +14,7 @@
 	import MaskLibraryDialog from "./MaskLibraryDialog.svelte";
 	import OptionLabel from "./OptionLabel.svelte";
 	import ShapePicker from "./ShapePicker.svelte";
+	import TextOptions from "./TextOptions.svelte";
 	import ToolIcon from "./ToolIcon.svelte";
 
 	const DITHER_OPTIONS: { id: GradientDither; label: string }[] = [
@@ -435,6 +436,8 @@
 						{/each}
 					</div>
 				</div>
+			{:else if editor.tool === "text"}
+				<TextOptions />
 			{:else if isTilesetTool(editor.tool)}
 				<div class="space-y-2.5">
 					<div class="rounded-lg border border-dashed bg-muted/30 p-3">

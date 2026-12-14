@@ -70,6 +70,7 @@ export interface PixelSpellDesktopApi {
 	): Promise<DesktopWriteResult>;
 	showItemInFolder(filePath: string): Promise<boolean>;
 	getPathForFile(file: File): string;
+	listSystemFonts(): Promise<string[]>;
 	setMenuState(state: DesktopMenuState): void;
 	onMenuCommand(callback: (commandId: string) => void): () => void;
 	onOpenPath(callback: (filePath: string) => void): () => void;

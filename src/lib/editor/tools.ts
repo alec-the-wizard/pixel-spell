@@ -93,6 +93,13 @@ export const TOOLS: ToolDef[] = [
 		shortcut: "R",
 	},
 	{
+		id: "text",
+		label: "Text",
+		description: "Place crisp text using pixel, custom, or installed fonts",
+		shortcut: "T",
+		enabledByDefault: false,
+	},
+	{
 		id: "fill",
 		label: "Fill",
 		description: "Fill a connected area with color",

@@ -60,6 +60,8 @@ const api = {
 	showItemInFolder: (filePath: string): Promise<boolean> =>
 		ipcRenderer.invoke("desktop:show-item", filePath),
 	getPathForFile: (file: File): string => webUtils.getPathForFile(file),
+	listSystemFonts: (): Promise<string[]> =>
+		ipcRenderer.invoke("desktop:list-system-fonts"),
 	setMenuState: (state: DesktopMenuState): void =>
 		ipcRenderer.send("desktop:menu-state", state),
 	onMenuCommand: (callback: (commandId: string) => void): Unsubscribe =>

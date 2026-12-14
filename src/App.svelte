@@ -353,6 +353,16 @@
 	});
 
 	$effect(() => {
+		// Text tool content, font choice, and layout are workspace preferences.
+		editor.textContent;
+		editor.textFontId;
+		editor.textFontSize;
+		editor.textLineHeight;
+		editor.textAntialias;
+		editor.persistTextSettings();
+	});
+
+	$effect(() => {
 		// Pointer-following crosshair guides are an independent view option.
 		editor.showMouseGuides;
 		editor.persistMouseGuideSettings();

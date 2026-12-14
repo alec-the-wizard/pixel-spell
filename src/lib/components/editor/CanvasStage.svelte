@@ -11,7 +11,15 @@
 	import ZoomOut from "@lucide/svelte/icons/zoom-out";
 	import { Button } from "$lib/components/ui/button/index.js";
 	import { Separator } from "$lib/components/ui/separator/index.js";
+	import { blendPixelPacked } from "$lib/editor/blend.js";
 	import { packColor, unpackColor } from "$lib/editor/color.js";
+	import {
+		ensureTextFontLoaded,
+		findTextFont,
+		fontLibrary,
+		isTextFontLoaded,
+	} from "$lib/editor/font-library.svelte.js";
+	import { renderTextBitmap } from "$lib/editor/text.js";
 	import {
 		compositeFrameCached,
 		compositeFrameCachedIncremental,
@@ -104,6 +112,7 @@
 	let mirrorCanvas: HTMLCanvasElement | undefined;
 	let rulerCanvas: HTMLCanvasElement | undefined;
 	let brushPreviewCanvas = $state<HTMLCanvasElement | undefined>();
+	let textPreviewCanvas = $state<HTMLCanvasElement | undefined>();
 	let floatingCanvas: HTMLCanvasElement | null = null;
 	let mirrorCanvasHasContent = false;
 	let rulerCanvasHasContent = false;
@@ -319,6 +328,66 @@
 		brushPreviewMask ? Math.floor((brushPreviewMask.height - 1) / 2) : 0,
 	);
 
+	let textFont = $derived.by(() => {
+		fontLibrary.revision;
+		return findTextFont(editor.textFontId);
+	});
+	let textToolInSlots = $derived(
+		editor.tool === "text" ||
+			(editor.doubleToolEnabled &&
+				(editor.leftTool === "text" || editor.rightTool === "text")),
+	);
+	let textBitmap = $derived.by(() => {
+		fontLibrary.revision;
+		if (!textToolInSlots) return null;
+		const font = textFont;
+		if (!font || !isTextFontLoaded(font.id)) return null;
+		return renderTextBitmap({
+			text: editor.textContent,
+			fontFamily: font.family,
+			fontSize: editor.textFontSize,
+			lineHeight: editor.textLineHeight,
+			antialias: editor.textAntialias,
+		});
+	});
+	let textPreviewPixels = $derived.by(() => {
+		const bitmap = textBitmap;
+		const cursor = editor.cursor;
+		if (!bitmap || !cursor || !isDrawable) return null;
+		const color = editor.currentColor;
+		const colorAlpha = color >>> 24;
+		if (colorAlpha === 0) return null;
+		const selection = editor.selection;
+		editor.selectionRevision;
+		editor.revision;
+		const lockAlpha = editor.lockAlpha;
+		const docWidth = editor.doc.width;
+		const docHeight = editor.doc.height;
+		const cel = editor.activeLayer.cels[editor.activeFrame];
+		const pixels = new Uint32Array(bitmap.width * bitmap.height);
+		const rgb = color & 0x00ffffff;
+		let any = false;
+
+		for (let by = 0; by < bitmap.height; by++) {
+			const y = cursor.y + by;
+			if (y < 0 || y >= docHeight) continue;
+			for (let bx = 0; bx < bitmap.width; bx++) {
+				const coverage = bitmap.coverage[by * bitmap.width + bx]!;
+				if (coverage === 0) continue;
+				const x = cursor.x + bx;
+				if (x < 0 || x >= docWidth) continue;
+				const index = y * docWidth + x;
+				if (selection && !selection[index]) continue;
+				if (lockAlpha && cel && ((cel[index] ?? 0) >>> 24) === 0) continue;
+				const alpha = Math.round((colorAlpha * coverage) / 255);
+				if (alpha === 0) continue;
+				pixels[by * bitmap.width + bx] = ((alpha << 24) | rgb) >>> 0;
+				any = true;
+			}
+		}
+		return any ? { pixels, width: bitmap.width, height: bitmap.height } : null;
+	});
+
 	let areaToolRadius = $derived(
 		editor.tool === "spray"
 			? editor.sprayRadius
@@ -345,6 +414,7 @@
 			editor.tool !== "pan" &&
 			editor.tool !== "zoom" &&
 			editor.tool !== "move" &&
+			editor.tool !== "text" &&
 			!isSelectionTool(editor.tool),
 	);
 
@@ -360,6 +430,7 @@
 			!guideDrag &&
 			!hoveringGuide &&
 			!hoveringRuler &&
+			editor.tool !== "text" &&
 			!transformActive &&
 			!hoveredHandle &&
 			!hoveringSelection,
@@ -814,6 +885,16 @@
 	});
 
 	$effect(() => {
+		// Text placement preview. The bitmap is rendered once per settings change
+		// and reused on every pointer move; only the fixed-size preview canvas is
+		// redrawn here.
+		if (!textPreviewCanvas) return;
+		const preview = textPreviewPixels;
+		if (!preview) return;
+		drawPixels(textPreviewCanvas, preview.pixels, preview.width, preview.height);
+	});
+
+	$effect(() => {
 		// Mirror and guide overlays depend on the axes, guides, and view
 		// transform, not on pixel edits. Re-clearing the full-stage overlay on
 		// every brush stamp was a significant cost.
@@ -900,6 +981,11 @@
 	});
 
 	$effect(() => () => stopSpray());
+
+	$effect(() => {
+		if (!textToolInSlots) return;
+		void ensureTextFontLoaded(editor.textFontId);
+	});
 
 	$effect(() => {
 		editor.activeProjectId;
@@ -1647,6 +1733,69 @@
 		// every resulting step back onto the palette.
 		if (changed) editor.snapActiveCelToPalette();
 		return changed;
+	}
+
+	function placeText(origin: Point, secondary: boolean): void {
+		const bitmap = textBitmap;
+		if (!bitmap) return;
+		if (editor.floating) editor.commitFloatingSelection();
+		const layer = editor.activeLayer;
+		const cel = layer.cels[editor.activeFrame];
+		if (!cel) return;
+		startTilemapPixelSession(cel);
+
+		const color = secondary ? editor.secondaryCurrentColor : editor.currentColor;
+		const colorAlpha = color >>> 24;
+		const width = editor.doc.width;
+		const height = editor.doc.height;
+		const selection = editor.selection;
+		const lockAlpha = editor.lockAlpha;
+		const trial = new Uint32Array(cel);
+		let changed = false;
+
+		for (let by = 0; by < bitmap.height; by++) {
+			const y = origin.y + by;
+			if (y < 0 || y >= height) continue;
+			for (let bx = 0; bx < bitmap.width; bx++) {
+				const coverage = bitmap.coverage[by * bitmap.width + bx]!;
+				if (coverage === 0) continue;
+				const x = origin.x + bx;
+				if (x < 0 || x >= width) continue;
+				const index = y * width + x;
+				if (selection && !selection[index]) continue;
+				const destination = trial[index]!;
+				if (lockAlpha && (destination >>> 24) === 0) continue;
+
+				let next: number;
+				if (!editor.textAntialias || coverage >= 255) {
+					next = color;
+				} else if (colorAlpha === 0) {
+					const destinationAlpha = destination >>> 24;
+					if (destinationAlpha === 0) continue;
+					const nextAlpha = Math.round(
+						(destinationAlpha * (255 - coverage)) / 255,
+					);
+					next =
+						nextAlpha === 0
+							? 0
+							: ((nextAlpha << 24) | (destination & 0x00ffffff)) >>> 0;
+				} else {
+					const sourceAlpha = Math.round((colorAlpha * coverage) / 255);
+					next = blendPixelPacked("normal", color, destination, sourceAlpha);
+				}
+
+				if (next !== destination) {
+					trial[index] = next;
+					changed = true;
+				}
+			}
+		}
+
+		if (!changed) return;
+		editor.pushPaintHistory(layer.id, editor.activeFrame, TOOL_BY_ID.text.label);
+		cel.set(trial);
+		if (editor.indexedMode) editor.snapActiveCelToPalette();
+		else editor.touch();
 	}
 
 	function drawCurvePreview(cel: Uint32Array): void {
@@ -3396,6 +3545,11 @@
 		const layer = editor.activeLayer;
 		const cel = layer.cels[editor.activeFrame];
 		if (!cel) return;
+		if (tool === "text") {
+			placeText(point, secondary);
+			commitTilemapPixelSession();
+			return;
+		}
 		startTilemapPixelSession(cel);
 
 		if (tool === "curve") {
@@ -3993,6 +4147,22 @@
 				style:height={`${canvasHeight}px`}
 				aria-hidden="true"
 			></canvas>
+
+			{#if editor.tool === "text" && isDrawable && editor.cursor && textPreviewPixels}
+				<div
+					class="pointer-events-none absolute inset-0 overflow-hidden"
+					aria-hidden="true"
+				>
+					<canvas
+						bind:this={textPreviewCanvas}
+						class="absolute block opacity-75 [image-rendering:pixelated]"
+						style:left={`${editor.cursor.x * zoom}px`}
+						style:top={`${editor.cursor.y * zoom}px`}
+						style:width={`${textPreviewPixels.width * zoom}px`}
+						style:height={`${textPreviewPixels.height * zoom}px`}
+					></canvas>
+				</div>
+			{/if}
 
 			{#if editor.cursor && isTilemapDrawable && tileCursor && showBrushCursor}
 				<div

@@ -19,6 +19,7 @@
 	import Square from "@lucide/svelte/icons/square";
 	import SquareDashed from "@lucide/svelte/icons/square-dashed";
 	import SwatchBook from "@lucide/svelte/icons/swatch-book";
+	import Type from "@lucide/svelte/icons/type";
 	import WandSparkles from "@lucide/svelte/icons/wand-sparkles";
 	import ZoomIn from "@lucide/svelte/icons/zoom-in";
 	import type { ToolId } from "$lib/editor/types.js";
@@ -52,6 +53,8 @@
 	<LetterS class={className} />
 {:else if tool === "shape"}
 	<Square class={className} />
+{:else if tool === "text"}
+	<Type class={className} />
 {:else if tool === "fill"}
 	<PaintBucket class={className} />
 {:else if tool === "gradient"}

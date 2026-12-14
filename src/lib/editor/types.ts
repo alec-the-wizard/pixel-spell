@@ -14,6 +14,7 @@ export type ToolId =
 	| "line"
 	| "curve"
 	| "shape"
+	| "text"
 	| "fill"
 	| "gradient"
 	| "eyedropper"

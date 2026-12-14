@@ -32,6 +32,7 @@ import {
 	projectStem,
 	saveWindowState,
 } from "./storage.js";
+import { listSystemFonts } from "./system-fonts.js";
 
 const MAX_PROJECT_BYTES = 512 * 1024 * 1024;
 const PROJECT_EXTENSION = ".pixelspell";
@@ -472,6 +473,8 @@ function registerIpc(): void {
 		shell.showItemInFolder(filePath);
 		return true;
 	});
+
+	ipcMain.handle("desktop:list-system-fonts", () => listSystemFonts());
 
 	ipcMain.handle("desktop:confirm-close", async (_event, names: unknown) => {
 		const projects = Array.isArray(names)
