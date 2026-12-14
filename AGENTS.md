@@ -272,6 +272,7 @@ Pixels are packed little-endian RGBA:
 4. Shape tools restore the backup cel on each move and redraw from the start point, so the preview is non-destructive until pointer up.
 5. Fill and eyedropper are single-click operations; the gradient tool previews from a backup cel while dragging.
 6. Every pixel change calls `editor.touch()`.
+7. Blur and shading keep a per-gesture coverage mask (`strokeAffected` in `CanvasStage`) that `blurPixels`/`shadingPixels` receive as their final `affected` argument. Marked pixels are skipped and processed ones are marked, so holding the button and sweeping never applies the effect to a pixel twice; releasing and pressing again starts a fresh mask. Jumble intentionally keeps re-scrambling on every pass.
 
 When adding a tool:
 

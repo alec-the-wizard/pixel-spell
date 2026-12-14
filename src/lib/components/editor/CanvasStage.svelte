@@ -126,6 +126,8 @@
 	let strokeBrushMask: PixelMask | null = null;
 	let strokeBrushOpacity = 255;
 	let strokeDither: DitherSampler | null = null;
+	/** Pixels already processed by the blur/shading tools during this gesture. */
+	let strokeAffected: Uint8Array | null = null;
 	let gradientStartColor = 0;
 	let gradientEndColor = 0;
 	let gradientHistoryPushed = false;
@@ -1466,6 +1468,7 @@
 				editor.blurPower,
 				editor.selection,
 				editor.lockAlpha,
+				strokeAffected,
 			);
 			// Blur mixes neighbors into new colors; indexed documents snap the
 			// softened area back onto the palette.
@@ -1502,6 +1505,7 @@
 				editor.shadingPower,
 				editor.shadingMode,
 				editor.selection,
+				strokeAffected,
 			);
 			// Shading interpolates toward white or black; indexed documents snap
 			// the shaded disk back onto the palette.
@@ -3451,6 +3455,12 @@
 		last = point;
 		strokePixelPerfect = editor.pixelPerfectFor(tool);
 		strokePath = strokePixelPerfect ? [point] : [];
+		// Blur and shading touch each pixel at most once per pointer press, so
+		// dragging back over the same area cannot double-apply the effect.
+		strokeAffected =
+			tool === "blur" || tool === "shading"
+				? new Uint8Array(editor.doc.width * editor.doc.height)
+				: null;
 
 		if (tool === "spray") {
 			if (sprayAt(cel, point, 1)) editor.touch();
@@ -3747,6 +3757,7 @@
 			gradientHistoryPushed = false;
 			strokeMirrors = [];
 			strokeRadial = null;
+			strokeAffected = null;
 			if (commit) editor.touch();
 		}
 		commitTilemapPixelSession();

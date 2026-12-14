@@ -934,6 +934,10 @@ function lerp(from: number, to: number, amount: number): number {
  * Blurs every pixel inside a disk using a 3×3 Gaussian kernel. `power` (0–100)
  * controls how much of the blurred result replaces each pixel, so repeated
  * passes over the same spot soften it further.
+ *
+ * `affected` is an optional per-stroke coverage mask: pixels that are already
+ * set in it are skipped and newly processed pixels are marked, so one held
+ * pointer press can never blur the same pixel twice.
  */
 export function blurPixels(
 	cel: Uint32Array,
@@ -945,6 +949,7 @@ export function blurPixels(
 	power: number,
 	clip: Uint8Array | null = null,
 	lockAlpha = false,
+	affected: Uint8Array | null = null,
 ): boolean {
 	const span = Math.max(1, Math.round(radius));
 	const strength = Math.max(0, Math.min(1, power / 100));
@@ -983,6 +988,7 @@ export function blurPixels(
 
 			const index = y * width + x;
 			if (clip && !clip[index]) continue;
+			if (affected && affected[index]) continue;
 
 			const localIndex = (y - sourceMinY) * sourceWidth + (x - sourceMinX);
 			const original = source[localIndex]!;
@@ -1075,6 +1081,7 @@ export function blurPixels(
 					nextRed) >>>
 				0;
 
+			if (affected) affected[index] = 1;
 			if (next === original) continue;
 			cel[index] = next;
 			changed = true;
@@ -1143,9 +1150,13 @@ export function jumblePixels(
 }
 
 /**
- * Lightens or darkens every opaque pixel inside a disk. `power` (0–100) scales
- * the adjustment and a radial falloff softens the edge, so repeated passes
- * build the shading up gradually. Transparent pixels are never painted.
+ * Lightens or darkens every opaque pixel inside a disk by the same amount.
+ * `power` (0–100) scales the adjustment, so repeated passes build the shading
+ * up gradually. Transparent pixels are never painted.
+ *
+ * `affected` is an optional per-stroke coverage mask: pixels that are already
+ * set in it are skipped and newly processed pixels are marked, so one held
+ * pointer press can never shade the same pixel twice.
  */
 export function shadingPixels(
 	cel: Uint32Array,
@@ -1157,6 +1168,7 @@ export function shadingPixels(
 	power: number,
 	mode: ShadingMode,
 	clip: Uint8Array | null = null,
+	affected: Uint8Array | null = null,
 ): boolean {
 	const span = Math.max(1, Math.round(radius));
 	const strength = Math.max(0, Math.min(1, power / 100));
@@ -1180,21 +1192,19 @@ export function shadingPixels(
 
 			const index = y * width + x;
 			if (clip && !clip[index]) continue;
+			if (affected && affected[index]) continue;
 
 			const value = cel[index]!;
 			const alpha = value >>> 24;
 			if (alpha === 0) continue;
-
-			// Soft edge: full strength at the center, none at the rim.
-			const amount = strength * (1 - Math.sqrt(distanceSquared) / span);
-			if (amount <= 0) continue;
+			if (affected) affected[index] = 1;
 
 			const red = value & 0xff;
 			const green = (value >>> 8) & 0xff;
 			const blue = (value >>> 16) & 0xff;
-			const nextRed = Math.round(lerp(red, target, amount));
-			const nextGreen = Math.round(lerp(green, target, amount));
-			const nextBlue = Math.round(lerp(blue, target, amount));
+			const nextRed = Math.round(lerp(red, target, strength));
+			const nextGreen = Math.round(lerp(green, target, strength));
+			const nextBlue = Math.round(lerp(blue, target, strength));
 			if (nextRed === red && nextGreen === green && nextBlue === blue) {
 				continue;
 			}
