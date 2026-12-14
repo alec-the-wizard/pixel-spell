@@ -1,5 +1,4 @@
 import { desktopApi } from "../desktop/desktop.js";
-import m3x6Url from "./assets/fonts/m3x6.ttf?url";
 import m5x7Url from "./assets/fonts/m5x7.ttf?url";
 import { cssFontFamily } from "./text.js";
 
@@ -15,7 +14,7 @@ export interface TextFont {
 	license?: string;
 }
 
-export const DEFAULT_TEXT_FONT_ID = "m3x6";
+export const DEFAULT_TEXT_FONT_ID = "m5x7";
 export const MAX_CUSTOM_FONTS = 64;
 export const MAX_CUSTOM_FONT_BYTES = 20 * 1024 * 1024;
 export const FONT_FILE_ACCEPT = ".ttf,.otf,.ttc,.otc,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2";
@@ -24,19 +23,10 @@ const CUSTOM_FONT_PREFIX = "custom-";
 const SYSTEM_FONT_PREFIX = "system:";
 const FONT_EXTENSIONS = new Set([".ttf", ".otf", ".ttc", ".otc", ".woff", ".woff2"]);
 const BUILTIN_URLS: Record<string, string> = {
-	m3x6: m3x6Url,
 	m5x7: m5x7Url,
 };
 
 export const BUILTIN_TEXT_FONTS: readonly TextFont[] = [
-	{
-		id: "m3x6",
-		name: "m3x6",
-		family: "Pixel Spell m3x6",
-		source: "builtin",
-		credit: "Daniel Linssen",
-		license: "CC0",
-	},
 	{
 		id: "m5x7",
 		name: "m5x7",

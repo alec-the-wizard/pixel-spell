@@ -24,7 +24,7 @@ export interface TextSettings {
 
 export const DEFAULT_TEXT_SETTINGS: TextSettings = {
 	content: "Text",
-	fontId: "m3x6",
+	fontId: "m5x7",
 	fontSize: 16,
 	lineHeight: 1.25,
 	antialias: false,
@@ -55,12 +55,16 @@ export function normalizeTextSettings(value: unknown): TextSettings {
 		typeof source.content === "string"
 			? source.content.replace(/\r\n?/g, "\n").slice(0, TEXT_MAX_LENGTH)
 			: DEFAULT_TEXT_SETTINGS.content;
+	// Migrate the removed m3x6 default from previously stored workspaces.
+	const storedFontId =
+		typeof source.fontId === "string" && source.fontId.trim()
+			? source.fontId
+			: DEFAULT_TEXT_SETTINGS.fontId;
+	const fontId =
+		storedFontId === "m3x6" ? DEFAULT_TEXT_SETTINGS.fontId : storedFontId;
 	return {
 		content,
-		fontId:
-			typeof source.fontId === "string" && source.fontId.trim()
-				? source.fontId
-				: DEFAULT_TEXT_SETTINGS.fontId,
+		fontId,
 		fontSize: normalizeTextSize(source.fontSize, DEFAULT_TEXT_SETTINGS.fontSize),
 		lineHeight: normalizeTextLineHeight(
 			source.lineHeight,

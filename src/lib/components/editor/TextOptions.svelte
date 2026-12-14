@@ -50,12 +50,9 @@
 		const id = editor.textFontId;
 		fontLibrary.customLoaded;
 		fontLibrary.revision;
-		// A stored custom font can disappear if browser storage is cleared.
-		if (
-			fontLibrary.customLoaded &&
-			id.startsWith("custom-") &&
-			!findTextFont(id)
-		) {
+		// A stored font can disappear if browser storage is cleared or a bundled
+		// font is removed; fall back to the built-in default.
+		if (fontLibrary.customLoaded && !findTextFont(id)) {
 			editor.setTextFont(DEFAULT_TEXT_FONT_ID);
 			return;
 		}
