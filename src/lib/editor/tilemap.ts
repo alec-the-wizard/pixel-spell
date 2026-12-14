@@ -14,7 +14,6 @@ import type {
 export const TILESET_TOOL_IDS = new Set<ToolId>([
 	"tile-pencil",
 	"tile-eraser",
-	"tile-fill",
 	"tile-picker",
 ]);
 

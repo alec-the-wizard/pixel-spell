@@ -30,12 +30,7 @@
 	const LEFT_SLOT_COLOR = "var(--primary)";
 	const RIGHT_SLOT_COLOR = "#f97316";
 
-	const TILE_TOOLS: ToolId[] = [
-		"tile-pencil",
-		"tile-eraser",
-		"tile-fill",
-		"tile-picker",
-	];
+	const TILE_TOOLS: ToolId[] = ["tile-pencil", "tile-eraser", "tile-picker"];
 
 	let tileset = $derived(editor.activeTileset);
 	let layer = $derived(editor.activeTilemapLayer);

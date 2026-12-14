@@ -60,8 +60,6 @@
 	<Grid2x2Plus class={className} />
 {:else if tool === "tile-eraser"}
 	<Grid2x2X class={className} />
-{:else if tool === "tile-fill"}
-	<PaintBucket class={className} />
 {:else if tool === "tile-picker"}
 	<Grid2x2Check class={className} />
 {:else}

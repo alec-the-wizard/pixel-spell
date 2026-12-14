@@ -130,13 +130,6 @@ export const TOOLS: ToolDef[] = [
 		enabledByDefault: false,
 	},
 	{
-		id: "tile-fill",
-		label: "Tile bucket",
-		description: "Fill a connected area with the selected tile",
-		shortcut: "",
-		enabledByDefault: false,
-	},
-	{
 		id: "tile-picker",
 		label: "Tile picker",
 		description: "Pick a tile from the tilemap into the tileset selection",

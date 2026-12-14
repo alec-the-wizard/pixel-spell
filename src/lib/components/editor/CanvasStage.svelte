@@ -1864,13 +1864,6 @@
 			if (value >= 0) editor.selectTile(value, "replace");
 			return;
 		}
-		if (tool === "tile-fill") {
-			editor.pushHistory(TOOL_BY_ID[tool].label);
-			if (editor.fillTilemapCell(cell.col, cell.row)) {
-				editor.refreshActiveTilemap();
-			}
-			return;
-		}
 
 		tileDrawing = true;
 		tileStrokeTool = tool;

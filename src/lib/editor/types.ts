@@ -20,7 +20,6 @@ export type ToolId =
 	| "jumble"
 	| "tile-pencil"
 	| "tile-eraser"
-	| "tile-fill"
 	| "tile-picker";
 
 /** Raster shapes available to the shape and shape-selection tools. */
