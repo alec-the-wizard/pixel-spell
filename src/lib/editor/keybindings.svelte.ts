@@ -1,6 +1,9 @@
 import { COMMANDS, COMMAND_BY_ID, type CommandDef } from "./commands.js";
 
 export const KEYBINDINGS_STORAGE_KEY = "pixel-spell-keybindings";
+/** Bumped when a saved map must gain newly introduced default shortcuts. */
+const KEYBINDINGS_VERSION_KEY = "pixel-spell-keybindings-version";
+const KEYBINDINGS_VERSION = 2;
 
 const MODIFIER_TOKENS = new Set(["mod", "ctrl", "meta", "alt", "shift"]);
 const IGNORED_KEYS = new Set([
@@ -146,10 +149,41 @@ function loadBindings(): Record<string, string[]> {
 	try {
 		const raw = localStorage.getItem(KEYBINDINGS_STORAGE_KEY);
 		if (!raw) return defaultBindings();
-		return sanitizeBindings(JSON.parse(raw));
+		const parsed: unknown = JSON.parse(raw);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+			const source = parsed as Record<string, unknown>;
+			if (upgradeStoredBindings(source)) {
+				localStorage.setItem(KEYBINDINGS_STORAGE_KEY, JSON.stringify(source));
+				localStorage.setItem(
+					KEYBINDINGS_VERSION_KEY,
+					String(KEYBINDINGS_VERSION),
+				);
+			}
+			return sanitizeBindings(source);
+		}
+		return sanitizeBindings(parsed);
 	} catch {
 		return defaultBindings();
 	}
+}
+
+/**
+ * Adds shortcuts introduced after a store was written. v2 gave the timeline
+ * toggle its `Tab` default, which old stores held as an empty array; user
+ * assignments (including a different binding) are never overwritten.
+ */
+function upgradeStoredBindings(source: Record<string, unknown>): boolean {
+	let version = 0;
+	try {
+		version = Number(localStorage.getItem(KEYBINDINGS_VERSION_KEY)) || 0;
+	} catch {
+		return false;
+	}
+	if (version >= KEYBINDINGS_VERSION) return false;
+
+	const timeline = source["view.toggle-timeline"];
+	if (Array.isArray(timeline) && timeline.length === 0) timeline.push("tab");
+	return true;
 }
 
 class KeybindingState {

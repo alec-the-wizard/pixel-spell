@@ -186,6 +186,13 @@
 		paletteDropIndex = null;
 	}
 
+	/** Alt+wheel steps the primary color without scrolling the swatch grid. */
+	function handlePaletteWheel(event: WheelEvent): void {
+		if (!event.altKey || event.deltaY === 0) return;
+		event.preventDefault();
+		editor.stepPrimaryPaletteColor(event.deltaY < 0 ? -1 : 1);
+	}
+
 	let renamingPalette = $state(false);
 	let renameDraft = $state("");
 	let renameInput = $state<HTMLInputElement | null>(null);
@@ -554,6 +561,7 @@
 						ondragover={handlePaletteDragOver}
 						ondragleave={handlePaletteDragLeave}
 						ondrop={handlePaletteDrop}
+						onwheel={handlePaletteWheel}
 					>
 						<div class="grid grid-cols-8 gap-1.5">
 							{#each activePalette.colors as color, index}

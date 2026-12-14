@@ -454,6 +454,11 @@ export class EditorState {
 
 	tool = $state<ToolId>("pencil");
 	/**
+	 * Tool forced by a held modifier key (Alt = eyedropper, Ctrl = move).
+	 * Restored to the previous tool as soon as the modifier is released.
+	 */
+	temporaryTool = $state<ToolId | null>(null);
+	/**
 	 * When enabled, the left and right mouse buttons run separate tools.
 	 * Workspace-wide preference, disabled by default.
 	 */
@@ -647,6 +652,14 @@ export class EditorState {
 	#redo: HistoryEntry[] = [];
 	#undoBytes = 0;
 	#redoBytes = 0;
+	/** Tools and slots to restore when the held temporary-tool modifier lifts. */
+	#temporaryToolRestore: {
+		tool: ToolId;
+		leftTool: ToolId;
+		rightTool: ToolId;
+		activeToolSlot: "left" | "right";
+		doubleTool: boolean;
+	} | null = null;
 	#states = new Map<string, ProjectSnapshot>();
 	#clipboard: SelectionClipboard | null = null;
 	#frameClipboard: FrameClipboard | null = null;
@@ -1412,6 +1425,77 @@ export class EditorState {
 		return button === 2 ? this.rightTool : this.leftTool;
 	}
 
+	/**
+	 * The tool a pointer button would run without a held temporary-tool
+	 * modifier. Selection gestures use this so Ctrl-click still subtracts
+	 * or skews a selection instead of switching to Move.
+	 */
+	baseToolForButton(button: 0 | 2): ToolId {
+		const restore = this.#temporaryToolRestore;
+		if (!restore) return this.toolForButton(button);
+		if (restore.doubleTool) {
+			return button === 2 ? restore.rightTool : restore.leftTool;
+		}
+		return restore.tool;
+	}
+
+	/**
+	 * Forces a tool while a modifier key is held. In double tool mode the left
+	 * mouse button becomes the temporary tool while the right keeps its own.
+	 * Returns false when another temporary tool already owns the modifier.
+	 */
+	beginTemporaryTool(tool: ToolId): boolean {
+		if (this.#temporaryToolRestore) return false;
+		this.#temporaryToolRestore = {
+			tool: this.tool,
+			leftTool: this.leftTool,
+			rightTool: this.rightTool,
+			activeToolSlot: this.activeToolSlot,
+			doubleTool: this.doubleToolEnabled,
+		};
+		this.temporaryTool = tool;
+		if (this.doubleToolEnabled) {
+			this.leftTool = tool;
+			if (this.activeToolSlot === "left") this.tool = tool;
+		} else {
+			this.tool = tool;
+		}
+		return true;
+	}
+
+	/** Restores the previously selected tool for this temporary tool. */
+	endTemporaryTool(tool: ToolId): void {
+		if (this.temporaryTool !== tool) return;
+		this.#restoreTemporaryTool();
+	}
+
+	/** Drops a held temporary tool, e.g. when the window loses focus. */
+	cancelTemporaryTools(): void {
+		this.#restoreTemporaryTool();
+	}
+
+	#restoreTemporaryTool(): void {
+		const restore = this.#temporaryToolRestore;
+		if (!restore) return;
+		const temporary = this.temporaryTool;
+		this.#temporaryToolRestore = null;
+		this.temporaryTool = null;
+		if (this.doubleToolEnabled) {
+			// Leave a slot alone if the user already assigned a different tool.
+			if (temporary && this.leftTool === temporary) {
+				this.leftTool = restore.leftTool;
+			}
+			if (temporary && this.rightTool === temporary) {
+				this.rightTool = restore.rightTool;
+			}
+			this.activeToolSlot = restore.activeToolSlot;
+			this.tool =
+				this.activeToolSlot === "left" ? this.leftTool : this.rightTool;
+		} else if (temporary && this.tool === temporary) {
+			this.tool = restore.tool;
+		}
+	}
+
 	/** Shows the tool options for the other mouse slot. */
 	showOtherToolOptions(): void {
 		if (!this.doubleToolEnabled) return;
@@ -1972,6 +2056,29 @@ export class EditorState {
 		this.secondaryAlpha = primaryAlpha;
 	}
 
+	/**
+	 * Steps the primary color through the active palette, wrapping at the
+	 * ends. Palette colors are opaque, so the alpha resets like a swatch click.
+	 */
+	stepPrimaryPaletteColor(direction: 1 | -1): void {
+		const colors = this.activePalette.colors;
+		if (colors.length === 0) return;
+		const current = normalizeHex(this.primaryColor);
+		const index = colors.findIndex(
+			(color) => normalizeHex(color) === current,
+		);
+		const nextIndex =
+			index < 0
+				? direction > 0
+					? 0
+					: colors.length - 1
+				: (index + direction + colors.length) % colors.length;
+		const next = colors[nextIndex];
+		if (!next) return;
+		this.setColor("primary", next);
+		this.setColorAlpha("primary", 255);
+	}
+
 	#persistPalettes(): void {
 		savePaletteState(
 			this.palettes,
@@ -2495,6 +2602,12 @@ export class EditorState {
 
 	zoomOut(): void {
 		this.zoom = clamp(this.effectiveZoom - 1, MIN_ZOOM, MAX_ZOOM);
+	}
+
+	/** Sets an exact zoom factor, used by the number-key zoom shortcuts. */
+	setZoomLevel(level: number): void {
+		if (!Number.isFinite(level)) return;
+		this.zoom = clamp(Math.round(level), MIN_ZOOM, MAX_ZOOM);
 	}
 
 	setGridWidth(size: number): void {

@@ -2037,15 +2037,39 @@
 	}
 
 	function handleWheel(event: WheelEvent): void {
-		if (event.deltaY === 0) return;
-		event.preventDefault();
-
 		const scale =
 			event.deltaMode === WheelEvent.DOM_DELTA_LINE
 				? 16
 				: event.deltaMode === WheelEvent.DOM_DELTA_PAGE
 					? 400
 					: 1;
+
+		if (event.altKey) {
+			// Alt+wheel steps the primary color through the active palette.
+			if (event.deltaY === 0) return;
+			event.preventDefault();
+			wheelAccumulator += event.deltaY * scale;
+			if (Math.abs(wheelAccumulator) < 40) return;
+			const direction: 1 | -1 = wheelAccumulator < 0 ? -1 : 1;
+			wheelAccumulator = 0;
+			editor.stepPrimaryPaletteColor(direction);
+			return;
+		}
+
+		if (event.shiftKey) {
+			// Shift+wheel pans the canvas sideways; trackpads may report deltaX.
+			const delta =
+				(event.deltaX !== 0 ? event.deltaX : event.deltaY) * scale;
+			if (delta === 0) return;
+			event.preventDefault();
+			editor.panX -= delta;
+			clampPan();
+			return;
+		}
+
+		if (event.deltaY === 0) return;
+		event.preventDefault();
+
 		wheelAccumulator += event.deltaY * scale;
 		if (Math.abs(wheelAccumulator) < 40) return;
 
@@ -3153,7 +3177,16 @@
 
 	function handlePointerDown(event: PointerEvent): void {
 		blurActiveInput();
-		const tool = editor.toolForButton(event.button === 2 ? 2 : 0);
+		const button: 0 | 2 = event.button === 2 ? 2 : 0;
+		const baseTool = editor.baseToolForButton(button);
+		// Ctrl temporarily selects Move, but a Ctrl gesture on a selection tool
+		// keeps that tool so subtract-selection and skew still work.
+		const tool =
+			(event.ctrlKey || event.metaKey) &&
+			editor.hasSelection &&
+			isSelectionTool(baseTool)
+				? baseTool
+				: editor.toolForButton(button);
 		strokeTool = tool;
 
 		// Starting a different tool's gesture commits any pending curve so its

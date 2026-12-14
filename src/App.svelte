@@ -50,6 +50,7 @@
 	import { parseProject, readProjectFile } from "$lib/editor/file.js";
 	import { IMPORT_ACCEPT } from "$lib/editor/import.js";
 	import { comboFromEvent, keybindings } from "$lib/editor/keybindings.svelte.js";
+	import type { ToolId } from "$lib/editor/types.js";
 
 	let newDialogOpen = $state(false);
 	let commandPaletteOpen = $state(false);
@@ -480,7 +481,45 @@
 		openCommandPalette: () => (commandPaletteOpen = true),
 	});
 
+	const HELD_TOOL_MODIFIERS: { key: string; tool: ToolId }[] = [
+		{ key: "Alt", tool: "eyedropper" },
+		{ key: "Control", tool: "move" },
+	];
+
+	/**
+	 * Modifier-only holds are intentionally not keybindings: Alt forces the
+	 * eyedropper and Ctrl forces Move until the key is released.
+	 */
+	function handleTemporaryToolKeydown(event: KeyboardEvent): void {
+		if (event.repeat) return;
+		const entry = HELD_TOOL_MODIFIERS.find((item) => item.key === event.key);
+		if (!entry) return;
+		if (isTypingTarget(event.target)) return;
+		const element = event.target as HTMLElement | null;
+		if (
+			element instanceof Element &&
+			element.closest('[role="dialog"], [role="menu"]')
+		) {
+			return;
+		}
+		editor.beginTemporaryTool(entry.tool);
+	}
+
+	function handleKeyup(event: KeyboardEvent): void {
+		if (event.key === "Alt") editor.endTemporaryTool("eyedropper");
+		else if (event.key === "Control") editor.endTemporaryTool("move");
+		// Alt on Windows reaches the browser as AltGr (Ctrl+Alt) and never
+		// releases cleanly while another app owns the keyboard.
+		else if (event.key === "AltGraph") editor.cancelTemporaryTools();
+	}
+
+	function handleWindowBlur(): void {
+		editor.cancelTemporaryTools();
+	}
+
 	function handleKeydown(event: KeyboardEvent): void {
+		handleTemporaryToolKeydown(event);
+
 		const combo = comboFromEvent(event);
 		if (!combo) return;
 
@@ -635,6 +674,8 @@
 
 <svelte:window
 	onkeydown={handleKeydown}
+	onkeyup={handleKeyup}
+	onblur={handleWindowBlur}
 	oncontextmenucapture={(event) => event.preventDefault()}
 	onpaste={handlePaste}
 	ondragenter={handleDragEnter}

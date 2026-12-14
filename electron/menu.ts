@@ -297,6 +297,8 @@ function template(): MenuItemConstructorOptions[] {
 					id: "view.toggle-timeline",
 					label: "Show Timeline",
 					type: "checkbox",
+					accelerator: "Tab",
+					registerAccelerator: false,
 					checked: menuState.showTimeline,
 					click: () => sendCommand("view.toggle-timeline"),
 				},

@@ -98,6 +98,8 @@ its own OS for signed/notarized artifacts.
 | ------------------- | ------------------------ |
 | Pan                 | `H`                      |
 | Zoom                | `Z`                      |
+| Zoom to 1× / 2× / 4× | `1` / `2` / `3`         |
+| Zoom to 8× / 16× / 32× | `4` / `5` / `6`       |
 | Magic wand          | `W`                      |
 | Shape select        | `M`                      |
 | Lasso               | `Q`                      |
@@ -121,7 +123,11 @@ its own OS for signed/notarized artifacts.
 | Save project as     | `Ctrl+Shift+S`           |
 | New brush from selection | `Ctrl+Shift+B`      |
 | Play / pause        | `Space`                  |
+| Show / hide timeline | `Tab`                   |
 | Previous / next frame | `[` / `]` or `,` / `.`  |
+| Previous / next palette color | `9` / `0`       |
+| Temporary eyedropper | Hold `Alt`              |
+| Temporary Move tool | Hold `Ctrl`              |
 | Toggle onion skin   | `O`                      |
 | Move selected frames | `Alt+←` / `Alt+→`       |
 | Toggle pixel grid   | `Shift+G`                |
@@ -133,6 +139,8 @@ its own OS for signed/notarized artifacts.
 | Resize timeline     | Drag divider, or `↑` / `↓` |
 
 `Ctrl+K` opens a searchable command palette for every action. Every shortcut can be rebound in **Help → Keyboard shortcuts**: click a key chip and press the new combination, use `+` to add an alternate binding, or click the × to remove one. Conflicts are rejected with an inline message, and **Restore defaults** resets the whole set. Bindings are saved in the browser and apply immediately to the menu bar, tooltips, and command palette. Shortcuts are ignored while typing in an input, except `Ctrl+K`. Right-clicking never opens the browser context menu.
+
+Holding `Alt` temporarily switches to the eyedropper and holding `Ctrl` temporarily switches to Move; releasing the key restores the tool you were using. In double tool mode the temporary tool is assigned to the left mouse button. On the canvas, `Shift`+wheel pans sideways and `Alt`+wheel steps the primary color through the active palette (the palette swatches support `Alt`+wheel too). The number keys set an exact canvas zoom: `1`–`6` map to 1×, 2×, 4×, 8×, 16×, and 32×.
 
 ## Project structure
 
