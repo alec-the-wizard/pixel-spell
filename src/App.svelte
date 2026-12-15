@@ -370,6 +370,12 @@
 	});
 
 	$effect(() => {
+		// Slice outlines outside the Slice tool are an independent view option.
+		editor.showSlices;
+		editor.persistShowSlices();
+	});
+
+	$effect(() => {
 		// Capture a recovery snapshot shortly after drawing pauses. The interval
 		// in onMount covers longer, continuous editing sessions.
 		editor.revision;
@@ -398,6 +404,7 @@
 			showPixelGrid: editor.showPixelGrid,
 			showRulers: editor.showRulers,
 			showMouseGuides: editor.showMouseGuides,
+			showSlices: editor.showSlices,
 			showPreview: editor.showPreview,
 			showBrushPreview: editor.showBrushPreview,
 			showReferenceBoard: editor.showReferenceBoard,

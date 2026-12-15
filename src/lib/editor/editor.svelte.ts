@@ -249,6 +249,7 @@ function saveHistoryLimit(value: number): void {
 
 const SHOW_TILESET_KEY = "pixel-spell-show-tileset";
 const SHOW_TIMELINE_KEY = "pixel-spell-show-timeline";
+const SHOW_SLICES_KEY = "pixel-spell-show-slices";
 
 function loadPanelFlag(key: string, fallback: boolean): boolean {
 	try {
@@ -642,6 +643,8 @@ export class EditorState {
 	showRulers = $state(initialRulers.enabled);
 	/** Crosshair guides that follow the pointer, off by default. */
 	showMouseGuides = $state(initialMouseGuides.enabled);
+	/** Show slice outlines while the Slice tool is not active, on by default. */
+	showSlices = $state(loadPanelFlag(SHOW_SLICES_KEY, true));
 	showPreview = $state(false);
 	/** Preview simulation applied to its copy without touching cels. */
 	previewColorVision = $state<ColorVisionType>("none");
@@ -2094,6 +2097,10 @@ export class EditorState {
 
 	persistMouseGuideSettings(): void {
 		saveMouseGuideSettings({ enabled: this.showMouseGuides });
+	}
+
+	persistShowSlices(): void {
+		savePanelFlag(SHOW_SLICES_KEY, this.showSlices);
 	}
 
 	setPrimaryColor(hex: string): void {

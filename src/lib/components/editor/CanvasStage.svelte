@@ -818,7 +818,8 @@
 		editor.activeTilesetId;
 		editor.structureRevision;
 		editor.activeSliceId;
-		if (editor.tool === "slice") {
+		editor.showSlices;
+		if (editor.tool === "slice" || editor.showSlices) {
 			for (const slice of editor.doc.slices ?? []) {
 				slice.id;
 				slice.name;
@@ -834,7 +835,7 @@
 				slice.pivot?.x;
 				slice.pivot?.y;
 			}
-			sliceDrag;
+			if (editor.tool === "slice") sliceDrag;
 		}
 
 		if (!overlayCanvas) return;
@@ -2972,6 +2973,7 @@
 		selected: boolean,
 		invalid: boolean,
 		showHandles: boolean,
+		simple: boolean,
 		scaleX: number,
 		scaleY: number,
 		dpr: number,
@@ -2982,6 +2984,18 @@
 		const rw = rect.width * scaleX;
 		const rh = rect.height * scaleY;
 		if (rw <= 0 || rh <= 0) return;
+
+		if (simple) {
+			// Outside the Slice tool, slices are quiet colored outlines unless
+			// the user turns on View -> Show slices.
+			context.save();
+			context.lineWidth = Math.max(1, dpr);
+			context.setLineDash([]);
+			context.strokeStyle = baseColor;
+			context.strokeRect(rx, ry, rw, rh);
+			context.restore();
+			return;
+		}
 
 		context.save();
 		context.fillStyle = withHexAlpha(baseColor, selected ? 0.16 : 0.08);
@@ -3097,14 +3111,17 @@
 		docWidth: number,
 		docHeight: number,
 	): void {
-		if (editor.tool !== "slice") return;
+		const sliceToolActive = editor.tool === "slice";
+		if (!sliceToolActive && !editor.showSlices) return;
+		const simple = !sliceToolActive;
 		const slices = editor.doc.slices ?? [];
-		const activeId = editor.activeSliceId;
-		const drag = sliceDrag;
+		const activeId = sliceToolActive ? editor.activeSliceId : null;
+		const drag = sliceToolActive ? sliceDrag : null;
 		const dragId = drag && drag.mode !== "create" ? drag.id : null;
 
 		const drawExisting = (slice: Slice) => {
-			const selected = slice.id === activeId || slice.id === dragId;
+			const selected =
+				sliceToolActive && (slice.id === activeId || slice.id === dragId);
 			const rect =
 				drag && drag.mode !== "create" && drag.id === slice.id
 					? drag.bounds
@@ -3116,6 +3133,7 @@
 				selected,
 				false,
 				selected && drag?.mode !== "create",
+				simple,
 				scaleX,
 				scaleY,
 				dpr,
@@ -3132,6 +3150,7 @@
 		}
 
 		if (
+			sliceToolActive &&
 			drag &&
 			drag.mode === "create" &&
 			(drag.start.x !== drag.current.x || drag.start.y !== drag.current.y)
@@ -3150,6 +3169,7 @@
 				rect,
 				true,
 				invalid,
+				false,
 				false,
 				scaleX,
 				scaleY,

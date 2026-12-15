@@ -2,7 +2,7 @@ import { normalizeHex } from "./color.js";
 import type { Slice, SliceNineSlice, SlicePivot } from "./types.js";
 
 /** Color used to draw slices that do not specify their own tint. */
-export const DEFAULT_SLICE_COLOR = "#f472b6";
+export const DEFAULT_SLICE_COLOR = "#facc15";
 export const MAX_SLICE_NAME = 60;
 export const MAX_USER_DATA_LENGTH = 500;
 export const MAX_PROJECT_SLICES = 1024;

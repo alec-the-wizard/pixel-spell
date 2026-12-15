@@ -12,6 +12,7 @@
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { Slider } from "$lib/components/ui/slider/index.js";
 	import { Switch } from "$lib/components/ui/switch/index.js";
+	import type { PixelBounds } from "$lib/editor/canvas.js";
 	import { compositeFrameCached, frameDurationMs } from "$lib/editor/doc.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
 	import { exportIcon } from "$lib/editor/export-icon.js";
@@ -24,6 +25,7 @@
 		SHEET_METADATA_FORMATS,
 		VIDEO_FORMATS,
 		animationFrameIndices,
+		cropExportDocToRect,
 		downloadBlob,
 		exportBaseName,
 		exportDocForLayers,
@@ -51,6 +53,9 @@
 	import { grayscalePixels } from "$lib/editor/grayscale.js";
 	import { snapHexToPalette } from "$lib/editor/indexed.js";
 	import { indexedPreviewPixels } from "$lib/editor/indexed-png.js";
+	import { selectionBounds } from "$lib/editor/selection.js";
+	import { sliceColor } from "$lib/editor/slice.js";
+	import type { Slice } from "$lib/editor/types.js";
 	import { cn } from "$lib/utils.js";
 
 	let { open = $bindable(false) } = $props();
@@ -68,9 +73,18 @@
 	];
 	const PREVIEW_MAX_WIDTH = 600;
 	const PREVIEW_MAX_HEIGHT = 132;
+	type ExportAreaScope = "canvas" | "selection" | "slices";
+	interface ExportAreaTarget {
+		key: string;
+		name: string;
+		rect: PixelBounds;
+		slice: Slice | null;
+	}
 
 	let activeTab = $state<ExportTabId>("image");
 	let layerScope = $state<ExportLayerScope>("all");
+	let areaScope = $state<ExportAreaScope>("canvas");
+	let selectedSliceIds = $state<string[]>([]);
 	let exporting = $state(false);
 	let error = $state<string | null>(null);
 	let previewCanvas = $state<HTMLCanvasElement>();
@@ -115,15 +129,80 @@
 	let iconBackground = $state<ExportBackground>("transparent");
 	let iconFileName = $state("");
 
-	let imageWidth = $derived(editor.doc.width * imageScale);
-	let imageHeight = $derived(editor.doc.height * imageScale);
+	let exportDoc = $derived(
+		layerScope === "selected"
+			? exportDocForLayers(editor.doc, editor.layerSelection)
+			: editor.doc,
+	);
+
+	let slices = $derived(editor.doc.slices ?? []);
+	let selectionArea = $derived.by(() => {
+		editor.selectionRevision;
+		const selection = editor.selection;
+		if (!selection) return null;
+		return selectionBounds(selection, editor.doc.width, editor.doc.height);
+	});
+	let selectedSliceTargets = $derived(
+		slices.filter((slice) => selectedSliceIds.includes(slice.id)),
+	);
+	let areaTargets = $derived.by((): ExportAreaTarget[] => {
+		if (areaScope === "canvas") {
+			return [
+				{
+					key: "canvas",
+					name: "Entire canvas",
+					rect: {
+						x: 0,
+						y: 0,
+						width: editor.doc.width,
+						height: editor.doc.height,
+					},
+					slice: null,
+				},
+			];
+		}
+		if (areaScope === "selection") {
+			const bounds = selectionArea;
+			return bounds
+				? [
+						{
+							key: "selection",
+							name: "Current selection",
+							rect: bounds,
+							slice: null,
+						},
+					]
+				: [];
+		}
+		return selectedSliceTargets.map((slice) => ({
+			key: `slice-${slice.id}`,
+			name: slice.name,
+			rect: {
+				x: slice.x,
+				y: slice.y,
+				width: slice.width,
+				height: slice.height,
+			},
+			slice,
+		}));
+	});
+	let previewTarget = $derived(areaTargets[0] ?? null);
+
+	let previewDoc = $derived(
+		previewTarget
+			? cropExportDocToRect(exportDoc, previewTarget.rect)
+			: exportDoc,
+	);
+
+	let imageWidth = $derived(previewDoc.width * imageScale);
+	let imageHeight = $derived(previewDoc.height * imageScale);
 	let imageSizeError = $derived(validateExportSize(imageWidth, imageHeight));
 
 	let sheetGeometry = $derived(
 		getSheetGeometry(
-			editor.doc.width * sheetScale,
-			editor.doc.height * sheetScale,
-			editor.doc.frames.length,
+			previewDoc.width * sheetScale,
+			previewDoc.height * sheetScale,
+			previewDoc.frames.length,
 			sheetLayout,
 			sheetColumns,
 			sheetSpacing,
@@ -136,20 +215,14 @@
 	let videoInfo = $derived(videoFormatInfo(videoFormat));
 	let iconInfo = $derived(iconFormatInfo(iconFormat));
 
-	let exportDoc = $derived(
-		layerScope === "selected"
-			? exportDocForLayers(editor.doc, editor.layerSelection)
-			: editor.doc,
-	);
-
 	let paletteColors = $derived(editor.activePalette.colors);
 	let paletteEmpty = $derived(paletteColors.length === 0);
 	let paletteName = $derived(editor.activePalette.name);
 
-	let videoWidth = $derived(editor.doc.width * videoScale);
-	let videoHeight = $derived(editor.doc.height * videoScale);
+	let videoWidth = $derived(previewDoc.width * videoScale);
+	let videoHeight = $derived(previewDoc.height * videoScale);
 	let videoFrames = $derived(
-		animationFrameIndices(editor.doc, editor.animationFrameIndices),
+		animationFrameIndices(previewDoc, editor.animationFrameIndices),
 	);
 	let videoFrameCount = $derived(videoFrames.length);
 	let videoSizeError = $derived(
@@ -165,6 +238,16 @@
 					? videoSizeError
 					: null,
 	);
+	let areaError = $derived.by(() => {
+		if (areaScope === "selection" && !selectionArea) {
+			return "Create a pixel selection before exporting the current selection.";
+		}
+		if (areaScope === "slices" && selectedSliceTargets.length === 0) {
+			return "Select at least one slice to export.";
+		}
+		return null;
+	});
+	let validationError = $derived(areaError ?? sizeError);
 
 	let outputLabel = $derived.by(() => {
 		if (activeTab === "image") return `${imageWidth} × ${imageHeight} px`;
@@ -229,6 +312,8 @@
 		if (open && !wasOpen) {
 			activeTab = "image";
 			layerScope = "all";
+			areaScope = "canvas";
+			selectedSliceIds = editor.slices.map((slice) => slice.id);
 			imageFrame = editor.activeFrame;
 			imageScale = 1;
 			imageFormat = "png";
@@ -383,7 +468,7 @@
 	$effect(() => {
 		if (!open || !previewCanvas) return;
 		const canvas = previewCanvas;
-		const doc = exportDoc;
+		const doc = previewDoc;
 		editor.revision;
 		const tab = activeTab;
 
@@ -522,8 +607,72 @@
 		return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 50;
 	}
 
+	function setAreaScope(scope: ExportAreaScope): void {
+		areaScope = scope;
+		error = null;
+	}
+
+	function toggleSliceSelection(id: string, checked: boolean): void {
+		selectedSliceIds = checked
+			? [...new Set([...selectedSliceIds, id])]
+			: selectedSliceIds.filter((entry) => entry !== id);
+	}
+
+	function selectAllSlices(): void {
+		selectedSliceIds = slices.map((slice) => slice.id);
+	}
+
+	function clearSliceSelection(): void {
+		selectedSliceIds = [];
+	}
+
+	function safeSliceFilePart(name: string): string {
+		const safe = name
+			.trim()
+			.replace(/[\\/:*?"<>|]+/g, "-")
+			.replace(/\s+/g, "-")
+			.slice(0, 48);
+		return safe || "slice";
+	}
+
+	function targetFileStem(
+		fileName: string,
+		target: ExportAreaTarget,
+		multiple: boolean,
+		used: Set<string>,
+	): string {
+		const base =
+			exportFileName(fileName, "png").replace(/\.png$/i, "") || "pixel-spell";
+		const stem = multiple
+			? `${base}-${safeSliceFilePart(target.slice?.name ?? target.name)}`
+			: base;
+		let candidate = stem;
+		let index = 2;
+		while (used.has(candidate.toLowerCase())) {
+			candidate = `${stem}-${index++}`;
+		}
+		used.add(candidate.toLowerCase());
+		return candidate;
+	}
+
+	function scheduleDownloads(
+		files: { name: string; blob: Blob }[],
+	): void {
+		files.forEach((file, index) => {
+			if (index === 0) {
+				downloadBlob(file.name, file.blob);
+			} else {
+				// Stagger downloads so browsers keep every file in one user action.
+				window.setTimeout(
+					() => downloadBlob(file.name, file.blob),
+					index * 150,
+				);
+			}
+		});
+	}
+
 	async function exportNow(): Promise<void> {
-		if (exporting || sizeError) return;
+		if (exporting || validationError) return;
 
 		error = null;
 		exporting = true;
@@ -531,85 +680,105 @@
 		const signal = abortController.signal;
 		await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
-		const doc = exportDoc;
+		const baseDoc = exportDoc;
+		const targets = areaTargets;
+		const multiple = targets.length > 1;
+		const usedStems = new Set<string>();
+		const files: { name: string; blob: Blob }[] = [];
 		try {
-			if (activeTab === "image") {
-				const blob = await exportFrameImage(doc, {
-					frame: imageFrame,
-					scale: imageScale,
-					format: imageFormat,
-					background: imageBackground,
-					quality: imageQuality,
-					grayscale: imageGrayscale,
-					indexed: imageIndexed,
-					palette: paletteColors,
-				});
-				downloadBlob(exportFileName(imageFileName, FORMAT_EXTENSION[imageFormat]), blob);
-			} else if (activeTab === "spritesheet") {
-				const sheetOptions = {
-					scale: sheetScale,
-					layout: sheetLayout,
-					columns: sheetColumns,
-					spacing: sheetSpacing,
-					format: sheetFormat,
-					background: sheetBackground,
-					quality: sheetQuality,
-					grayscale: sheetGrayscale,
-					indexed: sheetIndexed,
-					palette: paletteColors,
-				};
-				const blob = await exportSpriteSheet(doc, sheetOptions);
-				const sheetName = exportFileName(
-					sheetFileName,
-					FORMAT_EXTENSION[sheetFormat],
+			for (const target of targets) {
+				if (signal.aborted) return;
+				const doc = cropExportDocToRect(baseDoc, target.rect);
+				const stem = targetFileStem(
+					activeTab === "image"
+						? imageFileName
+						: activeTab === "spritesheet"
+							? sheetFileName
+							: activeTab === "video"
+								? videoFileName
+								: iconFileName,
+					target,
+					multiple,
+					usedStems,
 				);
-				// Build the sidecar before starting the image download so a
-				// metadata error does not leave a half-finished export.
-				const metadataBlob =
-					sheetMetadataFormat === "none"
-						? null
-						: new Blob(
-								[
-									sheetMetadata(doc, sheetOptions, {
-										format: sheetMetadataFormat,
-										image: sheetName,
-										pivotX: pivotPercent(sheetPivotX) / 100,
-										pivotY: pivotPercent(sheetPivotY) / 100,
-									}),
-								],
-								{ type: "application/json" },
-							);
-				downloadBlob(sheetName, blob);
-				if (metadataBlob) {
-					const metadataName = exportFileName(sheetFileName, "json");
-					// Browsers only allow downloads close to the user gesture;
-					// a short delay keeps both files while letting the first
-					// download start cleanly.
-					window.setTimeout(
-						() => downloadBlob(metadataName, metadataBlob),
-						150,
-					);
+				if (activeTab === "image") {
+					const blob = await exportFrameImage(doc, {
+						frame: imageFrame,
+						scale: imageScale,
+						format: imageFormat,
+						background: imageBackground,
+						quality: imageQuality,
+						grayscale: imageGrayscale,
+						indexed: imageIndexed,
+						palette: paletteColors,
+					});
+					files.push({
+						name: `${stem}.${FORMAT_EXTENSION[imageFormat]}`,
+						blob,
+					});
+				} else if (activeTab === "spritesheet") {
+					const sheetOptions = {
+						scale: sheetScale,
+						layout: sheetLayout,
+						columns: sheetColumns,
+						spacing: sheetSpacing,
+						format: sheetFormat,
+						background: sheetBackground,
+						quality: sheetQuality,
+						grayscale: sheetGrayscale,
+						indexed: sheetIndexed,
+						palette: paletteColors,
+					};
+					const blob = await exportSpriteSheet(doc, sheetOptions);
+					const sheetName = `${stem}.${FORMAT_EXTENSION[sheetFormat]}`;
+					// Build the sidecar before starting the image download so a
+					// metadata error does not leave a half-finished export.
+					const metadataBlob =
+						sheetMetadataFormat === "none"
+							? null
+							: new Blob(
+									[
+										sheetMetadata(doc, sheetOptions, {
+											format: sheetMetadataFormat,
+											image: sheetName,
+											pivotX: pivotPercent(sheetPivotX) / 100,
+											pivotY: pivotPercent(sheetPivotY) / 100,
+										}),
+									],
+									{ type: "application/json" },
+								);
+					files.push({ name: sheetName, blob });
+					if (metadataBlob) {
+						files.push({ name: `${stem}.json`, blob: metadataBlob });
+					}
+				} else if (activeTab === "video") {
+					const blob = await exportVideo(doc, {
+						format: videoFormat,
+						scale: videoScale,
+						fps: videoFps,
+						loop: videoLoop,
+						background: videoBackground,
+						frames: videoFrames,
+						quality: videoQuality,
+						signal,
+					});
+					files.push({
+						name: `${stem}.${videoInfo.extension}`,
+						blob,
+					});
+				} else {
+					const blob = await exportIcon(doc, {
+						format: iconFormat,
+						frame: iconFrame,
+						background: iconBackground,
+					});
+					files.push({
+						name: `${stem}.${iconInfo.extension}`,
+						blob,
+					});
 				}
-			} else if (activeTab === "video") {
-				const blob = await exportVideo(doc, {
-					format: videoFormat,
-					scale: videoScale,
-					fps: videoFps,
-					loop: videoLoop,
-					background: videoBackground,
-					frames: videoFrames,
-					quality: videoQuality,
-					signal,
-				});
-				downloadBlob(exportFileName(videoFileName, videoInfo.extension), blob);
-			} else {
-				const blob = await exportIcon(doc, {
-					format: iconFormat,
-					frame: iconFrame,
-					background: iconBackground,
-				});
-				downloadBlob(exportFileName(iconFileName, iconInfo.extension), blob);
 			}
+			scheduleDownloads(files);
 			open = false;
 		} catch (exportError) {
 			if ((exportError as { name?: string } | null)?.name === "AbortError") {
@@ -646,13 +815,13 @@
 			<Button
 				variant={value === option.id ? "default" : "outline"}
 				size="sm"
-				class="h-auto flex-col gap-1.5 py-2"
+				class="h-8 flex-row items-center justify-center gap-1.5 py-0"
 				onclick={() => onchange(option.id)}
 				disabled={option.id === "transparent" && !allowTransparent}
 				aria-pressed={value === option.id}
 			>
 				<span
-					class="size-5 rounded-sm border {option.swatch}"
+					class="size-4 rounded-sm border {option.swatch}"
 					style={option.id === "transparent" ? "background-size: 6px 6px" : undefined}
 					aria-hidden="true"
 				></span>
@@ -663,13 +832,12 @@
 {/snippet}
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-2xl">
-		<Dialog.Header>
+	<Dialog.Content class="max-h-[calc(100svh-1.5rem)] gap-3 overflow-y-auto sm:max-w-4xl">
+		<Dialog.Header class="gap-1">
 			<Dialog.Title>Export file</Dialog.Title>
 			<Dialog.Description>
-				Export “{editor.name}” as an image, a sprite sheet, an animation or video,
-				or an app icon. Sheets can include Aseprite, TexturePacker, or Godot JSON
-				metadata.
+				Export “{editor.name}” as an image, sprite sheet, animation, video, or app
+				icon.
 			</Dialog.Description>
 		</Dialog.Header>
 
@@ -708,6 +876,8 @@
 			{/each}
 		</div>
 
+		<div class="grid items-start gap-4 sm:grid-cols-[minmax(0,0.95fr)_minmax(0,1.35fr)]">
+			<div class="grid gap-3">
 		<div class="flex flex-wrap items-center gap-2">
 			<span class="text-xs font-medium">Layers</span>
 			<div
@@ -751,31 +921,158 @@
 		</div>
 
 		<div class="grid gap-2">
+			<div class="flex flex-wrap items-center gap-2">
+				<span class="text-xs font-medium">Area</span>
+				<div
+					role="group"
+					aria-label="Area to export"
+					class="inline-flex items-center gap-0.5 rounded-lg border bg-muted/40 p-0.5"
+				>
+					<button
+						type="button"
+						aria-pressed={areaScope === "canvas"}
+						class={cn(
+							"rounded-md px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+							areaScope === "canvas"
+								? "bg-background text-foreground shadow-sm ring-1 ring-border/60"
+								: "text-muted-foreground hover:text-foreground",
+						)}
+						onclick={() => setAreaScope("canvas")}
+					>
+						Entire canvas
+					</button>
+					<button
+						type="button"
+						aria-pressed={areaScope === "selection"}
+						disabled={!selectionArea}
+						title={
+							selectionArea
+								? `${selectionArea.width} × ${selectionArea.height} px`
+								: "Make a pixel selection first"
+						}
+						class={cn(
+							"rounded-md px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45",
+							areaScope === "selection"
+								? "bg-background text-foreground shadow-sm ring-1 ring-border/60"
+								: "text-muted-foreground hover:text-foreground",
+						)}
+						onclick={() => setAreaScope("selection")}
+					>
+						Current selection
+					</button>
+					<button
+						type="button"
+						aria-pressed={areaScope === "slices"}
+						disabled={slices.length === 0}
+						title={
+							slices.length === 0
+								? "Create a slice first"
+								: `${slices.length} ${slices.length === 1 ? "slice" : "slices"}`
+						}
+						class={cn(
+							"rounded-md px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45",
+							areaScope === "slices"
+								? "bg-background text-foreground shadow-sm ring-1 ring-border/60"
+								: "text-muted-foreground hover:text-foreground",
+						)}
+						onclick={() => setAreaScope("slices")}
+					>
+						Slices
+						<span class="ml-1 text-[10px] tabular-nums opacity-70">
+							{slices.length}
+						</span>
+					</button>
+				</div>
+			</div>
+
+			{#if areaScope === "slices"}
+				<div class="grid gap-2 rounded-lg border p-2.5">
+					<div class="flex items-center justify-between gap-2">
+						<span class="text-[10px] text-muted-foreground">
+							Choose one slice to export one file, or several to export each as
+							a separate file.
+						</span>
+						<div class="flex shrink-0 items-center gap-1">
+							<Button
+								variant="ghost"
+								size="sm"
+								class="h-6 px-2 text-[10px]"
+								onclick={selectAllSlices}
+							>
+								All
+							</Button>
+							<Button
+								variant="ghost"
+								size="sm"
+								class="h-6 px-2 text-[10px]"
+								onclick={clearSliceSelection}
+							>
+								None
+							</Button>
+						</div>
+					</div>
+					<div class="grid max-h-24 gap-1 overflow-y-auto sm:grid-cols-2">
+						{#each slices as slice (slice.id)}
+							<label
+								class="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs transition-colors hover:bg-muted/60"
+							>
+								<input
+									type="checkbox"
+									class="size-3.5 accent-primary"
+									checked={selectedSliceIds.includes(slice.id)}
+									onchange={(event) =>
+										toggleSliceSelection(slice.id, event.currentTarget.checked)}
+								/>
+								<span
+									class="size-2.5 shrink-0 rounded-full border border-black/10"
+									style:background={sliceColor(slice)}
+									aria-hidden="true"
+								></span>
+								<span class="min-w-0 flex-1 truncate">{slice.name}</span>
+								<span class="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+									{slice.width}×{slice.height}
+								</span>
+							</label>
+						{/each}
+					</div>
+					{#if selectedSliceTargets.length > 1}
+						<p class="text-[10px] text-muted-foreground">
+							Exporting {selectedSliceTargets.length} slices as separate files,
+							one per selected slice.
+						</p>
+					{/if}
+				</div>
+			{/if}
+		</div>
+
+		<div class="grid gap-2">
 			<div
-				class="checkerboard relative flex h-36 items-center justify-center overflow-hidden rounded-lg ring-1 ring-border"
+				class="checkerboard relative flex h-32 items-center justify-center overflow-hidden rounded-lg ring-1 ring-border"
 			>
 				<canvas bind:this={previewCanvas} class="block" aria-label="Export preview"></canvas>
 			</div>
-			<div class="flex items-center justify-between gap-3 text-[10px] text-muted-foreground">
+			<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground">
 				<span class="font-mono tabular-nums">{outputLabel}</span>
 				<span class="truncate">{formatLabel}</span>
 			</div>
 		</div>
+			</div>
 
+			<div class="min-w-0">
 		{#if activeTab === "image"}
-			<div class="grid gap-4">
-				<div class="grid gap-1.5">
-					<Label for="export-image-name">File name</Label>
-					<Input
-						id="export-image-name"
-						bind:value={imageFileName}
-						maxlength={120}
-						placeholder="project-frame-1.png"
-						autocomplete="off"
-					/>
-				</div>
-
-				<div class="grid gap-4 sm:grid-cols-2">
+			<div class="grid gap-3">
+				<div class="grid gap-3 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,0.75fr)_minmax(0,0.75fr)]">
+					<div class="grid gap-1.5">
+						<Label for="export-image-name">File name</Label>
+						<Input
+							id="export-image-name"
+							bind:value={imageFileName}
+							maxlength={120}
+							placeholder="project-frame-1.png"
+							autocomplete="off"
+							class="h-8"
+						/>
+					</div>
 					<div class="grid gap-1.5">
 						<Label for="export-image-frame">Frame</Label>
 						<select
@@ -789,7 +1086,6 @@
 							{/each}
 						</select>
 					</div>
-
 					<div class="grid gap-1.5">
 						<Label for="export-image-format">Format</Label>
 						<select
@@ -805,16 +1101,31 @@
 					</div>
 				</div>
 
-				<div class="grid gap-2">
-					<div class="flex items-center justify-between">
-						<span class="text-xs font-medium">Scale</span>
-						<span
-							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
-						>
-							{imageScale}×
-						</span>
+				<div class="grid gap-3 sm:grid-cols-2">
+					<div class="grid gap-2">
+						<div class="flex items-center justify-between">
+							<span class="text-xs font-medium">Scale</span>
+							<span
+								class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+							>
+								{imageScale}×
+							</span>
+						</div>
+						<Slider type="single" min={1} max={10} step={1} bind:value={imageScale} />
 					</div>
-					<Slider type="single" min={1} max={10} step={1} bind:value={imageScale} />
+					{#if imageFormat !== "png"}
+						<div class="grid gap-2">
+							<div class="flex items-center justify-between">
+								<span class="text-xs font-medium">Quality</span>
+								<span
+									class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+								>
+									{imageQuality}%
+								</span>
+							</div>
+							<Slider type="single" min={1} max={100} step={1} bind:value={imageQuality} />
+						</div>
+					{/if}
 				</div>
 
 				<div class="grid gap-2">
@@ -831,84 +1142,68 @@
 					{/if}
 				</div>
 
-				{#if exportFormatSupportsIndexed(imageFormat)}
-					<label
-						class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5"
-						class:opacity-60={paletteEmpty}
-					>
-						<span class="grid gap-0.5">
-							<span class="text-xs font-medium">Indexed palette</span>
-							<span class="text-[10px] text-muted-foreground">
-								{#if paletteEmpty}
-									The active palette is empty. Add colors before exporting an
-									indexed PNG.
-								{:else}
-									Write a palette PNG (color type 3) using “{paletteName}”.
-									Colors snap to the palette and alpha below 50% becomes
-									transparent.
-								{/if}
+				<div class="grid gap-2 sm:grid-cols-2">
+					{#if exportFormatSupportsIndexed(imageFormat)}
+						<label
+							class="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
+							class:opacity-60={paletteEmpty}
+						>
+							<span class="grid gap-0">
+								<span class="text-xs font-medium">Indexed palette</span>
+								<span class="text-[10px] leading-snug text-muted-foreground">
+									{#if paletteEmpty}
+										Active palette is empty.
+									{:else}
+										Palette PNG (type 3) using “{paletteName}”.
+									{/if}
+								</span>
 							</span>
-						</span>
-						<Switch
-							checked={imageIndexed}
-							disabled={paletteEmpty}
-							onCheckedChange={(checked) => {
-								imageIndexed = checked;
-								if (checked) imageGrayscale = false;
-							}}
-						/>
-					</label>
-				{/if}
+							<Switch
+								checked={imageIndexed}
+								disabled={paletteEmpty}
+								onCheckedChange={(checked) => {
+									imageIndexed = checked;
+									if (checked) imageGrayscale = false;
+								}}
+							/>
+						</label>
+					{/if}
 
-				{#if exportFormatSupportsGrayscale(imageFormat)}
-					<label
-						class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5"
-					>
-						<span class="grid gap-0.5">
-							<span class="text-xs font-medium">8-bit grayscale</span>
-							<span class="text-[10px] text-muted-foreground">
-								Write a single-channel PNG with perceptual luminance instead of
-								RGB color.
+					{#if exportFormatSupportsGrayscale(imageFormat)}
+						<label
+							class="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
+						>
+							<span class="grid gap-0">
+								<span class="text-xs font-medium">8-bit grayscale</span>
+								<span class="text-[10px] leading-snug text-muted-foreground">
+									Single-channel perceptual luminance.
+								</span>
 							</span>
-						</span>
-						<Switch
-							checked={imageGrayscale}
-							onCheckedChange={(checked) => {
-								imageGrayscale = checked;
-								if (checked) imageIndexed = false;
-							}}
-						/>
-					</label>
-				{/if}
-
-				{#if imageFormat !== "png"}
-					<div class="grid gap-2">
-						<div class="flex items-center justify-between">
-							<span class="text-xs font-medium">Quality</span>
-							<span
-								class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
-							>
-								{imageQuality}%
-							</span>
-						</div>
-						<Slider type="single" min={1} max={100} step={1} bind:value={imageQuality} />
-					</div>
-				{/if}
+							<Switch
+								checked={imageGrayscale}
+								onCheckedChange={(checked) => {
+									imageGrayscale = checked;
+									if (checked) imageIndexed = false;
+								}}
+							/>
+						</label>
+					{/if}
+				</div>
 			</div>
 		{:else if activeTab === "spritesheet"}
-			<div class="grid gap-4">
-				<div class="grid gap-1.5">
-					<Label for="export-sheet-name">File name</Label>
-					<Input
-						id="export-sheet-name"
-						bind:value={sheetFileName}
-						maxlength={120}
-						placeholder="project-spritesheet.png"
-						autocomplete="off"
-					/>
-				</div>
-
-				<div class="grid gap-4 sm:grid-cols-2">
+			<div class="grid gap-3">
+				<div class="grid gap-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,0.9fr)]">
+					<div class="grid gap-1.5">
+						<Label for="export-sheet-name">File name</Label>
+						<Input
+							id="export-sheet-name"
+							bind:value={sheetFileName}
+							maxlength={120}
+							placeholder="project-spritesheet.png"
+							autocomplete="off"
+							class="h-8"
+						/>
+					</div>
 					<div class="grid gap-1.5">
 						<Label for="export-sheet-layout">Layout</Label>
 						<select
@@ -924,7 +1219,6 @@
 							{/each}
 						</select>
 					</div>
-
 					<div class="grid gap-1.5">
 						<Label for="export-sheet-format">Format</Label>
 						<select
@@ -940,7 +1234,7 @@
 					</div>
 				</div>
 
-				<div class="grid gap-4 sm:grid-cols-2">
+				<div class="grid gap-3 sm:grid-cols-2">
 					{#if sheetLayout === "grid"}
 						<div class="grid gap-1.5">
 							<Label for="export-sheet-columns">Columns</Label>
@@ -950,11 +1244,10 @@
 								min={1}
 								max={Math.max(1, editor.doc.frames.length)}
 								bind:value={sheetColumns}
-								class="tabular-nums"
+								class="h-8 tabular-nums"
 							/>
 						</div>
 					{/if}
-
 					<div class="grid gap-2">
 						<div class="flex items-center justify-between">
 							<span class="text-xs font-medium">Spacing</span>
@@ -966,18 +1259,30 @@
 						</div>
 						<Slider type="single" min={0} max={32} step={1} bind:value={sheetSpacing} />
 					</div>
-				</div>
-
-				<div class="grid gap-2">
-					<div class="flex items-center justify-between">
-						<span class="text-xs font-medium">Scale</span>
-						<span
-							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
-						>
-							{sheetScale}×
-						</span>
+					<div class="grid gap-2">
+						<div class="flex items-center justify-between">
+							<span class="text-xs font-medium">Scale</span>
+							<span
+								class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+							>
+								{sheetScale}×
+							</span>
+						</div>
+						<Slider type="single" min={1} max={10} step={1} bind:value={sheetScale} />
 					</div>
-					<Slider type="single" min={1} max={10} step={1} bind:value={sheetScale} />
+					{#if sheetFormat !== "png"}
+						<div class="grid gap-2">
+							<div class="flex items-center justify-between">
+								<span class="text-xs font-medium">Quality</span>
+								<span
+									class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+								>
+									{sheetQuality}%
+								</span>
+							</div>
+							<Slider type="single" min={1} max={100} step={1} bind:value={sheetQuality} />
+						</div>
+					{/if}
 				</div>
 
 				<div class="grid gap-2">
@@ -994,208 +1299,198 @@
 					{/if}
 				</div>
 
-				{#if exportFormatSupportsIndexed(sheetFormat)}
-					<label
-						class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5"
-						class:opacity-60={paletteEmpty}
-					>
-						<span class="grid gap-0.5">
-							<span class="text-xs font-medium">Indexed palette</span>
-							<span class="text-[10px] text-muted-foreground">
-								{#if paletteEmpty}
-									The active palette is empty. Add colors before exporting an
-									indexed PNG.
-								{:else}
-									Write a palette PNG (color type 3) using “{paletteName}”.
-									Frame rects and metadata are unchanged.
-								{/if}
-							</span>
-						</span>
-						<Switch
-							checked={sheetIndexed}
-							disabled={paletteEmpty}
-							onCheckedChange={(checked) => {
-								sheetIndexed = checked;
-								if (checked) sheetGrayscale = false;
-							}}
-						/>
-					</label>
-				{/if}
-
-				{#if exportFormatSupportsGrayscale(sheetFormat)}
-					<label
-						class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5"
-					>
-						<span class="grid gap-0.5">
-							<span class="text-xs font-medium">8-bit grayscale</span>
-							<span class="text-[10px] text-muted-foreground">
-								Write a single-channel PNG sheet. Frame rects and metadata are
-								unchanged.
-							</span>
-						</span>
-						<Switch
-							checked={sheetGrayscale}
-							onCheckedChange={(checked) => {
-								sheetGrayscale = checked;
-								if (checked) sheetIndexed = false;
-							}}
-						/>
-					</label>
-				{/if}
-
-				{#if sheetFormat !== "png"}
-					<div class="grid gap-2">
-						<div class="flex items-center justify-between">
-							<span class="text-xs font-medium">Quality</span>
-							<span
-								class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
-							>
-								{sheetQuality}%
-							</span>
-						</div>
-						<Slider type="single" min={1} max={100} step={1} bind:value={sheetQuality} />
-					</div>
-				{/if}
-
-				<div class="grid gap-1.5">
-					<Label for="export-sheet-metadata">Metadata</Label>
-					<select
-						id="export-sheet-metadata"
-						class="h-8 w-full cursor-pointer rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
-						value={sheetMetadataFormat}
-						onchange={(event) =>
-							(sheetMetadataFormat = (event.currentTarget as HTMLSelectElement)
-								.value as SheetMetadataChoice)}
-					>
-						{#each SHEET_METADATA_FORMATS as option (option.id)}
-							<option value={option.id}>{option.label}</option>
-						{/each}
-					</select>
-					<p class="text-[10px] text-muted-foreground">
-						{#if sheetMetadataFormat === "none"}
-							Download only the sheet image. Metadata adds frame rects, trimmed
-							bounds, pivot, durations, and tagged animations.
-						{:else}
-							Also downloads
-							<span class="font-mono text-foreground/80"
-								>{exportFileName(sheetFileName, "json")}</span
-							>. Rectangles use output-sheet pixels.
-						{/if}
-					</p>
-				</div>
-
-				{#if sheetMetadataFormat !== "none"}
-					<div class="grid gap-4 sm:grid-cols-2">
-						<div class="grid gap-1.5">
-							<Label for="export-sheet-pivot-x">Pivot X (%)</Label>
-							<Input
-								id="export-sheet-pivot-x"
-								type="number"
-								min={0}
-								max={100}
-								step={1}
-								bind:value={sheetPivotX}
-								class="tabular-nums"
-							/>
-						</div>
-						<div class="grid gap-1.5">
-							<Label for="export-sheet-pivot-y">Pivot Y (%)</Label>
-							<Input
-								id="export-sheet-pivot-y"
-								type="number"
-								min={0}
-								max={100}
-								step={1}
-								bind:value={sheetPivotY}
-								class="tabular-nums"
-							/>
-						</div>
-					</div>
-				{/if}
-			</div>
-		{:else if activeTab === "video"}
-			<div class="grid gap-4">
-				<div class="grid gap-1.5">
-					<Label for="export-video-name">File name</Label>
-					<Input
-						id="export-video-name"
-						bind:value={videoFileName}
-						maxlength={120}
-						placeholder="project.gif"
-						autocomplete="off"
-					/>
-				</div>
-
-				<div class="grid gap-1.5">
-					<Label for="export-video-format">Format</Label>
-					<select
-						id="export-video-format"
-						class="h-8 w-full cursor-pointer rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
-						value={videoFormat}
-						onchange={changeVideoFormat}
-					>
-						{#each VIDEO_FORMATS as option (option.id)}
-							<option value={option.id}>{option.label}</option>
-						{/each}
-					</select>
-				</div>
-
-				<div class="grid gap-2">
-					<div class="flex items-center justify-between">
-						<span class="text-xs font-medium">Scale</span>
-						<span
-							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+				<div class="grid gap-2 sm:grid-cols-2">
+					{#if exportFormatSupportsIndexed(sheetFormat)}
+						<label
+							class="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
+							class:opacity-60={paletteEmpty}
 						>
-							{videoScale}×
-						</span>
-					</div>
-					<Slider type="single" min={1} max={10} step={1} bind:value={videoScale} />
+							<span class="grid gap-0">
+								<span class="text-xs font-medium">Indexed palette</span>
+								<span class="text-[10px] leading-snug text-muted-foreground">
+									{#if paletteEmpty}
+										Active palette is empty.
+									{:else}
+										Palette PNG (type 3) using “{paletteName}”.
+									{/if}
+								</span>
+							</span>
+							<Switch
+								checked={sheetIndexed}
+								disabled={paletteEmpty}
+								onCheckedChange={(checked) => {
+									sheetIndexed = checked;
+									if (checked) sheetGrayscale = false;
+								}}
+							/>
+						</label>
+					{/if}
+
+					{#if exportFormatSupportsGrayscale(sheetFormat)}
+						<label
+							class="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
+						>
+							<span class="grid gap-0">
+								<span class="text-xs font-medium">8-bit grayscale</span>
+								<span class="text-[10px] leading-snug text-muted-foreground">
+									Single-channel PNG sheet.
+								</span>
+							</span>
+							<Switch
+								checked={sheetGrayscale}
+								onCheckedChange={(checked) => {
+									sheetGrayscale = checked;
+									if (checked) sheetIndexed = false;
+								}}
+							/>
+						</label>
+					{/if}
 				</div>
 
-				{#if videoInfo.frameRate}
-					<div class="grid gap-2">
-						<div class="flex items-center justify-between">
-							<span class="text-xs font-medium">Frame rate</span>
-							<span
-								class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
-							>
-								{Math.round(videoFps)} fps
-							</span>
-						</div>
-						<Slider type="single" min={1} max={60} step={1} bind:value={videoFps} />
-						<p class="text-[10px] text-muted-foreground">
-							{#if videoFormat === "gif"}
-								Frames with a custom duration use it; all other frames use this rate.
+				<div class="grid gap-3 sm:grid-cols-2">
+					<div class="grid gap-1.5">
+						<Label for="export-sheet-metadata">Metadata</Label>
+						<select
+							id="export-sheet-metadata"
+							class="h-8 w-full cursor-pointer rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							value={sheetMetadataFormat}
+							onchange={(event) =>
+								(sheetMetadataFormat = (event.currentTarget as HTMLSelectElement)
+									.value as SheetMetadataChoice)}
+						>
+							{#each SHEET_METADATA_FORMATS as option (option.id)}
+								<option value={option.id}>{option.label}</option>
+							{/each}
+						</select>
+						<p class="text-[10px] leading-snug text-muted-foreground">
+							{#if sheetMetadataFormat === "none"}
+								Image only. Metadata adds frame rects, trim, pivot, durations, and
+								tags.
 							{:else}
-								AVI plays at a fixed frame rate; per-frame durations are ignored.
+								Also downloads
+								<span class="font-mono text-foreground/80"
+									>{exportFileName(sheetFileName, "json")}</span
+								>.
 							{/if}
 						</p>
 					</div>
-				{/if}
 
-				{#if videoInfo.quality}
+					{#if sheetMetadataFormat !== "none"}
+						<div class="grid grid-cols-2 gap-2">
+							<div class="grid gap-1.5">
+								<Label for="export-sheet-pivot-x">Pivot X (%)</Label>
+								<Input
+									id="export-sheet-pivot-x"
+									type="number"
+									min={0}
+									max={100}
+									step={1}
+									bind:value={sheetPivotX}
+									class="h-8 tabular-nums"
+								/>
+							</div>
+							<div class="grid gap-1.5">
+								<Label for="export-sheet-pivot-y">Pivot Y (%)</Label>
+								<Input
+									id="export-sheet-pivot-y"
+									type="number"
+									min={0}
+									max={100}
+									step={1}
+									bind:value={sheetPivotY}
+									class="h-8 tabular-nums"
+								/>
+							</div>
+						</div>
+					{/if}
+				</div>
+			</div>
+		{:else if activeTab === "video"}
+			<div class="grid gap-3">
+				<div class="grid gap-3 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+					<div class="grid gap-1.5">
+						<Label for="export-video-name">File name</Label>
+						<Input
+							id="export-video-name"
+							bind:value={videoFileName}
+							maxlength={120}
+							placeholder="project.gif"
+							autocomplete="off"
+							class="h-8"
+						/>
+					</div>
+					<div class="grid gap-1.5">
+						<Label for="export-video-format">Format</Label>
+						<select
+							id="export-video-format"
+							class="h-8 w-full cursor-pointer rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+							value={videoFormat}
+							onchange={changeVideoFormat}
+						>
+							{#each VIDEO_FORMATS as option (option.id)}
+								<option value={option.id}>{option.label}</option>
+							{/each}
+						</select>
+					</div>
+				</div>
+
+				<div class="grid gap-3 sm:grid-cols-2">
 					<div class="grid gap-2">
 						<div class="flex items-center justify-between">
-							<span class="text-xs font-medium">Quality</span>
+							<span class="text-xs font-medium">Scale</span>
 							<span
 								class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
 							>
-								{Math.round(videoQuality)}%
+								{videoScale}×
 							</span>
 						</div>
-						<Slider type="single" min={1} max={100} step={1} bind:value={videoQuality} />
-						{#if videoInfo.realtime}
-							<p class="text-[10px] text-muted-foreground">
-								{videoInfo.label} records in real time, so the animation plays at
-								normal speed while exporting.
-							</p>
-						{/if}
+						<Slider type="single" min={1} max={10} step={1} bind:value={videoScale} />
 					</div>
-				{/if}
+
+					{#if videoInfo.frameRate}
+						<div class="grid gap-2">
+							<div class="flex items-center justify-between">
+								<span class="text-xs font-medium">Frame rate</span>
+								<span
+									class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+								>
+									{Math.round(videoFps)} fps
+								</span>
+							</div>
+							<Slider type="single" min={1} max={60} step={1} bind:value={videoFps} />
+							<p class="text-[10px] leading-snug text-muted-foreground">
+								{#if videoFormat === "gif"}
+									Custom frame durations override this rate.
+								{:else}
+									AVI uses a fixed rate; per-frame durations are ignored.
+								{/if}
+							</p>
+						</div>
+					{/if}
+
+					{#if videoInfo.quality}
+						<div class="grid gap-2">
+							<div class="flex items-center justify-between">
+								<span class="text-xs font-medium">Quality</span>
+								<span
+									class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+								>
+									{Math.round(videoQuality)}%
+								</span>
+							</div>
+							<Slider type="single" min={1} max={100} step={1} bind:value={videoQuality} />
+							{#if videoInfo.realtime}
+								<p class="text-[10px] leading-snug text-muted-foreground">
+									{videoInfo.label} records in real time.
+								</p>
+							{/if}
+						</div>
+					{/if}
+				</div>
 
 				{#if videoInfo.loop}
 					<label
-						class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5"
+						class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2"
 					>
 						<span class="grid gap-0.5">
 							<span class="text-xs font-medium">Loop animation</span>
@@ -1228,19 +1523,19 @@
 				</div>
 			</div>
 		{:else}
-			<div class="grid gap-4">
-				<div class="grid gap-1.5">
-					<Label for="export-icon-name">File name</Label>
-					<Input
-						id="export-icon-name"
-						bind:value={iconFileName}
-						maxlength={120}
-						placeholder="favicon.ico"
-						autocomplete="off"
-					/>
-				</div>
-
-				<div class="grid gap-4 sm:grid-cols-2">
+			<div class="grid gap-3">
+				<div class="grid gap-3 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,0.8fr)]">
+					<div class="grid gap-1.5">
+						<Label for="export-icon-name">File name</Label>
+						<Input
+							id="export-icon-name"
+							bind:value={iconFileName}
+							maxlength={120}
+							placeholder="favicon.ico"
+							autocomplete="off"
+							class="h-8"
+						/>
+					</div>
 					<div class="grid gap-1.5">
 						<Label for="export-icon-format">Format</Label>
 						<select
@@ -1254,7 +1549,6 @@
 							{/each}
 						</select>
 					</div>
-
 					<div class="grid gap-1.5">
 						<Label for="export-icon-frame">Frame</Label>
 						<select
@@ -1291,19 +1585,21 @@
 				</p>
 			</div>
 		{/if}
+			</div>
+		</div>
 
-		{#if sizeError || error}
+		{#if validationError || error}
 			<div class="flex gap-2.5 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs">
 				<AlertTriangle class="mt-0.5 size-4 shrink-0 text-destructive" />
-				<p>{sizeError ?? error}</p>
+				<p>{validationError ?? error}</p>
 			</div>
 		{/if}
 
-		<Dialog.Footer>
+		<Dialog.Footer class="py-3">
 			<Button variant="outline" onclick={cancelExport}>
 				{exporting ? "Cancel export" : "Cancel"}
 			</Button>
-			<Button onclick={exportNow} disabled={exporting || Boolean(sizeError)}>
+			<Button onclick={exportNow} disabled={exporting || Boolean(validationError)}>
 				{#if exporting}
 					<LoaderCircle class="size-4 animate-spin" />
 					Exporting…

@@ -11,6 +11,7 @@
 		LAYER_COLOR_PRESETS,
 		layerColorName,
 	} from "$lib/editor/layer-color.js";
+	import { DEFAULT_SLICE_COLOR } from "$lib/editor/slice.js";
 	import { cn } from "$lib/utils.js";
 
 	let { open = $bindable(false) } = $props();
@@ -137,244 +138,254 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-lg">
-		<Dialog.Header>
+	<Dialog.Content class="max-h-[calc(100svh-1.5rem)] gap-3 overflow-y-auto sm:max-w-3xl">
+		<Dialog.Header class="gap-1">
 			<Dialog.Title>Slice properties</Dialog.Title>
 			<Dialog.Description>
-				Set bounds, metadata, pivot, and 9-slice insets for {slice?.name ?? "the slice"}.
+				Bounds, 9-slice, pivot, color, and metadata for {slice?.name ?? "the slice"}.
 			</Dialog.Description>
 		</Dialog.Header>
 
-		<div class="-mr-1 grid max-h-[68vh] gap-4 overflow-y-auto pr-1">
-			<div class="grid gap-1.5">
-				<Label for="slice-properties-name">Name</Label>
-				<Input
-					id="slice-properties-name"
-					bind:value={name}
-					maxlength={60}
-					autocomplete="off"
-				/>
-			</div>
-
-			<div class="grid grid-cols-4 gap-2">
-				<div class="grid gap-1.5">
-					<Label for="slice-properties-x">X</Label>
-					<Input
-						id="slice-properties-x"
-						type="number"
-						step={1}
-						bind:value={x}
-						class="tabular-nums"
-					/>
-				</div>
-				<div class="grid gap-1.5">
-					<Label for="slice-properties-y">Y</Label>
-					<Input
-						id="slice-properties-y"
-						type="number"
-						step={1}
-						bind:value={y}
-						class="tabular-nums"
-					/>
-				</div>
-				<div class="grid gap-1.5">
-					<Label for="slice-properties-width">Width</Label>
-					<Input
-						id="slice-properties-width"
-						type="number"
-						min={1}
-						step={1}
-						bind:value={width}
-						class="tabular-nums"
-					/>
-				</div>
-				<div class="grid gap-1.5">
-					<Label for="slice-properties-height">Height</Label>
-					<Input
-						id="slice-properties-height"
-						type="number"
-						min={1}
-						step={1}
-						bind:value={height}
-						class="tabular-nums"
-					/>
-				</div>
-			</div>
-			<p class="-mt-2 text-[10px] text-muted-foreground">
-				Position and size in document pixels. Slices stay inside the canvas and
-				cannot overlap each other.
-			</p>
-
-			<div class="grid gap-3 rounded-lg border p-3">
-				<div class="flex items-center justify-between gap-3">
-					<div>
-						<Label for="slice-properties-nine">9-slice</Label>
+		<div class="grid gap-3">
+			<div class="grid items-start gap-3 sm:grid-cols-2">
+				<div class="grid gap-3">
+					<div class="grid gap-2 rounded-lg border p-2.5">
+						<div class="grid gap-1">
+							<Label for="slice-properties-name">Name</Label>
+							<Input
+								id="slice-properties-name"
+								bind:value={name}
+								maxlength={60}
+								autocomplete="off"
+								class="h-8"
+							/>
+						</div>
+						<div class="grid grid-cols-4 gap-2">
+							<div class="grid gap-1">
+								<Label for="slice-properties-x">X</Label>
+								<Input
+									id="slice-properties-x"
+									type="number"
+									step={1}
+									bind:value={x}
+									class="h-8 tabular-nums"
+								/>
+							</div>
+							<div class="grid gap-1">
+								<Label for="slice-properties-y">Y</Label>
+								<Input
+									id="slice-properties-y"
+									type="number"
+									step={1}
+									bind:value={y}
+									class="h-8 tabular-nums"
+								/>
+							</div>
+							<div class="grid gap-1">
+								<Label for="slice-properties-width">Width</Label>
+								<Input
+									id="slice-properties-width"
+									type="number"
+									min={1}
+									step={1}
+									bind:value={width}
+									class="h-8 tabular-nums"
+								/>
+							</div>
+							<div class="grid gap-1">
+								<Label for="slice-properties-height">Height</Label>
+								<Input
+									id="slice-properties-height"
+									type="number"
+									min={1}
+									step={1}
+									bind:value={height}
+									class="h-8 tabular-nums"
+								/>
+							</div>
+						</div>
 						<p class="text-[10px] text-muted-foreground">
-							Store corner and edge insets for nine-patch rendering.
+							Position and size in pixels. Slices stay inside the canvas and cannot
+							overlap.
 						</p>
 					</div>
-					<Switch
-						id="slice-properties-nine"
-						checked={nineSliceEnabled}
-						onCheckedChange={(checked) => (nineSliceEnabled = checked)}
-						aria-label="Enable 9-slice"
-					/>
-				</div>
-				{#if nineSliceEnabled}
-					<div class="grid grid-cols-4 gap-2">
-						<div class="grid gap-1.5">
-							<Label for="slice-nine-left">Left</Label>
-							<Input
-								id="slice-nine-left"
-								type="number"
-								min={0}
-								step={1}
-								bind:value={nineLeft}
-								class="tabular-nums"
-							/>
-						</div>
-						<div class="grid gap-1.5">
-							<Label for="slice-nine-top">Top</Label>
-							<Input
-								id="slice-nine-top"
-								type="number"
-								min={0}
-								step={1}
-								bind:value={nineTop}
-								class="tabular-nums"
-							/>
-						</div>
-						<div class="grid gap-1.5">
-							<Label for="slice-nine-right">Right</Label>
-							<Input
-								id="slice-nine-right"
-								type="number"
-								min={0}
-								step={1}
-								bind:value={nineRight}
-								class="tabular-nums"
-							/>
-						</div>
-						<div class="grid gap-1.5">
-							<Label for="slice-nine-bottom">Bottom</Label>
-							<Input
-								id="slice-nine-bottom"
-								type="number"
-								min={0}
-								step={1}
-								bind:value={nineBottom}
-								class="tabular-nums"
-							/>
-						</div>
-					</div>
-				{/if}
-			</div>
 
-			<div class="grid gap-3 rounded-lg border p-3">
-				<div class="flex items-center justify-between gap-3">
-					<div>
-						<Label for="slice-properties-pivot">Pivot</Label>
-						<p class="text-[10px] text-muted-foreground">
-							Optional anchor point measured from the slice's top-left corner.
-						</p>
-					</div>
-					<Switch
-						id="slice-properties-pivot"
-						checked={pivotEnabled}
-						onCheckedChange={(checked) => (pivotEnabled = checked)}
-						aria-label="Enable pivot"
-					/>
-				</div>
-				{#if pivotEnabled}
-					<div class="grid grid-cols-2 gap-2">
-						<div class="grid gap-1.5">
-							<Label for="slice-pivot-x">Pivot X</Label>
-							<Input
-								id="slice-pivot-x"
-								type="number"
-								step={1}
-								bind:value={pivotX}
-								class="tabular-nums"
-							/>
-						</div>
-						<div class="grid gap-1.5">
-							<Label for="slice-pivot-y">Pivot Y</Label>
-							<Input
-								id="slice-pivot-y"
-								type="number"
-								step={1}
-								bind:value={pivotY}
-								class="tabular-nums"
-							/>
-						</div>
-					</div>
-				{/if}
-			</div>
-
-			<div class="grid gap-2">
-				<div class="flex items-center justify-between">
-					<Label>Color</Label>
-					<span class="text-[10px] text-muted-foreground">{colorLabel}</span>
-				</div>
-				<div class="grid grid-cols-6 gap-1.5">
-					{#each LAYER_COLOR_PRESETS as preset (preset.value)}
-						<button
-							type="button"
-							class={cn(
-								"flex aspect-square items-center justify-center rounded-md border border-black/10 outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring dark:border-white/10",
-								color === preset.value &&
-									"ring-2 ring-ring ring-offset-2 ring-offset-background",
-							)}
-							style:background={preset.value}
-							title={preset.name}
-							aria-label={`${preset.name} slice color`}
-							aria-pressed={color === preset.value}
-							onclick={() => choose(preset.value)}
-						>
-							{#if color === preset.value}
-								<Check class="size-3.5 text-black/70" />
-							{/if}
-						</button>
-					{/each}
-				</div>
-				<div class="flex items-center gap-2">
-					<Button
-						variant="outline"
-						size="sm"
-						disabled={!color}
-						onclick={() => choose(null)}
-					>
-						<Ban class="size-3.5" />
-						No color
-					</Button>
-					<label
-						class="ml-auto flex h-8 cursor-pointer items-center gap-2 rounded-md border px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-						title="Pick a custom slice color"
-					>
-						<input
-							type="color"
-							class="size-5 cursor-pointer rounded border-0 bg-transparent p-0"
-							value={color ?? "#f472b6"}
-							aria-label="Custom slice color"
-							onchange={(event) => choose(event.currentTarget.value)}
+					<div class="grid gap-1">
+						<Label for="slice-properties-user-data">User data</Label>
+						<Input
+							id="slice-properties-user-data"
+							bind:value={userData}
+							maxlength={500}
+							placeholder="Optional metadata"
+							autocomplete="off"
+							class="h-8"
 						/>
-						Custom
-					</label>
-				</div>
-				<p class="text-[10px] text-muted-foreground">
-					Shades the slice border and label on the canvas. Slices are not exported.
-				</p>
-			</div>
+					</div>
 
-			<div class="grid gap-1.5">
-				<Label for="slice-properties-user-data">User data</Label>
-				<Input
-					id="slice-properties-user-data"
-					bind:value={userData}
-					maxlength={500}
-					placeholder="Optional metadata"
-					autocomplete="off"
-				/>
+					<div class="grid gap-1.5">
+						<div class="flex items-center justify-between">
+							<Label>Color</Label>
+							<span class="text-[10px] text-muted-foreground">{colorLabel}</span>
+						</div>
+						<div class="flex flex-wrap gap-1.5">
+							{#each LAYER_COLOR_PRESETS as preset (preset.value)}
+								<button
+									type="button"
+									class={cn(
+										"flex size-5 items-center justify-center rounded border border-black/10 outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring dark:border-white/10",
+										color === preset.value &&
+											"ring-2 ring-ring ring-offset-1 ring-offset-background",
+									)}
+									style:background={preset.value}
+									title={preset.name}
+									aria-label={`${preset.name} slice color`}
+									aria-pressed={color === preset.value}
+									onclick={() => choose(preset.value)}
+								>
+									{#if color === preset.value}
+										<Check class="size-3 text-black/70" />
+									{/if}
+								</button>
+							{/each}
+						</div>
+						<div class="flex items-center gap-2">
+							<Button
+								variant="outline"
+								size="sm"
+								class="h-7 px-2 text-[11px]"
+								disabled={!color}
+								onclick={() => choose(null)}
+							>
+								<Ban class="size-3" />
+								No color
+							</Button>
+							<label
+								class="ml-auto flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+								title="Pick a custom slice color"
+							>
+								<input
+									type="color"
+									class="size-4 cursor-pointer rounded border-0 bg-transparent p-0"
+									value={color ?? DEFAULT_SLICE_COLOR}
+									aria-label="Custom slice color"
+									onchange={(event) => choose(event.currentTarget.value)}
+								/>
+								Custom
+							</label>
+						</div>
+						<p class="text-[10px] text-muted-foreground">
+							Canvas preview only; slices are not exported.
+						</p>
+					</div>
+				</div>
+
+				<div class="grid gap-3">
+					<div class="grid gap-2 rounded-lg border p-2.5">
+						<div class="flex items-center justify-between gap-3">
+							<div>
+								<Label for="slice-properties-nine">9-slice</Label>
+								<p class="text-[10px] text-muted-foreground">
+									Corner and edge insets for nine-patch rendering.
+								</p>
+							</div>
+							<Switch
+								id="slice-properties-nine"
+								checked={nineSliceEnabled}
+								onCheckedChange={(checked) => (nineSliceEnabled = checked)}
+								aria-label="Enable 9-slice"
+							/>
+						</div>
+						{#if nineSliceEnabled}
+							<div class="grid grid-cols-4 gap-2">
+								<div class="grid gap-1">
+									<Label for="slice-nine-left">Left</Label>
+									<Input
+										id="slice-nine-left"
+										type="number"
+										min={0}
+										step={1}
+										bind:value={nineLeft}
+										class="h-8 tabular-nums"
+									/>
+								</div>
+								<div class="grid gap-1">
+									<Label for="slice-nine-top">Top</Label>
+									<Input
+										id="slice-nine-top"
+										type="number"
+										min={0}
+										step={1}
+										bind:value={nineTop}
+										class="h-8 tabular-nums"
+									/>
+								</div>
+								<div class="grid gap-1">
+									<Label for="slice-nine-right">Right</Label>
+									<Input
+										id="slice-nine-right"
+										type="number"
+										min={0}
+										step={1}
+										bind:value={nineRight}
+										class="h-8 tabular-nums"
+									/>
+								</div>
+								<div class="grid gap-1">
+									<Label for="slice-nine-bottom">Bottom</Label>
+									<Input
+										id="slice-nine-bottom"
+										type="number"
+										min={0}
+										step={1}
+										bind:value={nineBottom}
+										class="h-8 tabular-nums"
+									/>
+								</div>
+							</div>
+						{/if}
+					</div>
+
+					<div class="grid gap-2 rounded-lg border p-2.5">
+						<div class="flex items-center justify-between gap-3">
+							<div>
+								<Label for="slice-properties-pivot">Pivot</Label>
+								<p class="text-[10px] text-muted-foreground">
+									Anchor measured from the slice's top-left corner.
+								</p>
+							</div>
+							<Switch
+								id="slice-properties-pivot"
+								checked={pivotEnabled}
+								onCheckedChange={(checked) => (pivotEnabled = checked)}
+								aria-label="Enable pivot"
+							/>
+						</div>
+						{#if pivotEnabled}
+							<div class="grid grid-cols-2 gap-2">
+								<div class="grid gap-1">
+									<Label for="slice-pivot-x">Pivot X</Label>
+									<Input
+										id="slice-pivot-x"
+										type="number"
+										step={1}
+										bind:value={pivotX}
+										class="h-8 tabular-nums"
+									/>
+								</div>
+								<div class="grid gap-1">
+									<Label for="slice-pivot-y">Pivot Y</Label>
+									<Input
+										id="slice-pivot-y"
+										type="number"
+										step={1}
+										bind:value={pivotY}
+										class="h-8 tabular-nums"
+									/>
+								</div>
+							</div>
+						{/if}
+					</div>
+				</div>
 			</div>
 
 			{#if error}
@@ -382,7 +393,7 @@
 			{/if}
 		</div>
 
-		<Dialog.Footer>
+		<Dialog.Footer class="py-3">
 			<Button variant="outline" onclick={() => (open = false)}>Cancel</Button>
 			<Button onclick={apply}>Apply</Button>
 		</Dialog.Footer>

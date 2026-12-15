@@ -385,6 +385,13 @@ const ACTION_COMMANDS: CommandDef[] = [
 		run: () => (editor.showMouseGuides = !editor.showMouseGuides),
 	},
 	{
+		id: "view.toggle-slices",
+		label: "Show slices",
+		group: "View",
+		keywords: "slice outlines regions overlay",
+		run: () => (editor.showSlices = !editor.showSlices),
+	},
+	{
 		id: "view.grid-settings",
 		label: "Grid settings…",
 		group: "View",

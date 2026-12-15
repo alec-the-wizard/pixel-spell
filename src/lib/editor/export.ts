@@ -339,6 +339,72 @@ export function exportDocForLayers(
 	};
 }
 
+/** Copies a sub-rectangle out of a packed RGBA buffer. */
+function cropPixelsToRect(
+	pixels: Uint32Array,
+	sourceWidth: number,
+	rect: PixelBounds,
+): Uint32Array {
+	const output = new Uint32Array(rect.width * rect.height);
+	for (let row = 0; row < rect.height; row++) {
+		const sourceStart = (rect.y + row) * sourceWidth + rect.x;
+		output.set(
+			pixels.subarray(sourceStart, sourceStart + rect.width),
+			row * rect.width,
+		);
+	}
+	return output;
+}
+
+/**
+ * Returns a document flattened to the given canvas rectangle. The crop happens
+ * after compositing, so blend modes, clipping masks, and group effects match
+ * what the full canvas shows. A full-canvas rect returns the document as-is.
+ * Frame durations, tags, animation settings, and color mode are preserved.
+ */
+export function cropExportDocToRect(doc: PixelDoc, rect: PixelBounds): PixelDoc {
+	const x = clampInt(rect.x, 0, doc.width - 1);
+	const y = clampInt(rect.y, 0, doc.height - 1);
+	const width = clampInt(rect.width, 1, doc.width - x);
+	const height = clampInt(rect.height, 1, doc.height - y);
+	if (x === 0 && y === 0 && width === doc.width && height === doc.height) {
+		return doc;
+	}
+
+	const crop: PixelBounds = { x, y, width, height };
+	const cels = doc.frames.map((_, frameIndex) =>
+		cropPixelsToRect(compositeFrame(doc, frameIndex), doc.width, crop),
+	);
+	const layer: Layer = {
+		id: "export-area",
+		name: "Export area",
+		visible: true,
+		locked: false,
+		opacity: 1,
+		cels,
+	};
+	return {
+		width,
+		height,
+		fps: doc.fps,
+		frames: doc.frames.map((frame) => ({
+			id: frame.id,
+			...(frame.duration !== undefined ? { duration: frame.duration } : {}),
+			...(frame.tag ? { tag: frame.tag } : {}),
+			...(frame.userData ? { userData: frame.userData } : {}),
+		})),
+		layers: [layer],
+		references: [],
+		...(doc.animationMode !== undefined
+			? { animationMode: doc.animationMode }
+			: {}),
+		...(doc.animationLoop !== undefined
+			? { animationLoop: doc.animationLoop }
+			: {}),
+		...(doc.colorMode !== undefined ? { colorMode: doc.colorMode } : {}),
+	};
+}
+
 /** Frame indices included in an animation export. */
 export function animationFrameIndices(
 	doc: PixelDoc,

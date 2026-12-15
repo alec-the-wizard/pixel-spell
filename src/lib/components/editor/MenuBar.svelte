@@ -31,6 +31,7 @@
 	import LayoutDashboard from "@lucide/svelte/icons/layout-dashboard";
 	import LayoutGrid from "@lucide/svelte/icons/layout-grid";
 	import Layers2 from "@lucide/svelte/icons/layers-2";
+	import Slice from "@lucide/svelte/icons/slice";
 	import Link2 from "@lucide/svelte/icons/link-2";
 	import Lock from "@lucide/svelte/icons/lock";
 	import Maximize2 from "@lucide/svelte/icons/maximize-2";
@@ -502,6 +503,10 @@
 				<DropdownMenu.CheckboxItem bind:checked={editor.showMouseGuides}>
 					<Crosshair class="size-4" />
 					Show mouse guides
+				</DropdownMenu.CheckboxItem>
+				<DropdownMenu.CheckboxItem bind:checked={editor.showSlices}>
+					<Slice class="size-4" />
+					Show slices
 				</DropdownMenu.CheckboxItem>
 				<DropdownMenu.Item onSelect={onGridSettings}>
 					<Settings2 class="size-4" />
