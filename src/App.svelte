@@ -24,6 +24,7 @@
 	import TilesetExportDialog from "$lib/components/editor/TilesetExportDialog.svelte";
 	import TilesetImportDialog from "$lib/components/editor/TilesetImportDialog.svelte";
 	import ProjectPropertiesDialog from "$lib/components/editor/ProjectPropertiesDialog.svelte";
+	import SlicePropertiesDialog from "$lib/components/editor/SlicePropertiesDialog.svelte";
 	import TilesetPropertiesDialog from "$lib/components/editor/TilesetPropertiesDialog.svelte";
 	import CanvasStage from "$lib/components/editor/CanvasStage.svelte";
 	import LeftPanel from "$lib/components/editor/LeftPanel.svelte";
@@ -639,6 +640,7 @@
 	<CustomShaderDialog bind:open={editor.effectCustomShaderOpen} />
 	<HistoryDialog bind:open={editor.historyOpen} />
 	<ProjectPropertiesDialog bind:open={editor.projectPropertiesOpen} />
+	<SlicePropertiesDialog bind:open={editor.slicePropertiesOpen} />
 	<TilesetPropertiesDialog bind:open={editor.tilesetPropertiesOpen} />
 	<TilePropertiesDialog bind:open={editor.tilePropertiesOpen} />
 	<TilesetImportDialog bind:open={editor.tilesetImportOpen} />

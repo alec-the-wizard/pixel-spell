@@ -14,6 +14,7 @@
 	let height = $state(32);
 	let fps = $state(12);
 	let colorMode = $state<ColorMode>("rgba");
+	let userData = $state("");
 
 	$effect(() => {
 		if (open && !wasOpen) {
@@ -22,6 +23,7 @@
 			height = editor.doc.height;
 			fps = editor.doc.fps;
 			colorMode = editor.colorMode;
+			userData = editor.doc.userData ?? "";
 		}
 		wasOpen = open;
 	});
@@ -29,6 +31,7 @@
 	function apply(): void {
 		const trimmed = name.trim();
 		if (trimmed && trimmed !== editor.name) editor.renameProject(trimmed);
+		editor.setProjectUserData(userData);
 		if (Number.isFinite(fps) && Math.round(fps) !== editor.doc.fps) {
 			editor.setFps(fps);
 		}
@@ -108,6 +111,19 @@
 						<option value="indexed">Indexed</option>
 					</select>
 				</div>
+			</div>
+			<div class="grid gap-1.5">
+				<Label for="project-properties-user-data">User data</Label>
+				<Input
+					id="project-properties-user-data"
+					bind:value={userData}
+					maxlength={500}
+					placeholder="Optional metadata"
+					autocomplete="off"
+				/>
+				<p class="text-[10px] text-muted-foreground">
+					Single-line metadata saved with this project.
+				</p>
 			</div>
 		</div>
 

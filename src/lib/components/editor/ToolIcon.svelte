@@ -15,6 +15,7 @@
 	import Pencil from "@lucide/svelte/icons/pencil";
 	import Pipette from "@lucide/svelte/icons/pipette";
 	import Slash from "@lucide/svelte/icons/slash";
+	import Slice from "@lucide/svelte/icons/slice";
 	import SprayCan from "@lucide/svelte/icons/spray-can";
 	import Square from "@lucide/svelte/icons/square";
 	import SquareDashed from "@lucide/svelte/icons/square-dashed";
@@ -65,6 +66,8 @@
 	<Dices class={className} />
 {:else if tool === "shading"}
 	<Eclipse class={className} />
+{:else if tool === "slice"}
+	<Slice class={className} />
 {:else if tool === "tile-pencil"}
 	<Grid2x2Plus class={className} />
 {:else if tool === "tile-eraser"}

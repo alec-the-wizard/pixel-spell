@@ -67,6 +67,12 @@
 		isGuidePositionInBounds,
 		snapGuidePosition,
 	} from "$lib/editor/rulers.js";
+	import {
+		DEFAULT_SLICE_COLOR,
+		nextSliceName,
+		sliceColor,
+		validateSliceRect,
+	} from "$lib/editor/slice.js";
 	import { editor, type FloatingSelection } from "$lib/editor/editor.svelte.js";
 	import { isSelectionTool, TOOL_BY_ID, usesBrush } from "$lib/editor/tools.js";
 	import type {
@@ -77,6 +83,7 @@
 		Point,
 		RadialSymmetry,
 		ReferenceImage,
+		Slice,
 		ToolId,
 	} from "$lib/editor/types.js";
 	import { cn } from "$lib/utils.js";
@@ -272,6 +279,27 @@
 		originY: number;
 	} | null>(null);
 
+	type SliceHandle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+	interface SliceRectState {
+		x: number;
+		y: number;
+		width: number;
+		height: number;
+	}
+	type SliceDragState =
+		| { mode: "create"; start: Point; current: Point }
+		| {
+				mode: "move" | "resize";
+				id: string;
+				handle?: SliceHandle;
+				startPoint: Point;
+				origin: SliceRectState;
+				bounds: SliceRectState;
+		  };
+	let sliceDrag = $state<SliceDragState | null>(null);
+	let sliceCursor = $state("cursor-crosshair");
+	let sliceLastClick = { time: 0, id: "", x: 0, y: 0 };
+
 	let zoom = $derived(editor.effectiveZoom);
 	let canvasWidth = $derived(editor.doc.width * zoom);
 	let canvasHeight = $derived(editor.doc.height * zoom);
@@ -415,6 +443,7 @@
 			editor.tool !== "zoom" &&
 			editor.tool !== "move" &&
 			editor.tool !== "text" &&
+			editor.tool !== "slice" &&
 			!isSelectionTool(editor.tool),
 	);
 
@@ -469,7 +498,9 @@
 															? "cursor-grabbing"
 															: editor.tool === "move"
 																? "cursor-move"
-																: "cursor-crosshair",
+																: editor.tool === "slice"
+																	? sliceCursor
+																	: "cursor-crosshair",
 	);
 
 	let stageCursor = $derived(
@@ -499,7 +530,9 @@
 													? "cursor-grab"
 													: editor.tool === "move"
 														? "cursor-move"
-														: "",
+														: editor.tool === "slice"
+															? sliceCursor
+															: "",
 	);
 
 	$effect(() => {
@@ -784,6 +817,25 @@
 		editor.activeLayerId;
 		editor.activeTilesetId;
 		editor.structureRevision;
+		editor.activeSliceId;
+		if (editor.tool === "slice") {
+			for (const slice of editor.doc.slices ?? []) {
+				slice.id;
+				slice.name;
+				slice.x;
+				slice.y;
+				slice.width;
+				slice.height;
+				slice.color;
+				slice.nineSlice?.left;
+				slice.nineSlice?.top;
+				slice.nineSlice?.right;
+				slice.nineSlice?.bottom;
+				slice.pivot?.x;
+				slice.pivot?.y;
+			}
+			sliceDrag;
+		}
 
 		if (!overlayCanvas) return;
 		const id = requestAnimationFrame(() => {
@@ -974,6 +1026,11 @@
 		if (tool !== "curve" && curvePhase !== "idle") finishCurve();
 		if (transformActive && !isSelectionTool(tool)) finishSelectionTransform();
 		if (tileDrawing) finishTileGesture();
+		if (tool !== "slice") {
+			sliceDrag = null;
+			sliceLastClick = { time: 0, id: "", x: 0, y: 0 };
+		}
+		sliceCursor = "cursor-crosshair";
 		if (!isSelectionTool(tool)) {
 			hoveredHandle = null;
 			hoveringSelection = false;
@@ -1002,6 +1059,9 @@
 		mouseGuidePoint = null;
 		selecting = false;
 		pointerScreen = null;
+		sliceDrag = null;
+		sliceLastClick = { time: 0, id: "", x: 0, y: 0 };
+		sliceCursor = "cursor-crosshair";
 	});
 
 	$effect(() => {
@@ -2899,6 +2959,205 @@
 		context.stroke();
 	}
 
+	function withHexAlpha(hex: string, alpha: number): string {
+		const safe = /^#[0-9a-f]{6}$/i.test(hex) ? hex : DEFAULT_SLICE_COLOR;
+		const byte = Math.max(0, Math.min(255, Math.round(alpha * 255)));
+		return `${safe}${byte.toString(16).padStart(2, "0")}`;
+	}
+
+	function drawSliceOverlay(
+		context: CanvasRenderingContext2D,
+		slice: Slice,
+		rect: SliceRectState,
+		selected: boolean,
+		invalid: boolean,
+		showHandles: boolean,
+		scaleX: number,
+		scaleY: number,
+		dpr: number,
+	): void {
+		const baseColor = invalid ? "#ef4444" : sliceColor(slice);
+		const rx = rect.x * scaleX;
+		const ry = rect.y * scaleY;
+		const rw = rect.width * scaleX;
+		const rh = rect.height * scaleY;
+		if (rw <= 0 || rh <= 0) return;
+
+		context.save();
+		context.fillStyle = withHexAlpha(baseColor, selected ? 0.16 : 0.08);
+		context.fillRect(rx, ry, rw, rh);
+
+		const borderWidth = (selected ? 2.5 : 1.5) * dpr;
+		context.lineWidth = borderWidth + 1.5 * dpr;
+		context.setLineDash([]);
+		context.strokeStyle = "rgba(0, 0, 0, 0.55)";
+		context.strokeRect(rx, ry, rw, rh);
+		context.lineWidth = borderWidth;
+		context.strokeStyle = baseColor;
+		context.setLineDash(selected ? [] : [4 * dpr, 3 * dpr]);
+		context.strokeRect(rx, ry, rw, rh);
+		context.setLineDash([]);
+
+		if (slice.nineSlice) {
+			const { left, top, right, bottom } = slice.nineSlice;
+			const verticals: number[] = [];
+			const horizontals: number[] = [];
+			if (left > 0) verticals.push(rect.x + Math.min(left, rect.width));
+			if (right > 0) {
+				verticals.push(
+					rect.x + Math.max(0, rect.width - Math.min(right, rect.width)),
+				);
+			}
+			if (top > 0) horizontals.push(rect.y + Math.min(top, rect.height));
+			if (bottom > 0) {
+				horizontals.push(
+					rect.y + Math.max(0, rect.height - Math.min(bottom, rect.height)),
+				);
+			}
+			context.beginPath();
+			for (const lineX of verticals) {
+				context.moveTo(lineX * scaleX, ry);
+				context.lineTo(lineX * scaleX, ry + rh);
+			}
+			for (const lineY of horizontals) {
+				context.moveTo(rx, lineY * scaleY);
+				context.lineTo(rx + rw, lineY * scaleY);
+			}
+			context.lineWidth = Math.max(1, dpr);
+			context.setLineDash([3 * dpr, 3 * dpr]);
+			context.strokeStyle = withHexAlpha(baseColor, 0.85);
+			context.stroke();
+			context.setLineDash([]);
+		}
+
+		if (slice.pivot) {
+			const px = (rect.x + slice.pivot.x) * scaleX;
+			const py = (rect.y + slice.pivot.y) * scaleY;
+			const arm = 4 * dpr;
+			context.beginPath();
+			context.moveTo(px - arm, py);
+			context.lineTo(px + arm, py);
+			context.moveTo(px, py - arm);
+			context.lineTo(px, py + arm);
+			context.lineWidth = Math.max(1.5, 2 * dpr);
+			context.strokeStyle = "rgba(0, 0, 0, 0.8)";
+			context.stroke();
+			context.lineWidth = Math.max(1, dpr);
+			context.strokeStyle = "#ffffff";
+			context.stroke();
+			context.beginPath();
+			context.arc(px, py, 2.5 * dpr, 0, Math.PI * 2);
+			context.fillStyle = baseColor;
+			context.fill();
+			context.strokeStyle = "rgba(0,0,0,0.8)";
+			context.lineWidth = Math.max(1, dpr);
+			context.stroke();
+		}
+
+		if (selected) {
+			const fontSize = Math.max(10, Math.round(10 * dpr));
+			context.font = `600 ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
+			context.textBaseline = "middle";
+			const label = slice.name || "Slice";
+			const metrics = context.measureText(label);
+			const padX = 4 * dpr;
+			const labelHeight = fontSize + 4 * dpr;
+			const labelWidth = metrics.width + padX * 2;
+			let lx = rx;
+			let ly = ry - labelHeight - dpr;
+			if (ly < 0) ly = ry + dpr;
+			context.fillStyle = "rgba(0, 0, 0, 0.72)";
+			context.fillRect(lx, ly, labelWidth, labelHeight);
+			context.fillStyle = "#ffffff";
+			context.fillText(label, lx + padX, ly + labelHeight / 2);
+		}
+
+		if (showHandles) {
+			const half = 4 * dpr;
+			const size = half * 2;
+			for (const entry of sliceHandlePositions(rect)) {
+				const hx = entry.x * scaleX;
+				const hy = entry.y * scaleY;
+				context.fillStyle = "#ffffff";
+				context.fillRect(hx - half, hy - half, size, size);
+				context.lineWidth = Math.max(1, dpr);
+				context.strokeStyle = "rgba(0, 0, 0, 0.85)";
+				context.strokeRect(hx - half, hy - half, size, size);
+			}
+		}
+
+		context.restore();
+	}
+
+	function drawSlicesOverlay(
+		context: CanvasRenderingContext2D,
+		scaleX: number,
+		scaleY: number,
+		dpr: number,
+		docWidth: number,
+		docHeight: number,
+	): void {
+		if (editor.tool !== "slice") return;
+		const slices = editor.doc.slices ?? [];
+		const activeId = editor.activeSliceId;
+		const drag = sliceDrag;
+		const dragId = drag && drag.mode !== "create" ? drag.id : null;
+
+		const drawExisting = (slice: Slice) => {
+			const selected = slice.id === activeId || slice.id === dragId;
+			const rect =
+				drag && drag.mode !== "create" && drag.id === slice.id
+					? drag.bounds
+					: { x: slice.x, y: slice.y, width: slice.width, height: slice.height };
+			drawSliceOverlay(
+				context,
+				slice,
+				rect,
+				selected,
+				false,
+				selected && drag?.mode !== "create",
+				scaleX,
+				scaleY,
+				dpr,
+			);
+		};
+
+		for (const slice of slices) {
+			if (slice.id === activeId || slice.id === dragId) continue;
+			drawExisting(slice);
+		}
+		for (const slice of slices) {
+			if (slice.id !== activeId && slice.id !== dragId) continue;
+			drawExisting(slice);
+		}
+
+		if (
+			drag &&
+			drag.mode === "create" &&
+			(drag.start.x !== drag.current.x || drag.start.y !== drag.current.y)
+		) {
+			const rect = sliceRectFromPoints(drag.start, drag.current);
+			const invalid =
+				validateSliceRect(slices, rect, docWidth, docHeight) !== null;
+			const preview: Slice = {
+				id: "__slice-preview__",
+				name: nextSliceName(editor.slices),
+				...rect,
+			};
+			drawSliceOverlay(
+				context,
+				preview,
+				rect,
+				true,
+				invalid,
+				false,
+				scaleX,
+				scaleY,
+				dpr,
+			);
+		}
+	}
+
 	function drawOverlay(
 		context: CanvasRenderingContext2D,
 		selection: Uint8Array | null,
@@ -3007,6 +3266,8 @@
 			const info = transformBoxInfo();
 			if (info) drawTransformBox(context, info, hoveredHandle, scaleX, scaleY, dpr);
 		}
+
+		drawSlicesOverlay(context, scaleX, scaleY, dpr, docWidth, docHeight);
 
 		if (lasso.length > 0) {
 			context.beginPath();
@@ -3324,6 +3585,320 @@
 		rulerCanvasHasContent = true;
 	}
 
+	function sliceBoundsOf(slice: Slice): SliceRectState {
+		return {
+			x: slice.x,
+			y: slice.y,
+			width: slice.width,
+			height: slice.height,
+		};
+	}
+
+	function sliceRectFromPoints(a: Point, b: Point): SliceRectState {
+		const x = Math.min(a.x, b.x);
+		const y = Math.min(a.y, b.y);
+		return {
+			x,
+			y,
+			width: Math.abs(a.x - b.x) + 1,
+			height: Math.abs(a.y - b.y) + 1,
+		};
+	}
+
+	function sliceHandlePositions(rect: SliceRectState): {
+		handle: SliceHandle;
+		x: number;
+		y: number;
+	}[] {
+		const left = rect.x;
+		const right = rect.x + rect.width;
+		const top = rect.y;
+		const bottom = rect.y + rect.height;
+		const midX = rect.x + rect.width / 2;
+		const midY = rect.y + rect.height / 2;
+		return [
+			{ handle: "nw", x: left, y: top },
+			{ handle: "ne", x: right, y: top },
+			{ handle: "se", x: right, y: bottom },
+			{ handle: "sw", x: left, y: bottom },
+			{ handle: "n", x: midX, y: top },
+			{ handle: "e", x: right, y: midY },
+			{ handle: "s", x: midX, y: bottom },
+			{ handle: "w", x: left, y: midY },
+		];
+	}
+
+	function sliceHandleAtPoint(
+		slice: Slice,
+		point: Point,
+	): SliceHandle | null {
+		const tolerance = 7 / Math.max(0.01, editor.effectiveZoom);
+		let best: SliceHandle | null = null;
+		let bestDistance = Number.POSITIVE_INFINITY;
+		for (const entry of sliceHandlePositions(slice)) {
+			const dx = Math.abs(point.x - entry.x);
+			const dy = Math.abs(point.y - entry.y);
+			if (dx > tolerance || dy > tolerance) continue;
+			const distance = dx * dx + dy * dy;
+			if (distance < bestDistance) {
+				bestDistance = distance;
+				best = entry.handle;
+			}
+		}
+		return best;
+	}
+
+	function sliceHandleCursor(handle: SliceHandle): string {
+		if (handle === "nw" || handle === "se") return "cursor-nwse-resize";
+		if (handle === "ne" || handle === "sw") return "cursor-nesw-resize";
+		if (handle === "n" || handle === "s") return "cursor-ns-resize";
+		return "cursor-ew-resize";
+	}
+
+	function handleSlicePointerDown(event: PointerEvent): void {
+		const docPoint = documentPointFromEvent(event);
+		const point = pixelFromEvent(event, true);
+		if (!docPoint || !point) return;
+		const now = performance.now();
+		const insidePoint = pixelFromEvent(event);
+		const hit = insidePoint
+			? editor.sliceAtPoint(insidePoint.x, insidePoint.y)
+			: null;
+		const active = editor.activeSlice;
+		const doubleClickTolerance =
+			4 / Math.max(0.01, editor.effectiveZoom);
+
+		if (
+			hit &&
+			active &&
+			hit.id === active.id &&
+			sliceLastClick.id === hit.id &&
+			now - sliceLastClick.time < 400 &&
+			Math.abs(docPoint.x - sliceLastClick.x) <= doubleClickTolerance &&
+			Math.abs(docPoint.y - sliceLastClick.y) <= doubleClickTolerance
+		) {
+			editor.slicePropertiesOpen = true;
+			sliceLastClick = { time: 0, id: "", x: 0, y: 0 };
+			return;
+		}
+
+		const handle = active ? sliceHandleAtPoint(active, docPoint) : null;
+		if (active && handle) {
+			const bounds = sliceBoundsOf(active);
+			editor.selectSlice(active.id);
+			sliceDrag = {
+				mode: "resize",
+				id: active.id,
+				handle,
+				startPoint: point,
+				origin: bounds,
+				bounds: { ...bounds },
+			};
+			sliceCursor = sliceHandleCursor(handle);
+			sliceLastClick = {
+				time: now,
+				id: active.id,
+				x: docPoint.x,
+				y: docPoint.y,
+			};
+			setCursor(point);
+			capturePointer(event);
+			return;
+		}
+
+		if (hit) {
+			const bounds = sliceBoundsOf(hit);
+			editor.selectSlice(hit.id);
+			sliceDrag = {
+				mode: "move",
+				id: hit.id,
+				startPoint: point,
+				origin: bounds,
+				bounds: { ...bounds },
+			};
+			sliceCursor = "cursor-move";
+			sliceLastClick = {
+				time: now,
+				id: hit.id,
+				x: docPoint.x,
+				y: docPoint.y,
+			};
+			setCursor(point);
+			capturePointer(event);
+			return;
+		}
+
+		editor.selectSlice(null);
+		sliceDrag = { mode: "create", start: point, current: point };
+		sliceCursor = "cursor-crosshair";
+		sliceLastClick = { time: now, id: "", x: docPoint.x, y: docPoint.y };
+		setCursor(point);
+		capturePointer(event);
+	}
+
+	function updateSliceDrag(event: PointerEvent): void {
+		const drag = sliceDrag;
+		if (!drag) return;
+		const point = pixelFromEvent(event, true);
+		if (!point) return;
+		setCursor(point);
+
+		if (drag.mode === "create") {
+			if (point.x !== drag.current.x || point.y !== drag.current.y) {
+				sliceDrag = { ...drag, current: point };
+			}
+			return;
+		}
+
+		const origin = drag.origin;
+		const docWidth = editor.doc.width;
+		const docHeight = editor.doc.height;
+		if (drag.mode === "move") {
+			const dx = point.x - drag.startPoint.x;
+			const dy = point.y - drag.startPoint.y;
+			const candidate: SliceRectState = {
+				x: Math.max(0, Math.min(docWidth - origin.width, origin.x + dx)),
+				y: Math.max(0, Math.min(docHeight - origin.height, origin.y + dy)),
+				width: origin.width,
+				height: origin.height,
+			};
+			if (
+				candidate.x === drag.bounds.x &&
+				candidate.y === drag.bounds.y &&
+				candidate.width === drag.bounds.width &&
+				candidate.height === drag.bounds.height
+			) {
+				return;
+			}
+			if (
+				validateSliceRect(
+					editor.slices,
+					candidate,
+					docWidth,
+					docHeight,
+					drag.id,
+				) !== null
+			) {
+				return;
+			}
+			sliceDrag = { ...drag, bounds: candidate };
+			return;
+		}
+
+		const handle = drag.handle;
+		if (!handle) return;
+		const dx = point.x - drag.startPoint.x;
+		const dy = point.y - drag.startPoint.y;
+		const left0 = origin.x;
+		const top0 = origin.y;
+		const right0 = origin.x + origin.width;
+		const bottom0 = origin.y + origin.height;
+		const west = handle === "nw" || handle === "w" || handle === "sw";
+		const east = handle === "ne" || handle === "e" || handle === "se";
+		const north = handle === "nw" || handle === "n" || handle === "ne";
+		const south = handle === "sw" || handle === "s" || handle === "se";
+		const left = west
+			? Math.max(0, Math.min(right0 - 1, left0 + dx))
+			: left0;
+		const right = east
+			? Math.max(left + 1, Math.min(docWidth, right0 + dx))
+			: right0;
+		const top = north
+			? Math.max(0, Math.min(bottom0 - 1, top0 + dy))
+			: top0;
+		const bottom = south
+			? Math.max(top + 1, Math.min(docHeight, bottom0 + dy))
+			: bottom0;
+		const candidate: SliceRectState = {
+			x: left,
+			y: top,
+			width: right - left,
+			height: bottom - top,
+		};
+		if (
+			candidate.x === drag.bounds.x &&
+			candidate.y === drag.bounds.y &&
+			candidate.width === drag.bounds.width &&
+			candidate.height === drag.bounds.height
+		) {
+			return;
+		}
+		if (
+			validateSliceRect(
+				editor.slices,
+				candidate,
+				docWidth,
+				docHeight,
+				drag.id,
+			) !== null
+		) {
+			return;
+		}
+		sliceDrag = { ...drag, bounds: candidate };
+	}
+
+	function finishSliceDrag(event: PointerEvent): void {
+		const drag = sliceDrag;
+		if (!drag) return;
+		sliceDrag = null;
+		releasePointer(event);
+		const point = pixelFromEvent(event, true);
+		if (point) setCursor(point);
+
+		if (drag.mode === "create") {
+			if (
+				drag.start.x === drag.current.x &&
+				drag.start.y === drag.current.y
+			) {
+				return;
+			}
+			const rect = sliceRectFromPoints(drag.start, drag.current);
+			if (
+				validateSliceRect(
+					editor.slices,
+					rect,
+					editor.doc.width,
+					editor.doc.height,
+				) === null
+			) {
+				editor.addSlice(rect);
+			}
+			return;
+		}
+
+		const { origin, bounds } = drag;
+		if (
+			bounds.x === origin.x &&
+			bounds.y === origin.y &&
+			bounds.width === origin.width &&
+			bounds.height === origin.height
+		) {
+			return;
+		}
+		editor.updateSlice(
+			drag.id,
+			bounds,
+			drag.mode === "move" ? "Move slice" : "Resize slice",
+		);
+	}
+
+	function updateSliceHover(event: PointerEvent): void {
+		const docPoint = documentPointFromEvent(event);
+		if (!docPoint) {
+			sliceCursor = "cursor-crosshair";
+			return;
+		}
+		const active = editor.activeSlice;
+		const handle = active ? sliceHandleAtPoint(active, docPoint) : null;
+		if (handle) {
+			sliceCursor = sliceHandleCursor(handle);
+			return;
+		}
+		const point = pixelFromEvent(event);
+		const hit = point ? editor.sliceAtPoint(point.x, point.y) : null;
+		sliceCursor = hit ? "cursor-move" : "cursor-crosshair";
+	}
+
 	function handlePointerDown(event: PointerEvent): void {
 		blurActiveInput();
 		const button: 0 | 2 = event.button === 2 ? 2 : 0;
@@ -3411,6 +3986,14 @@
 			setCursor(point);
 			capturePointer(event);
 			beginTileGesture(tool, point, event);
+			return;
+		}
+
+		if (tool === "slice") {
+			if (event.button !== 0) return;
+			event.preventDefault();
+			editor.playing = false;
+			handleSlicePointerDown(event);
 			return;
 		}
 
@@ -3670,6 +4253,11 @@
 		};
 		updateMouseGuidePointer(event);
 
+		if (sliceDrag) {
+			updateSliceDrag(event);
+			return;
+		}
+
 		if (tileDrawing) {
 			const point = pixelFromEvent(event, true);
 			if (point) {
@@ -3710,6 +4298,7 @@
 			hoveringReference = referenceAtEvent(event) !== null;
 			hoveringRadialCenter = radialCenterAtEvent(event);
 			hoveringMirror = mirrorAtEvent(event)?.kind ?? null;
+			if (editor.tool === "slice") updateSliceHover(event);
 
 			const docPoint = documentPointFromEvent(event);
 			if (isSelectionTool(editor.tool) && isEditable() && docPoint) {
@@ -3844,6 +4433,11 @@
 	}
 
 	function handlePointerUp(event: PointerEvent): void {
+		if (sliceDrag) {
+			finishSliceDrag(event);
+			return;
+		}
+
 		if (tileDrawing) {
 			finishTileGesture();
 			releasePointer(event);
@@ -3963,10 +4557,12 @@
 			movingSelection ||
 			panning ||
 			transformActive ||
-			guideDrag
+			guideDrag ||
+			sliceDrag
 		) {
 			return;
 		}
+		if (editor.tool === "slice") sliceCursor = "cursor-crosshair";
 		setCursor(null);
 		hoveringMirror = null;
 		hoveringRadialCenter = false;
@@ -4009,6 +4605,7 @@
 		}
 
 		if (isSelectionTool(editor.toolForButton(0))) editor.clearSelection();
+		if (editor.tool === "slice") editor.selectSlice(null);
 	}
 
 	function handleStagePointerMove(event: PointerEvent): void {
@@ -4041,6 +4638,7 @@
 		hoveringReference = referenceAtEvent(event) !== null;
 		hoveringRadialCenter = radialCenterAtEvent(event);
 		hoveringMirror = mirrorAtEvent(event)?.kind ?? null;
+		if (editor.tool === "slice") updateSliceHover(event);
 	}
 
 	function handleStagePointerUp(event: PointerEvent): void {
@@ -4064,11 +4662,14 @@
 	}
 
 	function handleStagePointerLeave(): void {
-		if (draggingReference || draggingMirror || draggingRadialCenter || guideDrag) return;
+		if (draggingReference || draggingMirror || draggingRadialCenter || guideDrag || sliceDrag) {
+			return;
+		}
 		mouseGuidePoint = null;
 		hoveringReference = false;
 		hoveringMirror = null;
 		hoveringRadialCenter = false;
+		if (editor.tool === "slice") sliceCursor = "cursor-crosshair";
 		clearGuideHover();
 	}
 

@@ -17,6 +17,7 @@
 
 	let opacity = $state(100);
 	let zIndex = $state<string | number>("");
+	let userData = $state("");
 	let error = $state<string | null>(null);
 	let wasOpen = false;
 
@@ -36,6 +37,7 @@
 			opacity =
 				props?.opacity !== undefined ? Math.round(props.opacity * 100) : 100;
 			zIndex = props?.zIndex !== undefined ? props.zIndex : "";
+			userData = props?.userData ?? "";
 			error = null;
 		}
 		wasOpen = open;
@@ -71,6 +73,7 @@
 			target.frameIndex,
 			rawZIndex === "" ? null : Number(rawZIndex),
 		);
+		editor.setCelUserData(target.layerId, target.frameIndex, userData);
 		open = false;
 	}
 </script>
@@ -137,6 +140,20 @@
 						order.
 					</p>
 				{/if}
+			</div>
+
+			<div class="grid gap-1.5">
+				<Label for="cel-user-data">User data</Label>
+				<Input
+					id="cel-user-data"
+					bind:value={userData}
+					maxlength={500}
+					placeholder="Optional metadata"
+					autocomplete="off"
+				/>
+				<p class="text-[10px] text-muted-foreground">
+					Single-line metadata saved with this cel in project files.
+				</p>
 			</div>
 
 			{#if error}

@@ -13,6 +13,13 @@ import { normalizeLayerColor } from "./layer-color.js";
 import { normalizeGroupEffects } from "./group-effects.js";
 import { normalizeGuides } from "./rulers.js";
 import {
+	MAX_PROJECT_SLICES,
+	cloneSlice,
+	normalizeUserData,
+	parseStoredSlice,
+	validateSliceRect,
+} from "./slice.js";
+import {
 	MAX_REFERENCE_BYTES,
 	MAX_REFERENCE_COUNT,
 	MAX_TOTAL_REFERENCE_BYTES,
@@ -28,6 +35,7 @@ import type {
 	Layer,
 	PixelDoc,
 	ReferenceImage,
+	Slice,
 	TileDef,
 	TileHexOrientation,
 	TilemapCel,
@@ -45,7 +53,7 @@ export interface LoadedProject {
 
 const MAGIC = [0x50, 0x58, 0x53, 0x50]; // "PXSP"
 /** Only the current format is accepted; this app has no released legacy files. */
-const FORMAT_VERSION = 8;
+const FORMAT_VERSION = 9;
 const METHOD_RAW = 0;
 const METHOD_RLE = 1;
 const HEADER_SIZE = 4 + 1 + 1 + 2 + 2 + 1 + 2 + 2 + 4;
@@ -57,10 +65,11 @@ const MAX_PROJECT_FILE_BYTES = 512 * 1024 * 1024;
 
 interface ProjectMeta {
 	name: string;
+	userData?: string;
 	palette: string[];
 	activeFrame: number;
 	activeLayerId: string;
-	frames?: { duration?: number; tag?: string }[];
+	frames?: { duration?: number; tag?: string; userData?: string }[];
 	animationMode?: "forward" | "backward" | "ping-pong";
 	animationLoop?: boolean;
 	/** Color workflow; missing means RGBA. */
@@ -75,6 +84,7 @@ interface ProjectMeta {
 		locked: boolean;
 		opacity: number;
 		color?: string;
+		userData?: string;
 		isGroup?: boolean;
 		parentId?: string;
 		blendMode?: string;
@@ -91,7 +101,15 @@ interface ProjectMeta {
 		tileHexOrientation?: TileHexOrientation;
 	}[];
 	/** Per-cel properties, keyed by frame index (frame ids are regenerated). */
-	celProps?: { layerId: string; frame: number; opacity?: number; zIndex?: number }[];
+	celProps?: {
+		layerId: string;
+		frame: number;
+		opacity?: number;
+		zIndex?: number;
+		userData?: string;
+	}[];
+	/** Rectangular slice metadata regions. */
+	slices?: Slice[];
 	/** Linked cel pairs, by frame index. */
 	celLinks?: { layerId: string; a: number; b: number }[];
 }
@@ -289,12 +307,14 @@ export function serializeProject(
 
 	const meta: ProjectMeta = {
 		name,
+		...(doc.userData ? { userData: doc.userData } : {}),
 		palette,
 		activeFrame,
 		activeLayerId,
 		frames: doc.frames.map((frame) => ({
 			...(frame.duration !== undefined ? { duration: frame.duration } : {}),
 			...(frame.tag ? { tag: frame.tag } : {}),
+			...(frame.userData ? { userData: frame.userData } : {}),
 		})),
 		animationMode: normalizeAnimationMode(doc.animationMode),
 		animationLoop: doc.animationLoop !== false,
@@ -336,6 +356,7 @@ export function serializeProject(
 			locked: layer.locked,
 			opacity: layer.opacity,
 			...(layer.color ? { color: layer.color } : {}),
+			...(layer.userData ? { userData: layer.userData } : {}),
 			...(layer.isGroup ? { isGroup: true } : {}),
 			...(layer.parentId ? { parentId: layer.parentId } : {}),
 			...(layer.blendMode && layer.blendMode !== "normal"
@@ -389,6 +410,9 @@ export function serializeProject(
 		}
 	}
 	if (celLinks.length > 0) meta.celLinks = celLinks;
+	if (doc.slices?.length) {
+		meta.slices = doc.slices.map((slice) => cloneSlice(slice));
+	}
 	const metaBytes = new TextEncoder().encode(JSON.stringify(meta));
 
 	const cels: EncodedCel[] = [];
@@ -681,6 +705,7 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 		usedLayerIds.add(id);
 
 		const color = normalizeLayerColor(rawLayer.color);
+		const userData = normalizeUserData(rawLayer.userData);
 		const blendMode = normalizeBlendMode(rawLayer.blendMode);
 		const effects = isGroup ? normalizeGroupEffects(rawLayer.effects) : [];
 		// A parent must already be parsed (parents precede children), which also
@@ -701,6 +726,7 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 			opacity: clamp(Number(rawLayer.opacity ?? 1), 0, 1),
 			cels,
 			...(color ? { color } : {}),
+			...(userData ? { userData } : {}),
 			...(isGroup ? { isGroup: true } : {}),
 			...(parentId ? { parentId } : {}),
 			...(blendMode !== "normal" ? { blendMode } : {}),
@@ -997,6 +1023,8 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 				const tag = raw.tag.trim().slice(0, 40);
 				if (tag) frame.tag = tag;
 			}
+			const userData = normalizeUserData(raw.userData);
+			if (userData) frame.userData = userData;
 		}
 		return frame;
 	});
@@ -1011,7 +1039,9 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 	// ids are regenerated on load, so links store indices in the file).
 	const layerById = new Map(layers.map((layer) => [layer.id, layer]));
 
-	let celProps: Record<string, { opacity?: number; zIndex?: number }> | undefined;
+	let celProps:
+		| Record<string, { opacity?: number; zIndex?: number; userData?: string }>
+		| undefined;
 	if (Array.isArray(meta.celProps)) {
 		celProps = {};
 		for (const raw of meta.celProps) {
@@ -1019,7 +1049,7 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 			const layer = layerById.get(String(raw.layerId));
 			const frame = frames[Number(raw.frame)];
 			if (!layer || !frame || isGroupLayer(layer)) continue;
-			const entry: { opacity?: number; zIndex?: number } = {};
+			const entry: { opacity?: number; zIndex?: number; userData?: string } = {};
 			if (Number.isFinite(Number(raw.opacity))) {
 				const opacity = clamp(Number(raw.opacity), 0, 1);
 				if (opacity < 1) entry.opacity = opacity;
@@ -1027,12 +1057,34 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 			if (Number.isFinite(Number(raw.zIndex)) && Number(raw.zIndex) !== 0) {
 				entry.zIndex = Math.round(Number(raw.zIndex));
 			}
-			if (entry.opacity !== undefined || entry.zIndex !== undefined) {
+			const userData = normalizeUserData(raw.userData);
+			if (userData) entry.userData = userData;
+			if (
+				entry.opacity !== undefined ||
+				entry.zIndex !== undefined ||
+				entry.userData !== undefined
+			) {
 				celProps[celKey(layer.id, frame.id)] = entry;
 			}
 		}
 		if (Object.keys(celProps).length === 0) celProps = undefined;
 	}
+
+	const rawSlices = Array.isArray(meta.slices) ? meta.slices : [];
+	if (rawSlices.length > MAX_PROJECT_SLICES) return null;
+	const slices: Slice[] = [];
+	const usedSliceIds = new Set<string>();
+	for (const rawSlice of rawSlices) {
+		const slice = parseStoredSlice(rawSlice, width, height);
+		if (!slice) continue;
+		let id = slice.id || uid("slice");
+		if (usedSliceIds.has(id)) id = uid("slice");
+		slice.id = id;
+		if (validateSliceRect(slices, slice, width, height) !== null) continue;
+		usedSliceIds.add(id);
+		slices.push(slice);
+	}
+	const projectUserData = normalizeUserData(meta.userData);
 
 	// Re-share linked cel buffers so write-through editing survives a load.
 	// Links are stored as adjacent frame-index pairs and re-applied in frame
@@ -1080,6 +1132,8 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 			...(guides.length ? { guides } : {}),
 			...(celProps ? { celProps } : {}),
 			...(tilesets.length ? { tilesets } : {}),
+			...(slices.length ? { slices } : {}),
+			...(projectUserData ? { userData: projectUserData } : {}),
 		},
 		palette: normalizePalette(meta.palette),
 		activeFrame,

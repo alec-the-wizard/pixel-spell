@@ -137,6 +137,13 @@ export const TOOLS: ToolDef[] = [
 		enabledByDefault: false,
 	},
 	{
+		id: "slice",
+		label: "Slice",
+		description: "Create, move, and resize rectangular slices",
+		shortcut: "",
+		enabledByDefault: false,
+	},
+	{
 		id: "tile-pencil",
 		label: "Tile pencil",
 		description: "Paint the selected tile into the active tilemap layer",

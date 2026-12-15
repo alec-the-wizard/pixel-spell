@@ -23,7 +23,8 @@ export type ToolId =
 	| "shading"
 	| "tile-pencil"
 	| "tile-eraser"
-	| "tile-picker";
+	| "tile-picker"
+	| "slice";
 
 /** Raster shapes available to the shape and shape-selection tools. */
 export type ShapeKind = "rectangle" | "ellipse" | "star" | "heart";
@@ -79,6 +80,40 @@ export interface Frame {
 	duration?: number;
 	/** Optional tag. Contiguous frames with the same tag form a tag range. */
 	tag?: string;
+	/** Optional single-line user metadata. */
+	userData?: string;
+}
+
+/** Nine-slice insets, measured in pixels from each slice edge. */
+export interface SliceNineSlice {
+	left: number;
+	top: number;
+	right: number;
+	bottom: number;
+}
+
+/** Slice pivot, measured in pixels from the slice's top-left corner. */
+export interface SlicePivot {
+	x: number;
+	y: number;
+}
+
+/**
+ * A rectangular metadata region on the canvas. Slices are independent of
+ * layers and frames and may never share pixels with one another.
+ */
+export interface Slice {
+	id: string;
+	name: string;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+	/** Optional `#rrggbb` preview tint. */
+	color?: string;
+	nineSlice?: SliceNineSlice;
+	pivot?: SlicePivot;
+	userData?: string;
 }
 
 /** Non-destructive effects that can be attached to a group node. */
@@ -226,6 +261,8 @@ export interface Layer {
 	cels: Uint32Array[];
 	/** Optional timeline identity tint, stored as a normalized `#rrggbb` hex. */
 	color?: string;
+	/** Optional single-line user metadata. */
+	userData?: string;
 	/** True when this node is a group container rather than a paint layer. */
 	isGroup?: boolean;
 	/** Parent group id; missing means a top-level node. */
@@ -264,6 +301,8 @@ export interface CelProps {
 	opacity?: number;
 	/** Stacking order within a frame; higher composites later (on top). */
 	zIndex?: number;
+	/** Optional single-line user metadata. */
+	userData?: string;
 }
 
 /**
@@ -323,6 +362,10 @@ export interface PixelDoc {
 	celProps?: Record<string, CelProps>;
 	/** Project tilesets. Tilemap layers reference one by id. */
 	tilesets?: Tileset[];
+	/** Rectangular metadata regions on the canvas. */
+	slices?: Slice[];
+	/** Optional single-line project user metadata. */
+	userData?: string;
 }
 
 export interface ProjectTab {

@@ -235,9 +235,16 @@ const ACTION_COMMANDS: CommandDef[] = [
 		id: "edit.delete-selection",
 		label: "Delete selection",
 		group: "Edit",
+		keywords: "delete slice clear remove",
 		defaultKeys: ["delete"],
-		enabled: () => editor.canDeleteSelection,
-		run: () => editor.deleteSelection(),
+		enabled: () => editor.canDeleteSelection || editor.canDeleteSlice,
+		run: () => {
+			if (editor.tool === "slice" && editor.activeSlice) {
+				editor.deleteActiveSlice();
+				return;
+			}
+			editor.deleteSelection();
+		},
 	},
 	{
 		id: "edit.deselect",
@@ -248,7 +255,17 @@ const ACTION_COMMANDS: CommandDef[] = [
 			editor.playing = false;
 			editor.clearSelection();
 			editor.clearReferenceSelection();
+			if (editor.tool === "slice") editor.selectSlice(null);
 		},
+	},
+	{
+		id: "slice.properties",
+		label: "Slice properties…",
+		group: "Edit",
+		keywords: "slice bounds pivot 9-slice user data",
+		defaultKeys: ["enter"],
+		enabled: () => editor.tool === "slice" && !!editor.activeSlice,
+		run: () => (editor.slicePropertiesOpen = true),
 	},
 	{
 		id: "edit.clear-layer",

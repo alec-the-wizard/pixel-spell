@@ -57,6 +57,20 @@ import {
 } from "./grid.js";
 import { normalizeLayerColor } from "./layer-color.js";
 import {
+	MAX_SLICE_NAME,
+	clampNineSlice,
+	clampPivot,
+	normalizeSliceColor,
+	normalizeUserData,
+	nextSliceName,
+	offsetSlicesForCanvas,
+	scaleSlicesForCanvas,
+	sliceAtPoint as findSliceAtPoint,
+	validateNineSlice,
+	validatePivot,
+	validateSliceRect,
+} from "./slice.js";
+import {
 	MAX_GUIDES,
 	guideLimit,
 	isGuidePositionInBounds,
@@ -162,6 +176,9 @@ import type {
 	ReferenceImage,
 	ShadingMode,
 	ShapeKind,
+	Slice,
+	SliceNineSlice,
+	SlicePivot,
 	TileDef,
 	TileHexOrientation,
 	TilemapCel,
@@ -354,6 +371,19 @@ interface CelPatch {
 	pixels: Uint32Array;
 }
 
+/** Partial update applied to one slice by the canvas, options, or dialog. */
+export interface SlicePatch {
+	name?: string;
+	x?: number;
+	y?: number;
+	width?: number;
+	height?: number;
+	color?: string | null;
+	nineSlice?: SliceNineSlice | null;
+	pivot?: SlicePivot | null;
+	userData?: string | null;
+}
+
 /** Common metadata for one undoable action, used by the history dialog. */
 interface HistoryMeta {
 	id: string;
@@ -392,6 +422,7 @@ interface ProjectSnapshot {
 	activeLayerId: string;
 	activeFrame: number;
 	activeReferenceId: string | null;
+	activeSliceId: string | null;
 	layerSelection: string[];
 	layerAnchorId: string | null;
 	frameSelection: string[];
@@ -414,6 +445,7 @@ interface FrameClipboard {
 	frames: {
 		duration?: number;
 		tag?: string;
+		userData?: string;
 		cels: Map<string, Uint32Array>;
 		tilemaps: Map<string, TilemapCel>;
 	}[];
@@ -460,6 +492,10 @@ export class EditorState {
 	frameSelection = $state<string[]>([this.doc.frames[0]!.id]);
 	/** Selected image on the project-level reference board. */
 	activeReferenceId = $state<string | null>(null);
+	/** Selected slice while the Slice tool is active. */
+	activeSliceId = $state<string | null>(null);
+	/** Slice properties dialog visibility. */
+	slicePropertiesOpen = $state(false);
 
 	tool = $state<ToolId>("pencil");
 	/**
@@ -700,6 +736,7 @@ export class EditorState {
 			activeLayerId: this.activeLayerId,
 			activeFrame: this.activeFrame,
 			activeReferenceId: null,
+			activeSliceId: null,
 			layerSelection: this.layerSelection,
 			layerAnchorId: this.#layerAnchorId,
 			frameSelection: this.frameSelection,
@@ -740,6 +777,25 @@ export class EditorState {
 				(reference) => reference.id === this.activeReferenceId,
 			) ?? null
 		);
+	}
+
+	get activeSlice(): Slice | null {
+		return (
+			this.doc.slices?.find((slice) => slice.id === this.activeSliceId) ??
+			null
+		);
+	}
+
+	get slices(): Slice[] {
+		return this.doc.slices ?? [];
+	}
+
+	get canDeleteSlice(): boolean {
+		return this.tool === "slice" && this.activeSlice !== null;
+	}
+
+	sliceAtPoint(x: number, y: number): Slice | null {
+		return findSliceAtPoint(this.doc.slices, x, y);
 	}
 
 	/** The active layer when it is a tilemap layer, otherwise null. */
@@ -1418,6 +1474,7 @@ export class EditorState {
 			this.leftTool = tool;
 			this.activeToolSlot = "left";
 		}
+		this.#syncActiveSlice();
 	}
 
 	/** Assigns a tool to the left mouse button and shows its options. */
@@ -1425,6 +1482,7 @@ export class EditorState {
 		this.tool = tool;
 		this.leftTool = tool;
 		this.activeToolSlot = "left";
+		this.#syncActiveSlice();
 	}
 
 	/** Assigns a tool to the right mouse button and shows its options. */
@@ -1432,6 +1490,12 @@ export class EditorState {
 		this.tool = tool;
 		this.rightTool = tool;
 		this.activeToolSlot = "right";
+		this.#syncActiveSlice();
+	}
+
+	/** Slice selection only exists while the Slice tool is active. */
+	#syncActiveSlice(): void {
+		if (this.tool !== "slice") this.activeSliceId = null;
 	}
 
 	/** The tool that runs for a pointer button in the current mode. */
@@ -1475,6 +1539,7 @@ export class EditorState {
 		} else {
 			this.tool = tool;
 		}
+		this.#syncActiveSlice();
 		return true;
 	}
 
@@ -1509,6 +1574,7 @@ export class EditorState {
 		} else if (temporary && this.tool === temporary) {
 			this.tool = restore.tool;
 		}
+		this.#syncActiveSlice();
 	}
 
 	/** Shows the tool options for the other mouse slot. */
@@ -1516,6 +1582,7 @@ export class EditorState {
 		if (!this.doubleToolEnabled) return;
 		this.activeToolSlot = this.activeToolSlot === "left" ? "right" : "left";
 		this.tool = this.activeToolSlot === "left" ? this.leftTool : this.rightTool;
+		this.#syncActiveSlice();
 	}
 
 	toggleDoubleToolMode(): void {
@@ -1545,6 +1612,7 @@ export class EditorState {
 			this.tool =
 				this.activeToolSlot === "right" ? this.rightTool : this.leftTool;
 		}
+		this.#syncActiveSlice();
 	}
 
 	/** Whether the tool has a pixel-perfect option and it is enabled. */
@@ -3110,6 +3178,12 @@ export class EditorState {
 		) {
 			this.activeReferenceId = null;
 		}
+		if (
+			this.activeSliceId &&
+			!this.doc.slices?.some((slice) => slice.id === this.activeSliceId)
+		) {
+			this.activeSliceId = null;
+		}
 		this.activeFrame = clamp(this.activeFrame, 0, this.doc.frames.length - 1);
 		this.#restoreFrameSelection(this.frameSelection, this.#frameAnchorId);
 		this.#resetTilesetWorkspace();
@@ -3224,6 +3298,7 @@ export class EditorState {
 			state.redoBytes = this.#redoBytes;
 			state.selection = this.selection;
 			state.activeReferenceId = this.activeReferenceId;
+			state.activeSliceId = this.activeSliceId;
 			state.activeTilesetId = this.activeTilesetId;
 			state.tileSelection = this.tileSelection;
 		}
@@ -3251,6 +3326,12 @@ export class EditorState {
 		// A duplicate view can outlive frames that were deleted in another view.
 		this.activeFrame = clamp(snapshot.activeFrame, 0, this.doc.frames.length - 1);
 		this.activeReferenceId = snapshot.activeReferenceId;
+		this.activeSliceId =
+			this.tool === "slice" &&
+			snapshot.activeSliceId &&
+			this.doc.slices?.some((slice) => slice.id === snapshot.activeSliceId)
+				? snapshot.activeSliceId
+				: null;
 		this.activeTilesetId = snapshot.activeTilesetId;
 		this.tileSelection = [...snapshot.tileSelection];
 		this.#resetTilesetWorkspace();
@@ -3408,6 +3489,7 @@ export class EditorState {
 			activeLayerId: sourceState.activeLayerId,
 			activeFrame: sourceState.activeFrame,
 			activeReferenceId: sourceState.activeReferenceId,
+			activeSliceId: sourceState.activeSliceId,
 			layerSelection: [...sourceState.layerSelection],
 			layerAnchorId: sourceState.layerAnchorId,
 			frameSelection: [...sourceState.frameSelection],
@@ -3521,6 +3603,7 @@ export class EditorState {
 			activeLayerId: doc.layers[0].id,
 			activeFrame: 0,
 			activeReferenceId: null,
+			activeSliceId: null,
 			layerSelection: [doc.layers[0].id],
 			layerAnchorId: doc.layers[0].id,
 			frameSelection: [doc.frames[0]!.id],
@@ -3559,6 +3642,7 @@ export class EditorState {
 			activeLayerId,
 			activeFrame,
 			activeReferenceId: null,
+			activeSliceId: null,
 			layerSelection: [activeLayerId],
 			layerAnchorId: activeLayerId,
 			frameSelection: [doc.frames[activeFrame]!.id],
@@ -3627,6 +3711,7 @@ export class EditorState {
 			activeLayerId: doc.layers[0]!.id,
 			activeFrame: 0,
 			activeReferenceId: null,
+			activeSliceId: null,
 			layerSelection: [doc.layers[0]!.id],
 			layerAnchorId: doc.layers[0]!.id,
 			frameSelection: [doc.frames[0]!.id],
@@ -3904,6 +3989,268 @@ export class EditorState {
 		const reference = this.doc.references.find((item) => item.id === id);
 		if (!reference) return;
 		reference.locked = !reference.locked;
+		this.dirty = true;
+		this.modified = true;
+	}
+
+	/** Selects a slice while the Slice tool is active, or clears the selection. */
+	selectSlice(id: string | null): void {
+		if (id === null) {
+			this.activeSliceId = null;
+			return;
+		}
+		this.activeSliceId = this.doc.slices?.some((slice) => slice.id === id)
+			? id
+			: null;
+	}
+
+	/** Creates a disjoint slice inside the canvas and selects it. */
+	addSlice(
+		rect: { x: number; y: number; width: number; height: number },
+		options: {
+			name?: string;
+			color?: string | null;
+			userData?: string | null;
+		} = {},
+	): Slice | null {
+		const candidate = {
+			x: Math.round(rect.x),
+			y: Math.round(rect.y),
+			width: Math.round(rect.width),
+			height: Math.round(rect.height),
+		};
+		const slices = this.doc.slices ?? [];
+		if (
+			validateSliceRect(
+				slices,
+				candidate,
+				this.doc.width,
+				this.doc.height,
+			) !== null
+		) {
+			return null;
+		}
+		const requestedName = options.name?.trim().slice(0, MAX_SLICE_NAME);
+		const color = options.color ? normalizeSliceColor(options.color) : undefined;
+		const userData = options.userData
+			? normalizeUserData(options.userData)
+			: undefined;
+		this.pushHistory("Create slice");
+		const slice: Slice = {
+			id: uid("slice"),
+			name: requestedName || nextSliceName(slices),
+			...candidate,
+			...(color ? { color } : {}),
+			...(userData ? { userData } : {}),
+		};
+		if (!this.doc.slices) this.doc.slices = [];
+		this.doc.slices.push(slice);
+		this.activeSliceId = slice.id;
+		return slice;
+	}
+
+	/**
+	 * Updates a slice's properties. Returns an error message when validation
+	 * fails, or null on success. Changes are undoable in one entry.
+	 */
+	updateSlice(
+		id: string,
+		patch: SlicePatch,
+		label = "Edit slice",
+	): string | null {
+		const slices = this.doc.slices;
+		const index = slices?.findIndex((slice) => slice.id === id) ?? -1;
+		const current = slices && index >= 0 ? slices[index]! : null;
+		if (!slices || !current) return "Slice not found.";
+
+		const nextX = patch.x ?? current.x;
+		const nextY = patch.y ?? current.y;
+		const nextWidth = patch.width ?? current.width;
+		const nextHeight = patch.height ?? current.height;
+		if (
+			![nextX, nextY, nextWidth, nextHeight].every((value) =>
+				Number.isFinite(value),
+			)
+		) {
+			return "Slice bounds must be whole pixel values.";
+		}
+		const rect = {
+			x: Math.round(nextX),
+			y: Math.round(nextY),
+			width: Math.round(nextWidth),
+			height: Math.round(nextHeight),
+		};
+		const geometryError = validateSliceRect(
+			slices,
+			rect,
+			this.doc.width,
+			this.doc.height,
+			id,
+		);
+		if (geometryError) return geometryError;
+
+		let name = current.name;
+		if (patch.name !== undefined) {
+			const trimmed = patch.name.trim().slice(0, MAX_SLICE_NAME);
+			if (!trimmed) return "Slice name cannot be empty.";
+			name = trimmed;
+		}
+
+		let color = current.color;
+		if (patch.color !== undefined) {
+			if (patch.color === null) color = undefined;
+			else {
+				const normalized = normalizeSliceColor(patch.color);
+				if (!normalized) return "Color must be a #rrggbb hex value.";
+				color = normalized;
+			}
+		}
+
+		let nineSlice = current.nineSlice
+			? { ...current.nineSlice }
+			: undefined;
+		if (patch.nineSlice !== undefined) {
+			if (patch.nineSlice === null) nineSlice = undefined;
+			else {
+				const error = validateNineSlice(
+					patch.nineSlice,
+					rect.width,
+					rect.height,
+				);
+				if (error) return error;
+				nineSlice = { ...patch.nineSlice };
+			}
+		} else if (
+			nineSlice &&
+			(rect.width !== current.width || rect.height !== current.height)
+		) {
+			nineSlice = clampNineSlice(nineSlice, rect.width, rect.height);
+		}
+
+		let pivot = current.pivot ? { ...current.pivot } : undefined;
+		if (patch.pivot !== undefined) {
+			if (patch.pivot === null) pivot = undefined;
+			else {
+				const error = validatePivot(patch.pivot, rect.width, rect.height);
+				if (error) return error;
+				pivot = { ...patch.pivot };
+			}
+		} else if (
+			pivot &&
+			(rect.width !== current.width || rect.height !== current.height)
+		) {
+			pivot = clampPivot(pivot, rect.width, rect.height);
+		}
+
+		let userData = current.userData;
+		if (patch.userData !== undefined) {
+			userData =
+				patch.userData === null
+					? undefined
+					: normalizeUserData(patch.userData);
+		}
+
+		const next: Slice = {
+			id: current.id,
+			name,
+			...rect,
+			...(color ? { color } : {}),
+			...(nineSlice ? { nineSlice } : {}),
+			...(pivot ? { pivot } : {}),
+			...(userData ? { userData } : {}),
+		};
+		const unchanged =
+			current.name === next.name &&
+			current.x === next.x &&
+			current.y === next.y &&
+			current.width === next.width &&
+			current.height === next.height &&
+			(current.color ?? null) === (next.color ?? null) &&
+			JSON.stringify(current.nineSlice ?? null) ===
+				JSON.stringify(next.nineSlice ?? null) &&
+			JSON.stringify(current.pivot ?? null) ===
+				JSON.stringify(next.pivot ?? null) &&
+			(current.userData ?? null) === (next.userData ?? null);
+		if (unchanged) return null;
+
+		this.pushHistory(label);
+		slices[index] = next;
+		return null;
+	}
+
+	deleteSlice(id: string): boolean {
+		const slices = this.doc.slices;
+		const index = slices?.findIndex((slice) => slice.id === id) ?? -1;
+		if (!slices || index < 0) {
+			if (this.activeSliceId === id) this.activeSliceId = null;
+			return false;
+		}
+		this.pushHistory("Delete slice");
+		slices.splice(index, 1);
+		if (this.activeSliceId === id) this.activeSliceId = null;
+		return true;
+	}
+
+	deleteActiveSlice(): boolean {
+		if (!this.activeSliceId) return false;
+		return this.deleteSlice(this.activeSliceId);
+	}
+
+	setProjectUserData(value: string): void {
+		const next = normalizeUserData(value);
+		if ((this.doc.userData ?? undefined) === next) return;
+		if (next) this.doc.userData = next;
+		else delete this.doc.userData;
+		this.dirty = true;
+		this.modified = true;
+	}
+
+	setLayerUserData(layerId: string, value: string): void {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		if (!layer) return;
+		const next = normalizeUserData(value);
+		if ((layer.userData ?? undefined) === next) return;
+		if (next) layer.userData = next;
+		else delete layer.userData;
+		this.dirty = true;
+		this.modified = true;
+	}
+
+	setFrameUserData(value: string): void {
+		const indices = this.selectedFrameIndices;
+		if (indices.length === 0) return;
+		const next = normalizeUserData(value);
+		if (
+			indices.every(
+				(index) => (this.doc.frames[index]!.userData ?? undefined) === next,
+			)
+		) {
+			return;
+		}
+		this.pushHistory("Frame user data");
+		for (const index of indices) {
+			const frame = this.doc.frames[index]!;
+			if (next) frame.userData = next;
+			else delete frame.userData;
+		}
+	}
+
+	setCelUserData(
+		layerId: string,
+		frameIndex: number,
+		value: string,
+	): void {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		const frame = this.doc.frames[frameIndex];
+		if (!layer || isGroupLayer(layer) || !frame) return;
+		const next = normalizeUserData(value);
+		const key = celKey(layerId, frame.id);
+		const entry = this.doc.celProps?.[key];
+		if ((entry?.userData ?? undefined) === next) return;
+		const celProps = this.doc.celProps ?? (this.doc.celProps = {});
+		if (next) (celProps[key] ?? (celProps[key] = {})).userData = next;
+		else if (celProps[key]) delete celProps[key]!.userData;
+		this.#pruneCelPropsEntry(celProps, key);
 		this.dirty = true;
 		this.modified = true;
 	}
@@ -4446,10 +4793,7 @@ export class EditorState {
 			(celProps[key] ?? (celProps[key] = {})).opacity = normalized;
 		}
 
-		const current = celProps[key];
-		if (current && current.opacity === undefined && current.zIndex === undefined) {
-			delete celProps[key];
-		}
+		this.#pruneCelPropsEntry(celProps, key);
 		this.dirty = true;
 		this.modified = true;
 		this.revision++;
@@ -4483,14 +4827,26 @@ export class EditorState {
 			(celProps[key] ?? (celProps[key] = {})).zIndex = normalized;
 		}
 
-		const current = celProps[key];
-		if (current && current.opacity === undefined && current.zIndex === undefined) {
-			delete celProps[key];
-		}
+		this.#pruneCelPropsEntry(celProps, key);
 		this.dirty = true;
 		this.modified = true;
 		this.revision++;
 		this.layerAppearanceRevision++;
+	}
+
+	#pruneCelPropsEntry(
+		celProps: Record<string, CelProps>,
+		key: string,
+	): void {
+		const current = celProps[key];
+		if (
+			current &&
+			current.opacity === undefined &&
+			current.zIndex === undefined &&
+			current.userData === undefined
+		) {
+			delete celProps[key];
+		}
 	}
 
 	/** Drops cel metadata for removed layers and/or frames. */
@@ -6099,7 +6455,16 @@ export class EditorState {
 		transform: (cel: Uint32Array) => Uint32Array,
 		label: string,
 		tilemapTransform?: (grid: TilemapCel, layer: Layer) => TilemapCel,
+		sliceTransform?: (
+			slices: readonly Slice[],
+			oldWidth: number,
+			oldHeight: number,
+			newWidth: number,
+			newHeight: number,
+		) => Slice[],
 	): void {
+		const oldWidth = this.doc.width;
+		const oldHeight = this.doc.height;
 		this.pushHistory(label);
 		for (const layer of this.doc.layers) {
 			// Transform each distinct buffer once so linked cels stay linked.
@@ -6126,6 +6491,23 @@ export class EditorState {
 		}
 		this.doc.width = width;
 		this.doc.height = height;
+		if (sliceTransform && this.doc.slices?.length) {
+			const nextSlices = sliceTransform(
+				this.doc.slices,
+				oldWidth,
+				oldHeight,
+				width,
+				height,
+			);
+			if (nextSlices.length > 0) this.doc.slices = nextSlices;
+			else delete this.doc.slices;
+			if (
+				this.activeSliceId &&
+				!nextSlices.some((slice) => slice.id === this.activeSliceId)
+			) {
+				this.activeSliceId = null;
+			}
+		}
 		// Tilemap layers are rebuilt from their grids so the raster and indices
 		// stay consistent after the canvas size changes.
 		for (const layer of this.doc.layers) {
@@ -6174,6 +6556,8 @@ export class EditorState {
 					scaleY: nextHeight / oldHeight,
 				});
 			},
+			(slices, oldW, oldH, newW, newH) =>
+				scaleSlicesForCanvas(slices, oldW, oldH, newW, newH),
 		);
 		return true;
 	}
@@ -6236,6 +6620,8 @@ export class EditorState {
 					offsetY,
 				});
 			},
+			(slices, _oldW, _oldH, newW, newH) =>
+				offsetSlicesForCanvas(slices, offsetX, offsetY, newW, newH),
 		);
 		return true;
 	}
@@ -6305,6 +6691,8 @@ export class EditorState {
 					offsetY: -cropY,
 				});
 			},
+			(slices, _oldW, _oldH, newW, newH) =>
+				offsetSlicesForCanvas(slices, -cropX, -cropY, newW, newH),
 		);
 		return true;
 	}
@@ -6458,6 +6846,7 @@ export class EditorState {
 						? { duration: frame.duration }
 						: {}),
 					...(frame.tag ? { tag: frame.tag } : {}),
+					...(frame.userData ? { userData: frame.userData } : {}),
 					cels,
 					tilemaps,
 				};
@@ -6495,6 +6884,7 @@ export class EditorState {
 					? { duration: source.duration }
 					: {}),
 				...(source.tag ? { tag: source.tag } : {}),
+				...(source.userData ? { userData: source.userData } : {}),
 			};
 			pasted.push(frame);
 			this.doc.frames.splice(target, 0, frame);
@@ -6560,6 +6950,7 @@ export class EditorState {
 					? { duration: source.duration }
 					: {}),
 				...(source.tag ? { tag: source.tag } : {}),
+				...(source.userData ? { userData: source.userData } : {}),
 			};
 			duplicated.push(frame);
 			this.doc.frames.splice(target, 0, frame);

@@ -32,6 +32,7 @@
 	let { open = $bindable(false) } = $props();
 
 	let name = $state("");
+	let userData = $state("");
 	let opacity = $state(100);
 	let color = $state<string | null>(null);
 	let blendMode = $state<BlendMode>("normal");
@@ -54,6 +55,7 @@
 	$effect(() => {
 		if (open && !wasOpen) {
 			name = editor.activeLayer.name;
+			userData = editor.activeLayer.userData ?? "";
 			opacity = Math.round(editor.activeLayer.opacity * 100);
 			color = editor.activeLayer.color ?? null;
 			blendMode = editor.activeLayer.blendMode ?? "normal";
@@ -82,6 +84,7 @@
 		if (trimmed && trimmed !== active.name) {
 			editor.renameLayer(active.id, trimmed);
 		}
+		editor.setLayerUserData(active.id, userData);
 		if (opacity !== Math.round(active.opacity * 100)) {
 			editor.setLayerOpacity(active.id, opacity / 100);
 		}
@@ -133,6 +136,20 @@
 					maxlength={60}
 					autocomplete="off"
 				/>
+			</div>
+
+			<div class="grid gap-1.5">
+				<Label for="layer-user-data">User data</Label>
+				<Input
+					id="layer-user-data"
+					bind:value={userData}
+					maxlength={500}
+					placeholder="Optional metadata"
+					autocomplete="off"
+				/>
+				<p class="text-[10px] text-muted-foreground">
+					Single-line metadata saved with this layer in project files.
+				</p>
 			</div>
 
 			<div class="grid gap-1.5">

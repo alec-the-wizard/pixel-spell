@@ -1,6 +1,7 @@
 import { blendPixelPacked, normalizeBlendMode } from "./blend.js";
 import { packColor } from "./color.js";
 import { applyGroupEffectChain, cloneGroupEffects } from "./group-effects.js";
+import { cloneSlice } from "./slice.js";
 import {
 	cloneTilemapCel,
 	cloneTileset,
@@ -188,6 +189,7 @@ export function createDoc(
 		references: [],
 		guides: [],
 		tilesets: [],
+		slices: [],
 		animationMode: "forward",
 		animationLoop: true,
 		...(colorMode === "indexed" ? { colorMode } : {}),
@@ -246,6 +248,7 @@ export function cloneDoc(doc: PixelDoc): PixelDoc {
 		id: frame.id,
 		...(frame.duration !== undefined ? { duration: frame.duration } : {}),
 		...(frame.tag ? { tag: frame.tag } : {}),
+		...(frame.userData ? { userData: frame.userData } : {}),
 	}));
 
 	const layers = doc.layers.map((layer) => {
@@ -272,6 +275,7 @@ export function cloneDoc(doc: PixelDoc): PixelDoc {
 				return clone;
 			}),
 			...(layer.color ? { color: layer.color } : {}),
+			...(layer.userData ? { userData: layer.userData } : {}),
 			...(layer.isGroup ? { isGroup: true } : {}),
 			...(layer.parentId ? { parentId: layer.parentId } : {}),
 			...(layer.blendMode && layer.blendMode !== "normal"
@@ -337,6 +341,10 @@ export function cloneDoc(doc: PixelDoc): PixelDoc {
 		...(doc.tilesets?.length
 			? { tilesets: doc.tilesets.map((tileset) => cloneTileset(tileset)) }
 			: {}),
+		...(doc.slices?.length
+			? { slices: doc.slices.map((slice) => cloneSlice(slice)) }
+			: {}),
+		...(doc.userData ? { userData: doc.userData } : {}),
 	};
 }
 

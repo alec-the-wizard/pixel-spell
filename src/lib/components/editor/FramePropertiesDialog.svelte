@@ -10,6 +10,7 @@
 
 	let duration = $state<string | number>("");
 	let tag = $state("");
+	let userData = $state("");
 	let error = $state<string | null>(null);
 	let wasOpen = false;
 
@@ -29,6 +30,7 @@
 			duration =
 				frame?.duration !== undefined ? Math.round(frame.duration) : "";
 			tag = frame?.tag ?? "";
+			userData = frame?.userData ?? "";
 			error = null;
 		}
 		wasOpen = open;
@@ -56,6 +58,7 @@
 
 		editor.setFrameDuration(parsedDuration);
 		editor.setFrameTag(tag);
+		editor.setFrameUserData(userData);
 		open = false;
 	}
 </script>
@@ -103,6 +106,20 @@
 				/>
 				<p class="text-[10px] text-muted-foreground">
 					Contiguous frames with the same tag form a tag range above the timeline.
+				</p>
+			</div>
+
+			<div class="grid gap-1.5">
+				<Label for="frame-user-data">User data</Label>
+				<Input
+					id="frame-user-data"
+					bind:value={userData}
+					maxlength={500}
+					placeholder="Optional metadata"
+					autocomplete="off"
+				/>
+				<p class="text-[10px] text-muted-foreground">
+					Single-line metadata saved with the selected frame or frames.
 				</p>
 			</div>
 
