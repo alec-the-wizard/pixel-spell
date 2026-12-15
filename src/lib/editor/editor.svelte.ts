@@ -157,6 +157,7 @@ import type {
 	CelProps,
 	ColorMode,
 	ColorSlot,
+	CropRect,
 	EffectScope,
 	Frame,
 	GradientDither,
@@ -495,6 +496,8 @@ export class EditorState {
 	activeReferenceId = $state<string | null>(null);
 	/** Selected slice while the Slice tool is active. */
 	activeSliceId = $state<string | null>(null);
+	/** Rectangular crop area while the Crop tool is active. */
+	cropRect = $state<CropRect | null>(null);
 	/** Slice properties dialog visibility. */
 	slicePropertiesOpen = $state(false);
 
@@ -799,6 +802,75 @@ export class EditorState {
 
 	sliceAtPoint(x: number, y: number): Slice | null {
 		return findSliceAtPoint(this.doc.slices, x, y);
+	}
+
+	/** Replaces the crop area, clamping it to the current canvas. */
+	setCropRect(rect: CropRect | null): void {
+		if (!rect) {
+			this.cropRect = null;
+			return;
+		}
+		this.updateCropRect(rect);
+	}
+
+	/** Updates one or more crop bounds while keeping the rectangle on-canvas. */
+	updateCropRect(patch: Partial<CropRect>): void {
+		const docWidth = Math.max(1, this.doc.width);
+		const docHeight = Math.max(1, this.doc.height);
+		const base = this.cropRect ?? {
+			x: 0,
+			y: 0,
+			width: docWidth,
+			height: docHeight,
+		};
+		const hasX = patch.x !== undefined;
+		const hasY = patch.y !== undefined;
+		const hasWidth = patch.width !== undefined;
+		const hasHeight = patch.height !== undefined;
+
+		const whole = (value: number | undefined, fallback: number) =>
+			value !== undefined && Number.isFinite(value) ? Math.round(value) : fallback;
+
+		let x = whole(patch.x, base.x);
+		let y = whole(patch.y, base.y);
+		let width = whole(patch.width, base.width);
+		let height = whole(patch.height, base.height);
+
+		if (hasWidth && !hasX) {
+			x = Math.max(0, Math.min(docWidth - 1, x));
+			width = Math.max(1, Math.min(docWidth - x, width));
+		} else {
+			width = Math.max(1, Math.min(docWidth, width));
+			x = Math.max(0, Math.min(docWidth - width, x));
+		}
+		if (hasHeight && !hasY) {
+			y = Math.max(0, Math.min(docHeight - 1, y));
+			height = Math.max(1, Math.min(docHeight - y, height));
+		} else {
+			height = Math.max(1, Math.min(docHeight, height));
+			y = Math.max(0, Math.min(docHeight - height, y));
+		}
+
+		this.cropRect = { x, y, width, height };
+	}
+
+	clearCropSelection(): void {
+		this.cropRect = null;
+	}
+
+	/** Crops the canvas to the current crop area and clears the selection. */
+	applyCropSelection(): boolean {
+		const rect = this.cropRect;
+		if (!rect) return false;
+		const changed = this.cropCanvasTo(
+			rect.x,
+			rect.y,
+			rect.width,
+			rect.height,
+			"Crop canvas",
+		);
+		if (changed) this.cropRect = null;
+		return changed;
 	}
 
 	/** The active layer when it is a tilemap layer, otherwise null. */
@@ -1496,9 +1568,66 @@ export class EditorState {
 		this.#syncActiveSlice();
 	}
 
-	/** Slice selection only exists while the Slice tool is active. */
+	/** Slice selection and crop area only exist while their tool is active. */
 	#syncActiveSlice(): void {
 		if (this.tool !== "slice") this.activeSliceId = null;
+		if (this.tool !== "crop") this.cropRect = null;
+	}
+
+	/** Whether one tool has an action bound to the Enter key right now. */
+	toolHasEnterAction(tool: ToolId): boolean {
+		return (
+			(tool === "slice" && this.activeSlice !== null) ||
+			(tool === "crop" && this.cropRect !== null)
+		);
+	}
+
+	/** True when any active tool (or either slot in double tool mode) can act on Enter. */
+	get hasEnterAction(): boolean {
+		if (this.doubleToolEnabled) {
+			return (
+				this.toolHasEnterAction(this.leftTool) ||
+				this.toolHasEnterAction(this.rightTool)
+			);
+		}
+		return this.toolHasEnterAction(this.tool);
+	}
+
+	/**
+	 * In double tool mode, two different active tools may both have an Enter
+	 * action. Enter is intentionally ignored in that ambiguous case.
+	 */
+	get enterActionConflict(): boolean {
+		if (!this.doubleToolEnabled || this.leftTool === this.rightTool) return false;
+		return (
+			this.toolHasEnterAction(this.leftTool) &&
+			this.toolHasEnterAction(this.rightTool)
+		);
+	}
+
+	#runToolEnterAction(tool: ToolId): boolean {
+		if (tool === "slice" && this.activeSlice) {
+			this.slicePropertiesOpen = true;
+			return true;
+		}
+		if (tool === "crop" && this.cropRect) {
+			this.applyCropSelection();
+			return true;
+		}
+		return false;
+	}
+
+	/** Runs the active tool's Enter action, ignoring double-tool conflicts. */
+	runEnterAction(): boolean {
+		if (this.doubleToolEnabled) {
+			const left = this.toolHasEnterAction(this.leftTool);
+			const right = this.toolHasEnterAction(this.rightTool);
+			if (this.leftTool !== this.rightTool && left && right) return false;
+			if (left) return this.#runToolEnterAction(this.leftTool);
+			if (right) return this.#runToolEnterAction(this.rightTool);
+			return false;
+		}
+		return this.#runToolEnterAction(this.tool);
 	}
 
 	/** The tool that runs for a pointer button in the current mode. */
@@ -3196,6 +3325,7 @@ export class EditorState {
 		this.#resetTilesetWorkspace();
 		this.playing = false;
 		this.floating = null;
+		this.cropRect = null;
 		// The selection may no longer match the restored pixels.
 		this.selection = null;
 		this.selectionRevision++;
@@ -3349,6 +3479,7 @@ export class EditorState {
 		this.panY = snapshot.panY;
 		this.rotation = snapshot.rotation;
 		this.floating = null;
+		this.cropRect = null;
 		this.selection = snapshot.selection;
 		this.selectionRevision++;
 		this.name = tab.name;
@@ -6521,6 +6652,7 @@ export class EditorState {
 			if (isTilemapLayer(layer)) this.refreshTilemapLayer(layer.id);
 		}
 		// The old mask and floating content no longer match the document size.
+		this.cropRect = null;
 		this.selection = null;
 		this.selectionRevision++;
 		this.structureRevision++;

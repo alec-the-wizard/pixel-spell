@@ -144,6 +144,13 @@ export const TOOLS: ToolDef[] = [
 		enabledByDefault: false,
 	},
 	{
+		id: "crop",
+		label: "Crop",
+		description: "Drag a rectangle and crop the canvas to it",
+		shortcut: "",
+		enabledByDefault: false,
+	},
+	{
 		id: "tile-pencil",
 		label: "Tile pencil",
 		description: "Paint the selected tile into the active tilemap layer",

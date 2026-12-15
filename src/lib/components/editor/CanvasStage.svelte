@@ -300,6 +300,17 @@
 	let sliceCursor = $state("cursor-crosshair");
 	let sliceLastClick = { time: 0, id: "", x: 0, y: 0 };
 
+	type CropDragState =
+		| { mode: "create"; start: Point; current: Point }
+		| {
+				mode: "move" | "resize";
+				handle?: SliceHandle;
+				startPoint: Point;
+				origin: SliceRectState;
+		  };
+	let cropDrag = $state<CropDragState | null>(null);
+	let cropCursor = $state("cursor-crosshair");
+
 	let zoom = $derived(editor.effectiveZoom);
 	let canvasWidth = $derived(editor.doc.width * zoom);
 	let canvasHeight = $derived(editor.doc.height * zoom);
@@ -444,6 +455,7 @@
 			editor.tool !== "move" &&
 			editor.tool !== "text" &&
 			editor.tool !== "slice" &&
+			editor.tool !== "crop" &&
 			!isSelectionTool(editor.tool),
 	);
 
@@ -500,7 +512,9 @@
 																? "cursor-move"
 																: editor.tool === "slice"
 																	? sliceCursor
-																	: "cursor-crosshair",
+																	: editor.tool === "crop"
+																		? cropCursor
+																		: "cursor-crosshair",
 	);
 
 	let stageCursor = $derived(
@@ -532,7 +546,9 @@
 														? "cursor-move"
 														: editor.tool === "slice"
 															? sliceCursor
-															: "",
+															: editor.tool === "crop"
+																? cropCursor
+																: "",
 	);
 
 	$effect(() => {
@@ -837,6 +853,12 @@
 			}
 			if (editor.tool === "slice") sliceDrag;
 		}
+		if (editor.tool === "crop" && editor.cropRect) {
+			editor.cropRect.x;
+			editor.cropRect.y;
+			editor.cropRect.width;
+			editor.cropRect.height;
+		}
 
 		if (!overlayCanvas) return;
 		const id = requestAnimationFrame(() => {
@@ -1031,6 +1053,10 @@
 			sliceDrag = null;
 			sliceLastClick = { time: 0, id: "", x: 0, y: 0 };
 		}
+		if (tool !== "crop") {
+			cropDrag = null;
+			cropCursor = "cursor-crosshair";
+		}
 		sliceCursor = "cursor-crosshair";
 		if (!isSelectionTool(tool)) {
 			hoveredHandle = null;
@@ -1063,6 +1089,8 @@
 		sliceDrag = null;
 		sliceLastClick = { time: 0, id: "", x: 0, y: 0 };
 		sliceCursor = "cursor-crosshair";
+		cropDrag = null;
+		cropCursor = "cursor-crosshair";
 	});
 
 	$effect(() => {
@@ -1079,6 +1107,8 @@
 		stopSpray();
 		resetTransformState();
 		if (curvePhase !== "idle") resetCurveState(false);
+		cropDrag = null;
+		cropCursor = "cursor-crosshair";
 	});
 
 	/** Maps a pointer event into unrotated canvas-local screen pixels. */
@@ -3178,6 +3208,77 @@
 		}
 	}
 
+	function drawCropOverlay(
+		context: CanvasRenderingContext2D,
+		scaleX: number,
+		scaleY: number,
+		dpr: number,
+	): void {
+		if (editor.tool !== "crop") return;
+		const rect = editor.cropRect;
+		if (!rect || rect.width <= 0 || rect.height <= 0) return;
+		const rx = rect.x * scaleX;
+		const ry = rect.y * scaleY;
+		const rw = rect.width * scaleX;
+		const rh = rect.height * scaleY;
+
+		context.save();
+
+		// Dim everything outside the crop rectangle so the kept area stands out.
+		context.beginPath();
+		context.rect(0, 0, context.canvas.width, context.canvas.height);
+		context.rect(rx, ry, rw, rh);
+		context.fillStyle = "rgba(0, 0, 0, 0.38)";
+		context.fill("evenodd");
+
+		// Rule-of-thirds grid inside the crop rectangle.
+		const thirdX1 = rx + rw / 3;
+		const thirdX2 = rx + (rw * 2) / 3;
+		const thirdY1 = ry + rh / 3;
+		const thirdY2 = ry + (rh * 2) / 3;
+		context.beginPath();
+		context.moveTo(thirdX1, ry);
+		context.lineTo(thirdX1, ry + rh);
+		context.moveTo(thirdX2, ry);
+		context.lineTo(thirdX2, ry + rh);
+		context.moveTo(rx, thirdY1);
+		context.lineTo(rx + rw, thirdY1);
+		context.moveTo(rx, thirdY2);
+		context.lineTo(rx + rw, thirdY2);
+		context.setLineDash([]);
+		context.lineWidth = Math.max(2, dpr * 2);
+		context.strokeStyle = "rgba(0, 0, 0, 0.55)";
+		context.stroke();
+		context.lineWidth = Math.max(1, dpr);
+		context.strokeStyle = "rgba(255, 255, 255, 0.85)";
+		context.setLineDash([4 * dpr, 4 * dpr]);
+		context.stroke();
+		context.setLineDash([]);
+
+		// High-contrast border around the crop area.
+		context.lineWidth = Math.max(2, dpr * 2.5);
+		context.strokeStyle = "rgba(0, 0, 0, 0.72)";
+		context.strokeRect(rx, ry, rw, rh);
+		context.lineWidth = Math.max(1, dpr * 1.5);
+		context.strokeStyle = "#ffffff";
+		context.strokeRect(rx, ry, rw, rh);
+
+		// Eight resize handles matching the Slice tool geometry.
+		const half = 3.5 * dpr;
+		const size = half * 2;
+		for (const entry of sliceHandlePositions(rect)) {
+			const hx = entry.x * scaleX;
+			const hy = entry.y * scaleY;
+			context.fillStyle = "#ffffff";
+			context.fillRect(hx - half, hy - half, size, size);
+			context.lineWidth = Math.max(1, dpr);
+			context.strokeStyle = "rgba(0, 0, 0, 0.85)";
+			context.strokeRect(hx - half, hy - half, size, size);
+		}
+
+		context.restore();
+	}
+
 	function drawOverlay(
 		context: CanvasRenderingContext2D,
 		selection: Uint8Array | null,
@@ -3288,6 +3389,7 @@
 		}
 
 		drawSlicesOverlay(context, scaleX, scaleY, dpr, docWidth, docHeight);
+		drawCropOverlay(context, scaleX, scaleY, dpr);
 
 		if (lasso.length > 0) {
 			context.beginPath();
@@ -3919,6 +4021,173 @@
 		sliceCursor = hit ? "cursor-move" : "cursor-crosshair";
 	}
 
+	function cropHandleAtPoint(
+		rect: SliceRectState,
+		point: Point,
+	): SliceHandle | null {
+		const tolerance = 7 / Math.max(0.01, editor.effectiveZoom);
+		let best: SliceHandle | null = null;
+		let bestDistance = Number.POSITIVE_INFINITY;
+		for (const entry of sliceHandlePositions(rect)) {
+			const dx = Math.abs(point.x - entry.x);
+			const dy = Math.abs(point.y - entry.y);
+			if (dx > tolerance || dy > tolerance) continue;
+			const distance = dx * dx + dy * dy;
+			if (distance < bestDistance) {
+				bestDistance = distance;
+				best = entry.handle;
+			}
+		}
+		return best;
+	}
+
+	function cropPointInside(rect: SliceRectState, point: Point): boolean {
+		return (
+			point.x >= rect.x &&
+			point.y >= rect.y &&
+			point.x <= rect.x + rect.width &&
+			point.y <= rect.y + rect.height
+		);
+	}
+
+	function handleCropPointerDown(event: PointerEvent): void {
+		const docPoint = documentPointFromEvent(event);
+		const point = pixelFromEvent(event, true);
+		if (!docPoint || !point) return;
+		editor.playing = false;
+		const current = editor.cropRect;
+		if (current) {
+			const handle = cropHandleAtPoint(current, docPoint);
+			if (handle) {
+				cropDrag = {
+					mode: "resize",
+					handle,
+					startPoint: point,
+					origin: { ...current },
+				};
+				cropCursor = sliceHandleCursor(handle);
+				setCursor(point);
+				capturePointer(event);
+				return;
+			}
+			if (cropPointInside(current, docPoint)) {
+				cropDrag = {
+					mode: "move",
+					startPoint: point,
+					origin: { ...current },
+				};
+				cropCursor = "cursor-move";
+				setCursor(point);
+				capturePointer(event);
+				return;
+			}
+		}
+		editor.clearCropSelection();
+		cropDrag = { mode: "create", start: point, current: point };
+		cropCursor = "cursor-crosshair";
+		setCursor(point);
+		capturePointer(event);
+	}
+
+	function updateCropDrag(event: PointerEvent): void {
+		const drag = cropDrag;
+		if (!drag) return;
+		const point = pixelFromEvent(event, true);
+		if (!point) return;
+		setCursor(point);
+
+		if (drag.mode === "create") {
+			if (point.x !== drag.current.x || point.y !== drag.current.y) {
+				cropDrag = { ...drag, current: point };
+			}
+			if (point.x === drag.start.x && point.y === drag.start.y) {
+				editor.clearCropSelection();
+				return;
+			}
+			editor.setCropRect(sliceRectFromPoints(drag.start, point));
+			return;
+		}
+
+		const origin = drag.origin;
+		const docWidth = editor.doc.width;
+		const docHeight = editor.doc.height;
+		if (drag.mode === "move") {
+			const dx = point.x - drag.startPoint.x;
+			const dy = point.y - drag.startPoint.y;
+			editor.setCropRect({
+				x: Math.max(0, Math.min(docWidth - origin.width, origin.x + dx)),
+				y: Math.max(0, Math.min(docHeight - origin.height, origin.y + dy)),
+				width: origin.width,
+				height: origin.height,
+			});
+			return;
+		}
+
+		const handle = drag.handle;
+		if (!handle) return;
+		const dx = point.x - drag.startPoint.x;
+		const dy = point.y - drag.startPoint.y;
+		const left0 = origin.x;
+		const top0 = origin.y;
+		const right0 = origin.x + origin.width;
+		const bottom0 = origin.y + origin.height;
+		const west = handle === "nw" || handle === "w" || handle === "sw";
+		const east = handle === "ne" || handle === "e" || handle === "se";
+		const north = handle === "nw" || handle === "n" || handle === "ne";
+		const south = handle === "sw" || handle === "s" || handle === "se";
+		const left = west
+			? Math.max(0, Math.min(right0 - 1, left0 + dx))
+			: left0;
+		const right = east
+			? Math.max(left + 1, Math.min(docWidth, right0 + dx))
+			: right0;
+		const top = north
+			? Math.max(0, Math.min(bottom0 - 1, top0 + dy))
+			: top0;
+		const bottom = south
+			? Math.max(top + 1, Math.min(docHeight, bottom0 + dy))
+			: bottom0;
+		editor.setCropRect({
+			x: left,
+			y: top,
+			width: right - left,
+			height: bottom - top,
+		});
+	}
+
+	function finishCropDrag(event: PointerEvent): void {
+		const drag = cropDrag;
+		if (!drag) return;
+		cropDrag = null;
+		releasePointer(event);
+		const point = pixelFromEvent(event, true);
+		if (point) setCursor(point);
+		if (
+			drag.mode === "create" &&
+			drag.start.x === drag.current.x &&
+			drag.start.y === drag.current.y
+		) {
+			editor.clearCropSelection();
+		}
+	}
+
+	function updateCropHover(event: PointerEvent): void {
+		const rect = editor.cropRect;
+		const docPoint = documentPointFromEvent(event);
+		if (!docPoint || !rect) {
+			cropCursor = "cursor-crosshair";
+			return;
+		}
+		const handle = cropHandleAtPoint(rect, docPoint);
+		if (handle) {
+			cropCursor = sliceHandleCursor(handle);
+			return;
+		}
+		cropCursor = cropPointInside(rect, docPoint)
+			? "cursor-move"
+			: "cursor-crosshair";
+	}
+
 	function handlePointerDown(event: PointerEvent): void {
 		blurActiveInput();
 		const button: 0 | 2 = event.button === 2 ? 2 : 0;
@@ -4014,6 +4283,14 @@
 			event.preventDefault();
 			editor.playing = false;
 			handleSlicePointerDown(event);
+			return;
+		}
+
+		if (tool === "crop") {
+			if (event.button !== 0 && event.button !== 2) return;
+			event.preventDefault();
+			editor.playing = false;
+			handleCropPointerDown(event);
 			return;
 		}
 
@@ -4278,6 +4555,11 @@
 			return;
 		}
 
+		if (cropDrag) {
+			updateCropDrag(event);
+			return;
+		}
+
 		if (tileDrawing) {
 			const point = pixelFromEvent(event, true);
 			if (point) {
@@ -4319,6 +4601,7 @@
 			hoveringRadialCenter = radialCenterAtEvent(event);
 			hoveringMirror = mirrorAtEvent(event)?.kind ?? null;
 			if (editor.tool === "slice") updateSliceHover(event);
+			if (editor.tool === "crop") updateCropHover(event);
 
 			const docPoint = documentPointFromEvent(event);
 			if (isSelectionTool(editor.tool) && isEditable() && docPoint) {
@@ -4458,6 +4741,11 @@
 			return;
 		}
 
+		if (cropDrag) {
+			finishCropDrag(event);
+			return;
+		}
+
 		if (tileDrawing) {
 			finishTileGesture();
 			releasePointer(event);
@@ -4578,11 +4866,13 @@
 			panning ||
 			transformActive ||
 			guideDrag ||
-			sliceDrag
+			sliceDrag ||
+			cropDrag
 		) {
 			return;
 		}
 		if (editor.tool === "slice") sliceCursor = "cursor-crosshair";
+		if (editor.tool === "crop") cropCursor = "cursor-crosshair";
 		setCursor(null);
 		hoveringMirror = null;
 		hoveringRadialCenter = false;
@@ -4659,6 +4949,7 @@
 		hoveringRadialCenter = radialCenterAtEvent(event);
 		hoveringMirror = mirrorAtEvent(event)?.kind ?? null;
 		if (editor.tool === "slice") updateSliceHover(event);
+		if (editor.tool === "crop") updateCropHover(event);
 	}
 
 	function handleStagePointerUp(event: PointerEvent): void {
@@ -4682,7 +4973,14 @@
 	}
 
 	function handleStagePointerLeave(): void {
-		if (draggingReference || draggingMirror || draggingRadialCenter || guideDrag || sliceDrag) {
+		if (
+			draggingReference ||
+			draggingMirror ||
+			draggingRadialCenter ||
+			guideDrag ||
+			sliceDrag ||
+			cropDrag
+		) {
 			return;
 		}
 		mouseGuidePoint = null;
@@ -4690,6 +4988,7 @@
 		hoveringMirror = null;
 		hoveringRadialCenter = false;
 		if (editor.tool === "slice") sliceCursor = "cursor-crosshair";
+		if (editor.tool === "crop") cropCursor = "cursor-crosshair";
 		clearGuideHover();
 	}
 

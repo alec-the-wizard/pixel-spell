@@ -10,6 +10,7 @@
 	import { isTilesetTool } from "$lib/editor/tilemap.js";
 	import type { GradientDither } from "$lib/editor/types.js";
 	import BrushSettings from "./BrushSettings.svelte";
+	import CropOptions from "./CropOptions.svelte";
 	import DitherSettings from "./DitherSettings.svelte";
 	import MaskLibraryDialog from "./MaskLibraryDialog.svelte";
 	import OptionLabel from "./OptionLabel.svelte";
@@ -441,6 +442,8 @@
 				<TextOptions />
 			{:else if editor.tool === "slice"}
 				<SliceOptions />
+			{:else if editor.tool === "crop"}
+				<CropOptions />
 			{:else if isTilesetTool(editor.tool)}
 				<div class="space-y-2.5">
 					<div class="rounded-lg border border-dashed bg-muted/30 p-3">

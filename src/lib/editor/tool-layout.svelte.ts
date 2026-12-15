@@ -3,11 +3,44 @@ import { TOOLS, TOOL_BY_ID, type ToolDef } from "./tools.js";
 import type { ToolId } from "./types.js";
 
 export const TOOL_LAYOUT_STORAGE_KEY = "pixel-spell-tools";
+const TOOL_LAYOUT_VERSION_KEY = "pixel-spell-tools-version";
+const TOOL_LAYOUT_VERSION = 2;
 
 const TOOL_IDS = new Set<ToolId>(TOOLS.map((tool) => tool.id));
 
+/** Default order before opt-out tools were moved to the bottom (v2). */
+const LEGACY_DEFAULT_ORDER: ToolId[] = [
+	"pan",
+	"zoom",
+	"magic-wand",
+	"shape-select",
+	"lasso",
+	"select-color",
+	"move",
+	"pencil",
+	"spray",
+	"eraser",
+	"line",
+	"curve",
+	"shape",
+	"text",
+	"fill",
+	"gradient",
+	"eyedropper",
+	"blur",
+	"jumble",
+	"shading",
+	"slice",
+	"tile-pencil",
+	"tile-eraser",
+	"tile-picker",
+];
+
+/** Default strip/list order: enabled tools first, opt-out tools at the bottom. */
 function defaultOrder(): ToolId[] {
-	return TOOLS.map((tool) => tool.id);
+	const enabled = TOOLS.filter((tool) => tool.enabledByDefault !== false);
+	const disabled = TOOLS.filter((tool) => tool.enabledByDefault === false);
+	return [...enabled, ...disabled].map((tool) => tool.id);
 }
 
 function defaultEnabled(): Record<ToolId, boolean> {
@@ -59,12 +92,39 @@ function sanitizeEnabled(
 	return enabled;
 }
 
+function isLegacyDefaultOrder(value: unknown): boolean {
+	if (!Array.isArray(value)) return false;
+	if (!value.every((id) => typeof id === "string")) return false;
+	// Older stores may predate tools added since, so compare only the tools
+	// that were actually present at the time.
+	const expected = LEGACY_DEFAULT_ORDER.filter((id) => value.includes(id));
+	if (expected.length !== value.length) return false;
+	return value.every((id, index) => id === expected[index]);
+}
+
 function loadLayout(): { order: ToolId[]; enabled: Record<ToolId, boolean> } {
 	try {
 		const raw = localStorage.getItem(TOOL_LAYOUT_STORAGE_KEY);
 		if (!raw) return { order: defaultOrder(), enabled: defaultEnabled() };
 		const parsed = JSON.parse(raw) as { order?: unknown; enabled?: unknown };
-		const order = sanitizeOrder(parsed?.order);
+		let storedOrder = parsed?.order;
+		let version = 0;
+		try {
+			version = Number(localStorage.getItem(TOOL_LAYOUT_VERSION_KEY)) || 0;
+		} catch {
+			version = 0;
+		}
+		// Version 2 moved every disabled-by-default tool to the bottom of the
+		// default list. Preserve custom orders, but migrate the old plain default.
+		if (version < TOOL_LAYOUT_VERSION) {
+			if (isLegacyDefaultOrder(storedOrder)) storedOrder = defaultOrder();
+			try {
+				localStorage.setItem(TOOL_LAYOUT_VERSION_KEY, String(TOOL_LAYOUT_VERSION));
+			} catch {
+				// Storage can be unavailable in private browsing contexts.
+			}
+		}
+		const order = sanitizeOrder(storedOrder);
 		return { order, enabled: sanitizeEnabled(parsed?.enabled, order) };
 	} catch {
 		return { order: defaultOrder(), enabled: defaultEnabled() };
@@ -155,6 +215,7 @@ class ToolLayoutState {
 		this.enabled = defaultEnabled();
 		try {
 			localStorage.removeItem(TOOL_LAYOUT_STORAGE_KEY);
+			localStorage.removeItem(TOOL_LAYOUT_VERSION_KEY);
 		} catch {
 			// Storage can be unavailable in private browsing contexts.
 		}

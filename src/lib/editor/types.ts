@@ -24,7 +24,8 @@ export type ToolId =
 	| "tile-pencil"
 	| "tile-eraser"
 	| "tile-picker"
-	| "slice";
+	| "slice"
+	| "crop";
 
 /** Raster shapes available to the shape and shape-selection tools. */
 export type ShapeKind = "rectangle" | "ellipse" | "star" | "heart";
@@ -386,6 +387,14 @@ export interface ProjectTab {
 export interface Point {
 	x: number;
 	y: number;
+}
+
+/** Rectangular canvas crop area used by the Crop tool. */
+export interface CropRect {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
 }
 
 export interface ViewportSize {

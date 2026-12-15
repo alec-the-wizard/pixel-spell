@@ -256,16 +256,20 @@ const ACTION_COMMANDS: CommandDef[] = [
 			editor.clearSelection();
 			editor.clearReferenceSelection();
 			if (editor.tool === "slice") editor.selectSlice(null);
+			if (editor.tool === "crop") editor.clearCropSelection();
 		},
 	},
 	{
-		id: "slice.properties",
-		label: "Slice properties…",
+		id: "edit.enter",
+		label: "Apply active tool action",
 		group: "Edit",
-		keywords: "slice bounds pivot 9-slice user data",
+		description: "Open Slice properties or crop the canvas when the active tool has an action.",
+		keywords: "slice properties crop canvas apply confirm enter",
 		defaultKeys: ["enter"],
-		enabled: () => editor.tool === "slice" && !!editor.activeSlice,
-		run: () => (editor.slicePropertiesOpen = true),
+		enabled: () => editor.hasEnterAction,
+		run: () => {
+			editor.runEnterAction();
+		},
 	},
 	{
 		id: "edit.clear-layer",

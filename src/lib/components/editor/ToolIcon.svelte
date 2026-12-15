@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Blend from "@lucide/svelte/icons/blend";
+	import Crop from "@lucide/svelte/icons/crop";
 	import Dices from "@lucide/svelte/icons/dices";
 	import Droplets from "@lucide/svelte/icons/droplets";
 	import Eclipse from "@lucide/svelte/icons/eclipse";
@@ -68,6 +69,8 @@
 	<Eclipse class={className} />
 {:else if tool === "slice"}
 	<Slice class={className} />
+{:else if tool === "crop"}
+	<Crop class={className} />
 {:else if tool === "tile-pencil"}
 	<Grid2x2Plus class={className} />
 {:else if tool === "tile-eraser"}
