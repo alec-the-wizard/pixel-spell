@@ -167,17 +167,19 @@ canvas {
 }
 
 .checkerboard {
-	--checker-tile: 8px;
+	--checker-tile-width: 8px;
+	--checker-tile-height: 8px;
 	background-color: var(--checker-light);
 	background-image: repeating-conic-gradient(
 		var(--checker-dark) 0% 25%,
 		var(--checker-light) 0% 50%
 	);
-	background-size: var(--checker-tile) var(--checker-tile);
+	background-size: var(--checker-tile-width) var(--checker-tile-height);
 }
 
 .checkerboard-lg {
-	--checker-tile: 16px;
+	--checker-tile-width: 16px;
+	--checker-tile-height: 16px;
 }
 
 /* Higher-contrast transparency checker used by the alpha-lock button. */

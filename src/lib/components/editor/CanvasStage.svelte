@@ -86,10 +86,7 @@
 		validateSliceRect,
 	} from "$lib/editor/slice.js";
 	import { editor, type FloatingSelection } from "$lib/editor/editor.svelte.js";
-	import {
-		PIXEL_CHECKER_TILE,
-		preferences,
-	} from "$lib/editor/preferences.svelte.js";
+	import { preferences } from "$lib/editor/preferences.svelte.js";
 	import { isSelectionTool, TOOL_BY_ID, usesBrush } from "$lib/editor/tools.js";
 	import type {
 		Guide,
@@ -5513,7 +5510,7 @@
 			<div
 				class="checkerboard checkerboard-lg absolute inset-0"
 				style={preferences.checkerMode === "pixel"
-					? `--checker-tile: ${PIXEL_CHECKER_TILE * zoom}px`
+					? `--checker-tile-width: ${2 * preferences.checkerPixelWidth * zoom}px; --checker-tile-height: ${2 * preferences.checkerPixelHeight * zoom}px`
 					: undefined}
 			></div>
 

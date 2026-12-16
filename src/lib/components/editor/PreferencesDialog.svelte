@@ -8,12 +8,20 @@
 	import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
 	import Settings2 from "@lucide/svelte/icons/settings-2";
 	import Sun from "@lucide/svelte/icons/sun";
+	import { untrack } from "svelte";
 	import { Button } from "$lib/components/ui/button/index.js";
 	import * as Dialog from "$lib/components/ui/dialog/index.js";
+	import { Input } from "$lib/components/ui/input/index.js";
+	import { Label } from "$lib/components/ui/label/index.js";
 	import { Slider } from "$lib/components/ui/slider/index.js";
 	import { Switch } from "$lib/components/ui/switch/index.js";
 	import {
+		CHECKER_PIXEL_MAX,
+		CHECKER_PIXEL_MIN,
 		CUSTOM_THEME_FIELDS,
+		DEFAULT_CHECKER_PIXEL_HEIGHT,
+		DEFAULT_CHECKER_PIXEL_WIDTH,
+		normalizeCheckerPixelSize,
 		preferences,
 		UI_SCALE_MAX,
 		UI_SCALE_MIN,
@@ -142,6 +150,57 @@
 		CATEGORIES.find((category) => category.id === activeCategory) ??
 			CATEGORIES[0]!,
 	);
+
+	let checkerWidthText = $state(
+		untrack(() => String(preferences.checkerPixelWidth)),
+	);
+	let checkerHeightText = $state(
+		untrack(() => String(preferences.checkerPixelHeight)),
+	);
+
+	$effect(() => {
+		checkerWidthText = String(preferences.checkerPixelWidth);
+	});
+
+	$effect(() => {
+		checkerHeightText = String(preferences.checkerPixelHeight);
+	});
+
+	function handleCheckerWidthInput(event: Event): void {
+		const text = (event.currentTarget as HTMLInputElement).value;
+		checkerWidthText = text;
+		if (text.trim() === "") return;
+		const value = Number(text);
+		if (!Number.isFinite(value)) return;
+		preferences.setCheckerPixelWidth(value);
+	}
+
+	function commitCheckerWidth(): void {
+		const value = normalizeCheckerPixelSize(
+			checkerWidthText,
+			preferences.checkerPixelWidth,
+		);
+		preferences.setCheckerPixelWidth(value);
+		checkerWidthText = String(preferences.checkerPixelWidth);
+	}
+
+	function handleCheckerHeightInput(event: Event): void {
+		const text = (event.currentTarget as HTMLInputElement).value;
+		checkerHeightText = text;
+		if (text.trim() === "") return;
+		const value = Number(text);
+		if (!Number.isFinite(value)) return;
+		preferences.setCheckerPixelHeight(value);
+	}
+
+	function commitCheckerHeight(): void {
+		const value = normalizeCheckerPixelSize(
+			checkerHeightText,
+			preferences.checkerPixelHeight,
+		);
+		preferences.setCheckerPixelHeight(value);
+		checkerHeightText = String(preferences.checkerPixelHeight);
+	}
 </script>
 
 <Dialog.Root bind:open>
@@ -357,6 +416,65 @@
 									{/each}
 								</div>
 
+								{#if preferences.checkerMode === "pixel"}
+									<section class="grid gap-3 rounded-lg border p-3">
+										<div class="grid gap-0.5">
+											<span class="text-xs font-medium">Checker square size</span>
+											<span class="text-[0.625rem] text-muted-foreground">
+												Width and height of each checker square in canvas pixels.
+												The checkerboard scales with canvas zoom.
+											</span>
+										</div>
+										<div class="grid grid-cols-2 gap-3">
+											<div class="grid gap-1.5">
+												<Label for="preference-checker-width">Width</Label>
+												<Input
+													id="preference-checker-width"
+													type="number"
+													min={CHECKER_PIXEL_MIN}
+													max={CHECKER_PIXEL_MAX}
+													step={1}
+													value={checkerWidthText}
+													oninput={handleCheckerWidthInput}
+													onblur={commitCheckerWidth}
+													onkeydown={(event) => {
+														if (event.key === "Enter") event.currentTarget.blur();
+													}}
+													class="h-8 font-mono text-xs tabular-nums"
+												/>
+												<span class="text-[0.625rem] text-muted-foreground">
+													{CHECKER_PIXEL_MIN}–{CHECKER_PIXEL_MAX} px
+												</span>
+											</div>
+											<div class="grid gap-1.5">
+												<Label for="preference-checker-height">Height</Label>
+												<Input
+													id="preference-checker-height"
+													type="number"
+													min={CHECKER_PIXEL_MIN}
+													max={CHECKER_PIXEL_MAX}
+													step={1}
+													value={checkerHeightText}
+													oninput={handleCheckerHeightInput}
+													onblur={commitCheckerHeight}
+													onkeydown={(event) => {
+														if (event.key === "Enter") event.currentTarget.blur();
+													}}
+													class="h-8 font-mono text-xs tabular-nums"
+												/>
+												<span class="text-[0.625rem] text-muted-foreground">
+													{CHECKER_PIXEL_MIN}–{CHECKER_PIXEL_MAX} px
+												</span>
+											</div>
+										</div>
+										<p class="text-[0.625rem] text-muted-foreground">
+											Defaults to {DEFAULT_CHECKER_PIXEL_WIDTH} ×
+											{DEFAULT_CHECKER_PIXEL_HEIGHT} px. Width and height can
+											differ to create rectangular checker squares.
+										</p>
+									</section>
+								{/if}
+
 								<section class="grid gap-3 rounded-lg border p-3">
 									<div class="flex items-start justify-between gap-3">
 										<div class="grid gap-0.5">
@@ -396,12 +514,14 @@
 									</div>
 
 									<div class="grid gap-1.5">
-										<span class="text-[0.625rem] text-muted-foreground">Preview</span>
+										<span class="text-[0.625rem] text-muted-foreground">
+											Preview at 1× canvas zoom
+										</span>
 										<div
 											class="checkerboard h-16 rounded-lg border"
 											style={preferences.checkerMode === "pixel"
-												? "--checker-tile: 32px"
-												: "--checker-tile: 16px"}
+												? `--checker-tile-width: ${2 * preferences.checkerPixelWidth}px; --checker-tile-height: ${2 * preferences.checkerPixelHeight}px`
+												: "--checker-tile-width: 16px; --checker-tile-height: 16px"}
 											aria-hidden="true"
 										></div>
 									</div>

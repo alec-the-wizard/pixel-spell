@@ -20,10 +20,10 @@ export const UI_SCALE_STEP = 10;
 export const PREFERENCES_STORAGE_KEY = "pixel-spell-preferences";
 export const DEFAULT_CHECKER_LIGHT = "#ffffff";
 export const DEFAULT_CHECKER_DARK = "#eaeaea";
-/** Checkerboard square size in screen pixels (the board's 16px tile). */
-export const SCREEN_CHECKER_TILE = 16;
-/** Checkerboard square size in document pixels (the board's 16px tile). */
-export const PIXEL_CHECKER_TILE = 16;
+export const CHECKER_PIXEL_MIN = 1;
+export const CHECKER_PIXEL_MAX = 64;
+export const DEFAULT_CHECKER_PIXEL_WIDTH = 16;
+export const DEFAULT_CHECKER_PIXEL_HEIGHT = 16;
 
 export const DEFAULT_CUSTOM_THEME: CustomThemeColors = {
 	background: "#fafafd",
@@ -139,6 +139,15 @@ export function normalizeCheckerMode(value: unknown): CheckerMode {
 	return value === "pixel" ? "pixel" : "screen";
 }
 
+export function normalizeCheckerPixelSize(
+	value: unknown,
+	fallback: number,
+): number {
+	const number = typeof value === "number" ? value : Number(value);
+	if (!Number.isFinite(number)) return fallback;
+	return clamp(Math.round(number), CHECKER_PIXEL_MIN, CHECKER_PIXEL_MAX);
+}
+
 export function normalizeCustomTheme(value: unknown): CustomThemeColors {
 	const source =
 		value && typeof value === "object"
@@ -241,6 +250,8 @@ interface StoredPreferences {
 	checkerMode: CheckerMode;
 	checkerLight: string;
 	checkerDark: string;
+	checkerPixelWidth: number;
+	checkerPixelHeight: number;
 }
 
 function legacyThemeMode(): ThemeMode {
@@ -263,6 +274,8 @@ function loadPreferences(): StoredPreferences {
 		checkerMode: "screen",
 		checkerLight: DEFAULT_CHECKER_LIGHT,
 		checkerDark: DEFAULT_CHECKER_DARK,
+		checkerPixelWidth: DEFAULT_CHECKER_PIXEL_WIDTH,
+		checkerPixelHeight: DEFAULT_CHECKER_PIXEL_HEIGHT,
 	};
 	try {
 		const raw = localStorage.getItem(PREFERENCES_STORAGE_KEY);
@@ -288,6 +301,14 @@ function loadPreferences(): StoredPreferences {
 				DEFAULT_CHECKER_LIGHT,
 			),
 			checkerDark: normalizeHexColor(source.checkerDark, DEFAULT_CHECKER_DARK),
+			checkerPixelWidth: normalizeCheckerPixelSize(
+				source.checkerPixelWidth,
+				DEFAULT_CHECKER_PIXEL_WIDTH,
+			),
+			checkerPixelHeight: normalizeCheckerPixelSize(
+				source.checkerPixelHeight,
+				DEFAULT_CHECKER_PIXEL_HEIGHT,
+			),
 		};
 	} catch {
 		return defaults;
@@ -302,6 +323,8 @@ class PreferencesState {
 	checkerMode = $state<CheckerMode>("screen");
 	checkerLight = $state(DEFAULT_CHECKER_LIGHT);
 	checkerDark = $state(DEFAULT_CHECKER_DARK);
+	checkerPixelWidth = $state(DEFAULT_CHECKER_PIXEL_WIDTH);
+	checkerPixelHeight = $state(DEFAULT_CHECKER_PIXEL_HEIGHT);
 
 	constructor() {
 		const stored = loadPreferences();
@@ -312,6 +335,8 @@ class PreferencesState {
 		this.checkerMode = stored.checkerMode;
 		this.checkerLight = stored.checkerLight;
 		this.checkerDark = stored.checkerDark;
+		this.checkerPixelWidth = stored.checkerPixelWidth;
+		this.checkerPixelHeight = stored.checkerPixelHeight;
 	}
 
 	/** Root font-size multiplier applied to the workspace. */
@@ -363,7 +388,9 @@ class PreferencesState {
 		return (
 			this.checkerMode === "screen" &&
 			this.checkerLight === DEFAULT_CHECKER_LIGHT &&
-			this.checkerDark === DEFAULT_CHECKER_DARK
+			this.checkerDark === DEFAULT_CHECKER_DARK &&
+			this.checkerPixelWidth === DEFAULT_CHECKER_PIXEL_WIDTH &&
+			this.checkerPixelHeight === DEFAULT_CHECKER_PIXEL_HEIGHT
 		);
 	}
 
@@ -382,6 +409,8 @@ class PreferencesState {
 			checkerMode: this.checkerMode,
 			checkerLight: this.checkerLight,
 			checkerDark: this.checkerDark,
+			checkerPixelWidth: this.checkerPixelWidth,
+			checkerPixelHeight: this.checkerPixelHeight,
 		};
 		try {
 			localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(payload));
@@ -443,6 +472,26 @@ class PreferencesState {
 		this.#persist();
 	}
 
+	setCheckerPixelWidth(value: number): void {
+		const next = normalizeCheckerPixelSize(
+			value,
+			this.checkerPixelWidth,
+		);
+		if (next === this.checkerPixelWidth) return;
+		this.checkerPixelWidth = next;
+		this.#persist();
+	}
+
+	setCheckerPixelHeight(value: number): void {
+		const next = normalizeCheckerPixelSize(
+			value,
+			this.checkerPixelHeight,
+		);
+		if (next === this.checkerPixelHeight) return;
+		this.checkerPixelHeight = next;
+		this.#persist();
+	}
+
 	swapCheckerColors(): void {
 		if (this.checkerLight === this.checkerDark) return;
 		const light = this.checkerLight;
@@ -467,6 +516,8 @@ class PreferencesState {
 		this.checkerMode = "screen";
 		this.checkerLight = DEFAULT_CHECKER_LIGHT;
 		this.checkerDark = DEFAULT_CHECKER_DARK;
+		this.checkerPixelWidth = DEFAULT_CHECKER_PIXEL_WIDTH;
+		this.checkerPixelHeight = DEFAULT_CHECKER_PIXEL_HEIGHT;
 		this.#persist();
 	}
 
@@ -478,6 +529,8 @@ class PreferencesState {
 		this.checkerMode = "screen";
 		this.checkerLight = DEFAULT_CHECKER_LIGHT;
 		this.checkerDark = DEFAULT_CHECKER_DARK;
+		this.checkerPixelWidth = DEFAULT_CHECKER_PIXEL_WIDTH;
+		this.checkerPixelHeight = DEFAULT_CHECKER_PIXEL_HEIGHT;
 		this.#persist();
 	}
 }
