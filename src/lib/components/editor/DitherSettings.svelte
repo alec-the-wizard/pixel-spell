@@ -41,7 +41,7 @@
 						<button
 							type="button"
 							class={cn(
-								"rounded-md px-2 py-1 text-[11px] transition-colors",
+								"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 								editor.ditherAlign === "canvas"
 									? "bg-accent text-foreground"
 									: "text-muted-foreground hover:bg-accent/60",
@@ -54,7 +54,7 @@
 						<button
 							type="button"
 							class={cn(
-								"rounded-md px-2 py-1 text-[11px] transition-colors",
+								"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 								editor.ditherAlign === "brush"
 									? "bg-accent text-foreground"
 									: "text-muted-foreground hover:bg-accent/60",
@@ -70,7 +70,7 @@
 
 			<div class="grid grid-cols-2 gap-2">
 				<label class="grid gap-1">
-					<span class="text-[10px] font-medium text-muted-foreground">Offset X</span>
+					<span class="text-[0.625rem] font-medium text-muted-foreground">Offset X</span>
 					<Input
 						type="number"
 						step={1}
@@ -83,7 +83,7 @@
 					/>
 				</label>
 				<label class="grid gap-1">
-					<span class="text-[10px] font-medium text-muted-foreground">Offset Y</span>
+					<span class="text-[0.625rem] font-medium text-muted-foreground">Offset Y</span>
 					<Input
 						type="number"
 						step={1}

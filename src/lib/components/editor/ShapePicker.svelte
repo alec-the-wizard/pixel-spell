@@ -29,7 +29,7 @@
 			aria-pressed={value === shape.id}
 		>
 			<Icon class="size-4" />
-			<span class="text-[10px]">{shape.label}</span>
+			<span class="text-[0.625rem]">{shape.label}</span>
 		</Button>
 	{/each}
 </div>

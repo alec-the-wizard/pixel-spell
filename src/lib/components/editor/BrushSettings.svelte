@@ -24,7 +24,7 @@
 					help="Size of the brush stamp in pixels. Custom brushes keep their aspect ratio and scale nearest-neighbor."
 				/>
 				<span
-					class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+					class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 				>
 					{editor.brushSize}px
 				</span>
@@ -42,7 +42,7 @@
 			<div class="flex items-center justify-between">
 				<span class="text-xs font-medium">Ink opacity</span>
 				<span
-					class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+					class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 				>
 					{editor.brushOpacity}%
 				</span>

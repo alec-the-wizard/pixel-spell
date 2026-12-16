@@ -31,7 +31,7 @@
 				portable Pixel Spell files.
 			</p>
 			<p>Made by Alec, the Wizard🧙‍♂️✨</p>
-			<p class="font-mono text-[10px] text-muted-foreground/80">
+			<p class="font-mono text-[0.625rem] text-muted-foreground/80">
 				Version 0.1.0{desktop
 					? ` · Desktop (${desktopPlatformName(desktop.platform)})`
 					: ""}

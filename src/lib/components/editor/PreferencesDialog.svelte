@@ -1,0 +1,469 @@
+<script lang="ts">
+	import ArrowLeftRight from "@lucide/svelte/icons/arrow-left-right";
+	import Check from "@lucide/svelte/icons/check";
+	import Grid2x2 from "@lucide/svelte/icons/grid-2x2";
+	import Monitor from "@lucide/svelte/icons/monitor";
+	import Moon from "@lucide/svelte/icons/moon";
+	import Palette from "@lucide/svelte/icons/palette";
+	import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
+	import Settings2 from "@lucide/svelte/icons/settings-2";
+	import Sun from "@lucide/svelte/icons/sun";
+	import { Button } from "$lib/components/ui/button/index.js";
+	import * as Dialog from "$lib/components/ui/dialog/index.js";
+	import { Slider } from "$lib/components/ui/slider/index.js";
+	import { Switch } from "$lib/components/ui/switch/index.js";
+	import {
+		CUSTOM_THEME_FIELDS,
+		preferences,
+		UI_SCALE_MAX,
+		UI_SCALE_MIN,
+		UI_SCALE_STEP,
+		type CheckerMode,
+		type ThemeMode,
+	} from "$lib/editor/preferences.svelte.js";
+	import { cn } from "$lib/utils.js";
+	import PreferenceColorInput from "./PreferenceColorInput.svelte";
+
+	let { open = $bindable(false) } = $props();
+
+	type CategoryId = "general" | "theme" | "canvas" | "reset";
+
+	const CATEGORIES: {
+		id: CategoryId;
+		label: string;
+		description: string;
+		icon: typeof Settings2;
+	}[] = [
+		{
+			id: "general",
+			label: "General",
+			description: "Interface scale and startup behavior.",
+			icon: Settings2,
+		},
+		{
+			id: "theme",
+			label: "Theme",
+			description: "Light, dark, or a custom color scheme.",
+			icon: Palette,
+		},
+		{
+			id: "canvas",
+			label: "Canvas",
+			description: "Checkerboard behavior and colors.",
+			icon: Grid2x2,
+		},
+		{
+			id: "reset",
+			label: "Reset",
+			description: "Restore settings to their defaults.",
+			icon: RotateCcw,
+		},
+	];
+
+	const THEME_OPTIONS: {
+		id: ThemeMode;
+		label: string;
+		description: string;
+		icon: typeof Sun;
+	}[] = [
+		{
+			id: "light",
+			label: "Light",
+			description: "Bright workspace chrome.",
+			icon: Sun,
+		},
+		{
+			id: "dark",
+			label: "Dark",
+			description: "Dim workspace chrome.",
+			icon: Moon,
+		},
+		{
+			id: "custom",
+			label: "Custom",
+			description: "Choose your own colors.",
+			icon: Palette,
+		},
+	];
+
+	const CHECKER_MODES: {
+		id: CheckerMode;
+		label: string;
+		description: string;
+		icon: typeof Monitor;
+	}[] = [
+		{
+			id: "screen",
+			label: "Screen space",
+			description: "Checker squares keep the same size at every zoom level.",
+			icon: Monitor,
+		},
+		{
+			id: "pixel",
+			label: "Pixel aligned",
+			description: "Checker squares stay anchored to canvas pixels and scale with zoom.",
+			icon: Grid2x2,
+		},
+	];
+
+	const RESET_SECTIONS: {
+		id: "general" | "theme" | "canvas";
+		label: string;
+		description: string;
+		isDefault: () => boolean;
+		reset: () => void;
+	}[] = [
+		{
+			id: "general",
+			label: "General",
+			description: "Interface scale and startup behavior.",
+			isDefault: () => preferences.generalIsDefault,
+			reset: () => preferences.resetGeneral(),
+		},
+		{
+			id: "theme",
+			label: "Theme",
+			description: "Theme mode and custom theme colors.",
+			isDefault: () => preferences.themeIsDefault,
+			reset: () => preferences.resetTheme(),
+		},
+		{
+			id: "canvas",
+			label: "Canvas",
+			description: "Checkerboard behavior and colors.",
+			isDefault: () => preferences.canvasIsDefault,
+			reset: () => preferences.resetCanvas(),
+		},
+	];
+
+	let activeCategory = $state<CategoryId>("general");
+
+	let activeInfo = $derived(
+		CATEGORIES.find((category) => category.id === activeCategory) ??
+			CATEGORIES[0]!,
+	);
+</script>
+
+<Dialog.Root bind:open>
+	<Dialog.Content
+		class="max-h-[calc(100svh-2rem)] gap-0 overflow-hidden p-0 sm:max-w-3xl"
+	>
+		<div class="flex min-h-[26rem] max-h-[calc(100svh-2rem)] min-w-0">
+			<aside class="flex w-44 shrink-0 flex-col border-r bg-muted/25 p-3">
+				<Dialog.Header class="gap-1 px-1 pb-3">
+					<Dialog.Title class="text-sm font-semibold">Preferences</Dialog.Title>
+					<Dialog.Description class="text-[0.6875rem]">
+						Workspace settings.
+					</Dialog.Description>
+				</Dialog.Header>
+				<nav class="grid gap-1" aria-label="Preference categories">
+					{#each CATEGORIES as category (category.id)}
+						{@const Icon = category.icon}
+						<button
+							type="button"
+							class={cn(
+								"flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+								activeCategory === category.id
+									? "bg-accent font-medium text-foreground"
+									: "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+							)}
+							aria-current={activeCategory === category.id ? "page" : undefined}
+							onclick={() => (activeCategory = category.id)}
+						>
+							<Icon class="size-3.5 shrink-0" />
+							<span class="truncate">{category.label}</span>
+						</button>
+					{/each}
+				</nav>
+			</aside>
+
+			<div class="flex min-h-0 min-w-0 flex-1 flex-col">
+				<div class="min-h-0 flex-1 overflow-y-auto p-5 pr-10">
+					<div class="grid gap-4">
+						<div class="grid gap-1">
+							<h2 class="text-sm font-semibold">{activeInfo.label}</h2>
+							<p class="text-xs text-muted-foreground">
+								{activeInfo.description}
+							</p>
+						</div>
+
+						{#if activeCategory === "general"}
+							<div class="grid gap-3">
+								<section class="rounded-lg border">
+									<div class="grid gap-3 p-3">
+										<div class="flex items-start justify-between gap-3">
+											<div class="grid gap-0.5">
+												<span class="text-xs font-medium">Interface scale</span>
+												<span class="text-[0.625rem] text-muted-foreground">
+													Scales panels, controls, and text across the workspace.
+												</span>
+											</div>
+											<span
+												class="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
+											>
+												{preferences.uiScale}%
+											</span>
+										</div>
+										<Slider
+											type="single"
+											min={UI_SCALE_MIN}
+											max={UI_SCALE_MAX}
+											step={UI_SCALE_STEP}
+											value={preferences.uiScale}
+											onValueChange={(value) =>
+												preferences.setUiScale(value)}
+											aria-label="Interface scale"
+										/>
+										<div
+											class="flex justify-between font-mono text-[0.625rem] tabular-nums text-muted-foreground"
+										>
+											<span>{UI_SCALE_MIN}%</span>
+											<span>150%</span>
+											<span>{UI_SCALE_MAX}%</span>
+										</div>
+									</div>
+								</section>
+
+								<section class="rounded-lg border">
+									<label
+										class="flex cursor-pointer items-start justify-between gap-3 p-3"
+									>
+										<span class="grid gap-0.5">
+											<span class="text-xs font-medium">
+												Open last project on startup
+											</span>
+											<span class="text-[0.625rem] text-muted-foreground">
+												Reopen the most recently active project when Pixel Spell
+												starts. Unsaved recovery still appears first.
+											</span>
+										</span>
+										<Switch
+											checked={preferences.openLastProjectOnStartup}
+											onCheckedChange={(checked) =>
+												preferences.setOpenLastProjectOnStartup(checked)}
+											aria-label="Open last project on startup"
+											class="mt-0.5"
+										/>
+									</label>
+								</section>
+							</div>
+						{:else if activeCategory === "theme"}
+							<div class="grid gap-3">
+								<div class="grid grid-cols-3 gap-2">
+									{#each THEME_OPTIONS as option (option.id)}
+										{@const Icon = option.icon}
+										{@const selected = preferences.themeMode === option.id}
+										<button
+											type="button"
+											class={cn(
+												"flex flex-col items-start gap-2 rounded-lg border p-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+												selected
+													? "border-primary bg-primary/5 ring-1 ring-primary"
+													: "hover:bg-accent/50",
+											)}
+											aria-pressed={selected}
+											onclick={() => preferences.setThemeMode(option.id)}
+										>
+											<span class="flex w-full items-center justify-between">
+												<Icon
+													class={cn(
+														"size-4",
+														selected
+															? "text-primary"
+															: "text-muted-foreground",
+													)}
+												/>
+												{#if selected}
+													<Check class="size-3.5 text-primary" />
+												{/if}
+											</span>
+											<span class="grid gap-0.5">
+												<span class="text-xs font-medium">{option.label}</span>
+												<span class="text-[0.625rem] text-muted-foreground">
+													{option.description}
+												</span>
+											</span>
+										</button>
+									{/each}
+								</div>
+
+								{#if preferences.themeMode === "custom"}
+									<section class="grid gap-3 rounded-lg border p-3">
+										<div class="grid gap-0.5">
+											<span class="text-xs font-medium">Custom colors</span>
+											<span class="text-[0.625rem] text-muted-foreground">
+												Changes apply immediately across the interface. Primary
+												button text contrast is chosen automatically.
+											</span>
+										</div>
+										<div class="grid gap-3 sm:grid-cols-2">
+											{#each CUSTOM_THEME_FIELDS as field (field.key)}
+												<PreferenceColorInput
+													id={`preference-theme-${field.key}`}
+													label={field.label}
+													description={field.description}
+													value={preferences.customTheme[field.key]}
+													onchange={(value) =>
+														preferences.setCustomThemeColor(field.key, value)}
+												/>
+											{/each}
+										</div>
+									</section>
+								{:else}
+									<p class="text-[0.625rem] text-muted-foreground">
+										Choose Custom to pick your own workspace colors. The built-in
+										Light and Dark themes follow the app palette.
+									</p>
+								{/if}
+							</div>
+						{:else if activeCategory === "canvas"}
+							<div class="grid gap-3">
+								<div class="grid grid-cols-2 gap-2">
+									{#each CHECKER_MODES as option (option.id)}
+										{@const Icon = option.icon}
+										{@const selected = preferences.checkerMode === option.id}
+										<button
+											type="button"
+											class={cn(
+												"flex flex-col items-start gap-2 rounded-lg border p-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+												selected
+													? "border-primary bg-primary/5 ring-1 ring-primary"
+													: "hover:bg-accent/50",
+											)}
+											aria-pressed={selected}
+											onclick={() =>
+												preferences.setCheckerMode(option.id)}
+										>
+											<span class="flex w-full items-center justify-between">
+												<Icon
+													class={cn(
+														"size-4",
+														selected
+															? "text-primary"
+															: "text-muted-foreground",
+													)}
+												/>
+												{#if selected}
+													<Check class="size-3.5 text-primary" />
+												{/if}
+											</span>
+											<span class="grid gap-0.5">
+												<span class="text-xs font-medium">{option.label}</span>
+												<span class="text-[0.625rem] text-muted-foreground">
+													{option.description}
+												</span>
+											</span>
+										</button>
+									{/each}
+								</div>
+
+								<section class="grid gap-3 rounded-lg border p-3">
+									<div class="flex items-start justify-between gap-3">
+										<div class="grid gap-0.5">
+											<span class="text-xs font-medium">Checkerboard colors</span>
+											<span class="text-[0.625rem] text-muted-foreground">
+												These colors belong to the canvas and never follow the
+												light, dark, or custom theme.
+											</span>
+										</div>
+										<Button
+											variant="ghost"
+											size="xs"
+											disabled={preferences.checkerLight === preferences.checkerDark}
+											onclick={() => preferences.swapCheckerColors()}
+											title="Swap checkerboard colors"
+										>
+											<ArrowLeftRight class="size-3" />
+											Swap
+										</Button>
+									</div>
+
+									<div class="grid gap-3 sm:grid-cols-2">
+										<PreferenceColorInput
+											id="preference-checker-light"
+											label="Color 1"
+											description="First checkerboard tone."
+											value={preferences.checkerLight}
+											onchange={(value) => preferences.setCheckerLight(value)}
+										/>
+										<PreferenceColorInput
+											id="preference-checker-dark"
+											label="Color 2"
+											description="Second checkerboard tone."
+											value={preferences.checkerDark}
+											onchange={(value) => preferences.setCheckerDark(value)}
+										/>
+									</div>
+
+									<div class="grid gap-1.5">
+										<span class="text-[0.625rem] text-muted-foreground">Preview</span>
+										<div
+											class="checkerboard h-16 rounded-lg border"
+											style={preferences.checkerMode === "pixel"
+												? "--checker-tile: 32px"
+												: "--checker-tile: 16px"}
+											aria-hidden="true"
+										></div>
+									</div>
+								</section>
+							</div>
+						{:else}
+							<div class="grid gap-3">
+								<section
+									class="flex items-start justify-between gap-3 rounded-lg border p-3"
+								>
+									<div class="grid gap-0.5">
+										<span class="text-xs font-medium">Reset all settings</span>
+										<span class="text-[0.625rem] text-muted-foreground">
+											Restore General, Theme, and Canvas preferences to their
+											defaults.
+										</span>
+									</div>
+									<Button
+										variant="destructive"
+										size="sm"
+										disabled={preferences.allDefault}
+										onclick={() => preferences.resetAll()}
+									>
+										<RotateCcw class="size-3.5" />
+										Reset all
+									</Button>
+								</section>
+
+								<div class="grid gap-2">
+									{#each RESET_SECTIONS as section (section.id)}
+										<section
+											class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5"
+										>
+											<div class="grid gap-0.5">
+												<span class="text-xs font-medium">{section.label}</span>
+												<span class="text-[0.625rem] text-muted-foreground">
+													{section.description}
+												</span>
+											</div>
+											<Button
+												variant="outline"
+												size="sm"
+												disabled={section.isDefault()}
+												onclick={section.reset}
+											>
+												<RotateCcw class="size-3.5" />
+												Reset {section.label.toLowerCase()}
+											</Button>
+										</section>
+									{/each}
+								</div>
+							</div>
+						{/if}
+					</div>
+				</div>
+
+				<div
+					class="flex shrink-0 items-center justify-end border-t bg-muted/25 px-4 py-3"
+				>
+					<Button onclick={() => (open = false)}>Done</Button>
+				</div>
+			</div>
+		</div>
+	</Dialog.Content>
+</Dialog.Root>

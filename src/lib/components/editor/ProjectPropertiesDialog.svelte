@@ -85,7 +85,7 @@
 					/>
 				</div>
 			</div>
-			<p class="-mt-2 text-[10px] text-muted-foreground">
+			<p class="-mt-2 text-[0.625rem] text-muted-foreground">
 				Changing the canvas size crops or extends every layer around the center,
 				like Resize Canvas.
 			</p>
@@ -121,7 +121,7 @@
 					placeholder="Optional metadata"
 					autocomplete="off"
 				/>
-				<p class="text-[10px] text-muted-foreground">
+				<p class="text-[0.625rem] text-muted-foreground">
 					Single-line metadata saved with this project.
 				</p>
 			</div>

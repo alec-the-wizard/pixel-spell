@@ -264,7 +264,7 @@
 			<span class="text-xs font-medium">Color</span>
 			{#if editor.indexedMode}
 				<span
-					class="flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[9px] font-medium text-primary"
+					class="flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[0.5625rem] font-medium text-primary"
 					title="Indexed color mode — canvas colors are limited to the active palette"
 				>
 					<PaletteIcon class="size-2.5" />
@@ -272,7 +272,7 @@
 				</span>
 			{/if}
 		</div>
-		<span class="font-mono text-[10px] uppercase text-muted-foreground">
+		<span class="font-mono text-[0.625rem] uppercase text-muted-foreground">
 			{editor.primaryColor} · {primaryAlphaPercent}%
 		</span>
 	</header>
@@ -332,12 +332,12 @@
 		<div class="flex min-h-0 flex-1 flex-col gap-2 pt-1">
 			<div class="flex items-center justify-between">
 				<div class="flex items-center gap-1.5">
-					<span class="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+					<span class="text-[0.625rem] font-medium uppercase tracking-wider text-muted-foreground">
 						Palette
 					</span>
 					{#if editor.paletteLocked}
 						<span
-							class="flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[9px] font-medium text-primary"
+							class="flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[0.5625rem] font-medium text-primary"
 						>
 							<Lock class="size-2.5" />
 							Locked
@@ -538,13 +538,13 @@
 
 			<div class="flex min-h-0 flex-1 flex-col">
 				{#if paletteNotice}
-					<p class="px-1 pb-1 text-[10px] text-muted-foreground" aria-live="polite">
+					<p class="px-1 pb-1 text-[0.625rem] text-muted-foreground" aria-live="polite">
 						{paletteNotice}
 					</p>
 				{/if}
 				{#if paletteColorCount === 0}
 					<p
-						class="rounded-md border border-dashed px-2 py-3 text-center text-[10px] text-muted-foreground"
+						class="rounded-md border border-dashed px-2 py-3 text-center text-[0.625rem] text-muted-foreground"
 					>
 						{#if editor.paletteLocked}
 							This palette is locked and empty. Unlock it to add colors.

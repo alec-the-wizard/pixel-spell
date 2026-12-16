@@ -173,7 +173,7 @@
 							aria-pressed={format === entry.id}
 						>
 							<span class="text-xs font-medium">{entry.label}</span>
-							<span class="text-[10px] text-muted-foreground">{entry.hint}</span>
+							<span class="text-[0.625rem] text-muted-foreground">{entry.hint}</span>
 						</button>
 					{/each}
 				</div>
@@ -192,7 +192,7 @@
 						{/each}
 					</select>
 					{#if tileset}
-						<p class="text-[10px] text-muted-foreground">
+						<p class="text-[0.625rem] text-muted-foreground">
 							{tileset.tiles.length} tiles · {tileset.tileWidth}×{tileset.tileHeight} ·
 							{tileset.shape}
 						</p>
@@ -239,7 +239,7 @@
 					</label>
 				{/if}
 			{:else}
-				<p class="rounded-lg border bg-muted/30 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
+				<p class="rounded-lg border bg-muted/30 px-3 py-2 text-[0.6875rem] leading-relaxed text-muted-foreground">
 					The JSON includes every tileset and every tilemap layer frame, with
 					tile indices, transforms, probabilities, and peering bits. It is
 					written for engine import scripts.
@@ -247,7 +247,7 @@
 			{/if}
 
 			{#if error}
-				<p class="text-[11px] text-destructive">{error}</p>
+				<p class="text-[0.6875rem] text-destructive">{error}</p>
 			{/if}
 		</div>
 

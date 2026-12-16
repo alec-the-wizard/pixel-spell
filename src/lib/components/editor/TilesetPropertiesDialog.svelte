@@ -150,7 +150,7 @@
 		<div class="grid gap-3 md:grid-cols-[13rem_1fr]">
 			<div class="grid content-start gap-1">
 				<div class="flex items-center justify-between px-1 pb-1">
-					<span class="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+					<span class="text-[0.625rem] font-medium uppercase tracking-wide text-muted-foreground">
 						Project tilesets
 					</span>
 					<Button
@@ -181,7 +181,7 @@
 						aria-pressed={selectedTileset?.id === tileset.id}
 					>
 						<span class="truncate text-xs font-medium">{tileset.name}</span>
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							{tileset.tileWidth}×{tileset.tileHeight} · {tileset.tiles.length} tiles
 							{#if placed > 0}
 								· {placed} placed
@@ -190,7 +190,7 @@
 					</button>
 				{/each}
 				{#if tilesets.length === 0}
-					<div class="rounded-md border border-dashed px-2 py-3 text-center text-[10px] text-muted-foreground">
+					<div class="rounded-md border border-dashed px-2 py-3 text-center text-[0.625rem] text-muted-foreground">
 						No tilesets. Create one to start a tilemap.
 					</div>
 				{/if}
@@ -274,7 +274,7 @@
 							</div>
 						{/if}
 					</div>
-					<p class="text-[10px] leading-relaxed text-muted-foreground">
+					<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 						Changing the tile size scales every tile image and re-grids the
 						tilemap layers that use this tileset. Tile indices are kept.
 					</p>
@@ -300,9 +300,9 @@
 						</Button>
 					</div>
 					{#if error}
-						<p class="text-[11px] text-destructive">{error}</p>
+						<p class="text-[0.6875rem] text-destructive">{error}</p>
 					{/if}
-					<p class="text-[10px] text-muted-foreground">
+					<p class="text-[0.625rem] text-muted-foreground">
 						{usedByLayers} tilemap {usedByLayers === 1 ? "layer uses" : "layers use"}
 						this tileset · {selectedTileset.tiles.length} tiles ·
 						{fileBase(selectedTileset.name)}.png

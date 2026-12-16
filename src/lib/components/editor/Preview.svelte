@@ -225,7 +225,7 @@
 			onlostpointercapture={endDrag}
 			title="Drag to move the preview"
 		>
-			<span class="text-[11px] font-medium">Preview</span>
+			<span class="text-[0.6875rem] font-medium">Preview</span>
 			<button
 				type="button"
 				class="-mr-1 grid size-5 place-items-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
@@ -258,7 +258,7 @@
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger
 					class={cn(
-						"flex h-6 items-center gap-1 rounded-md px-1.5 text-[10px] transition-colors",
+						"flex h-6 items-center gap-1 rounded-md px-1.5 text-[0.625rem] transition-colors",
 						editor.previewColorVision !== "none"
 							? "bg-accent text-foreground"
 							: "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -294,7 +294,7 @@
 				>
 					<ZoomOut class="size-3.5" />
 				</button>
-				<span class="w-7 text-center text-[10px] tabular-nums text-muted-foreground">
+				<span class="w-7 text-center text-[0.625rem] tabular-nums text-muted-foreground">
 					{editor.previewZoom}×
 				</span>
 				<button

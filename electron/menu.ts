@@ -152,6 +152,8 @@ function template(): MenuItemConstructorOptions[] {
 				{ type: "separator" },
 				command("edit.clear-layer", "Clear Layer"),
 				command("edit.clear-frame", "Clear Frame"),
+				{ type: "separator" },
+				command("edit.preferences", "Preferences…"),
 			],
 		},
 		{

@@ -158,7 +158,7 @@
 		<p class="text-xs text-destructive">{error}</p>
 	{/if}
 
-	<p class="text-[10px] leading-relaxed text-muted-foreground">
+	<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 		{editor.cropRect
 			? "Drag the crop area or its handles on the canvas, or enter exact bounds above."
 			: "Drag on the canvas (or enter bounds above) to create a crop area."}

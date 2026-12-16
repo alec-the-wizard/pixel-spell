@@ -108,7 +108,7 @@
 			label="Resized canvas preview"
 		/>
 
-		<div class="flex items-center justify-between gap-3 text-[10px]">
+		<div class="flex items-center justify-between gap-3 text-[0.625rem]">
 			<span class="font-mono tabular-nums text-muted-foreground">
 				{editor.doc.width} × {editor.doc.height} → {valid
 					? `${width} × ${height}`

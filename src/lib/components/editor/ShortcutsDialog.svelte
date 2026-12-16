@@ -142,7 +142,7 @@
 			<Dialog.Title>Keyboard shortcuts</Dialog.Title>
 			<Dialog.Description>
 				Click a shortcut to rebind it, or use
-				<kbd class="rounded border bg-muted px-1 font-mono text-[10px]">+</kbd>
+				<kbd class="rounded border bg-muted px-1 font-mono text-[0.625rem]">+</kbd>
 				to add another. Changes are saved in this browser.
 			</Dialog.Description>
 		</Dialog.Header>
@@ -171,7 +171,7 @@
 			{#each rows as row (row.command.id)}
 				{#if row.showGroup}
 					<h3
-						class="mt-4 mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground first:mt-0"
+						class="mt-4 mb-1 text-[0.625rem] font-semibold uppercase tracking-wider text-muted-foreground first:mt-0"
 					>
 						{row.command.group}
 					</h3>
@@ -191,7 +191,7 @@
 							>
 								<button
 									type="button"
-									class="px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+									class="px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 									title="Click, then press a new shortcut"
 									onclick={() =>
 										startCapture(row.command.id, index)}
@@ -213,7 +213,7 @@
 
 						{#if capture?.commandId === row.command.id}
 							<kbd
-								class="animate-pulse rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-primary"
+								class="animate-pulse rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-mono text-[0.625rem] text-primary"
 							>
 								Press keys…
 							</kbd>

@@ -825,7 +825,7 @@
 					style={option.id === "transparent" ? "background-size: 6px 6px" : undefined}
 					aria-hidden="true"
 				></span>
-				<span class="text-[10px]">{option.label}</span>
+				<span class="text-[0.625rem]">{option.label}</span>
 			</Button>
 		{/each}
 	</div>
@@ -913,7 +913,7 @@
 					onclick={() => (layerScope = "selected")}
 				>
 					Selected layers
-					<span class="ml-1 text-[10px] tabular-nums opacity-70">
+					<span class="ml-1 text-[0.625rem] tabular-nums opacity-70">
 						{editor.selectedLayerCount}
 					</span>
 				</button>
@@ -978,7 +978,7 @@
 						onclick={() => setAreaScope("slices")}
 					>
 						Slices
-						<span class="ml-1 text-[10px] tabular-nums opacity-70">
+						<span class="ml-1 text-[0.625rem] tabular-nums opacity-70">
 							{slices.length}
 						</span>
 					</button>
@@ -988,7 +988,7 @@
 			{#if areaScope === "slices"}
 				<div class="grid gap-2 rounded-lg border p-2.5">
 					<div class="flex items-center justify-between gap-2">
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							Choose one slice to export one file, or several to export each as
 							a separate file.
 						</span>
@@ -996,7 +996,7 @@
 							<Button
 								variant="ghost"
 								size="sm"
-								class="h-6 px-2 text-[10px]"
+								class="h-6 px-2 text-[0.625rem]"
 								onclick={selectAllSlices}
 							>
 								All
@@ -1004,7 +1004,7 @@
 							<Button
 								variant="ghost"
 								size="sm"
-								class="h-6 px-2 text-[10px]"
+								class="h-6 px-2 text-[0.625rem]"
 								onclick={clearSliceSelection}
 							>
 								None
@@ -1029,14 +1029,14 @@
 									aria-hidden="true"
 								></span>
 								<span class="min-w-0 flex-1 truncate">{slice.name}</span>
-								<span class="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+								<span class="shrink-0 font-mono text-[0.625rem] tabular-nums text-muted-foreground">
 									{slice.width}×{slice.height}
 								</span>
 							</label>
 						{/each}
 					</div>
 					{#if selectedSliceTargets.length > 1}
-						<p class="text-[10px] text-muted-foreground">
+						<p class="text-[0.625rem] text-muted-foreground">
 							Exporting {selectedSliceTargets.length} slices as separate files,
 							one per selected slice.
 						</p>
@@ -1051,7 +1051,7 @@
 			>
 				<canvas bind:this={previewCanvas} class="block" aria-label="Export preview"></canvas>
 			</div>
-			<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground">
+			<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[0.625rem] text-muted-foreground">
 				<span class="font-mono tabular-nums">{outputLabel}</span>
 				<span class="truncate">{formatLabel}</span>
 			</div>
@@ -1106,7 +1106,7 @@
 						<div class="flex items-center justify-between">
 							<span class="text-xs font-medium">Scale</span>
 							<span
-								class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+								class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 							>
 								{imageScale}×
 							</span>
@@ -1118,7 +1118,7 @@
 							<div class="flex items-center justify-between">
 								<span class="text-xs font-medium">Quality</span>
 								<span
-									class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+									class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 								>
 									{imageQuality}%
 								</span>
@@ -1136,7 +1136,7 @@
 						(next) => (imageBackground = next),
 					)}
 					{#if imageFormat === "jpeg"}
-						<p class="text-[10px] text-muted-foreground">
+						<p class="text-[0.625rem] text-muted-foreground">
 							JPEG does not support transparency, so the background is always solid.
 						</p>
 					{/if}
@@ -1150,7 +1150,7 @@
 						>
 							<span class="grid gap-0">
 								<span class="text-xs font-medium">Indexed palette</span>
-								<span class="text-[10px] leading-snug text-muted-foreground">
+								<span class="text-[0.625rem] leading-snug text-muted-foreground">
 									{#if paletteEmpty}
 										Active palette is empty.
 									{:else}
@@ -1175,7 +1175,7 @@
 						>
 							<span class="grid gap-0">
 								<span class="text-xs font-medium">8-bit grayscale</span>
-								<span class="text-[10px] leading-snug text-muted-foreground">
+								<span class="text-[0.625rem] leading-snug text-muted-foreground">
 									Single-channel perceptual luminance.
 								</span>
 							</span>
@@ -1252,7 +1252,7 @@
 						<div class="flex items-center justify-between">
 							<span class="text-xs font-medium">Spacing</span>
 							<span
-								class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+								class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 							>
 								{sheetSpacing}px
 							</span>
@@ -1263,7 +1263,7 @@
 						<div class="flex items-center justify-between">
 							<span class="text-xs font-medium">Scale</span>
 							<span
-								class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+								class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 							>
 								{sheetScale}×
 							</span>
@@ -1275,7 +1275,7 @@
 							<div class="flex items-center justify-between">
 								<span class="text-xs font-medium">Quality</span>
 								<span
-									class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+									class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 								>
 									{sheetQuality}%
 								</span>
@@ -1293,7 +1293,7 @@
 						(next) => (sheetBackground = next),
 					)}
 					{#if sheetFormat === "jpeg"}
-						<p class="text-[10px] text-muted-foreground">
+						<p class="text-[0.625rem] text-muted-foreground">
 							JPEG does not support transparency, so the background is always solid.
 						</p>
 					{/if}
@@ -1307,7 +1307,7 @@
 						>
 							<span class="grid gap-0">
 								<span class="text-xs font-medium">Indexed palette</span>
-								<span class="text-[10px] leading-snug text-muted-foreground">
+								<span class="text-[0.625rem] leading-snug text-muted-foreground">
 									{#if paletteEmpty}
 										Active palette is empty.
 									{:else}
@@ -1332,7 +1332,7 @@
 						>
 							<span class="grid gap-0">
 								<span class="text-xs font-medium">8-bit grayscale</span>
-								<span class="text-[10px] leading-snug text-muted-foreground">
+								<span class="text-[0.625rem] leading-snug text-muted-foreground">
 									Single-channel PNG sheet.
 								</span>
 							</span>
@@ -1362,7 +1362,7 @@
 								<option value={option.id}>{option.label}</option>
 							{/each}
 						</select>
-						<p class="text-[10px] leading-snug text-muted-foreground">
+						<p class="text-[0.625rem] leading-snug text-muted-foreground">
 							{#if sheetMetadataFormat === "none"}
 								Image only. Metadata adds frame rects, trim, pivot, durations, and
 								tags.
@@ -1439,7 +1439,7 @@
 						<div class="flex items-center justify-between">
 							<span class="text-xs font-medium">Scale</span>
 							<span
-								class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+								class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 							>
 								{videoScale}×
 							</span>
@@ -1452,13 +1452,13 @@
 							<div class="flex items-center justify-between">
 								<span class="text-xs font-medium">Frame rate</span>
 								<span
-									class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+									class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 								>
 									{Math.round(videoFps)} fps
 								</span>
 							</div>
 							<Slider type="single" min={1} max={60} step={1} bind:value={videoFps} />
-							<p class="text-[10px] leading-snug text-muted-foreground">
+							<p class="text-[0.625rem] leading-snug text-muted-foreground">
 								{#if videoFormat === "gif"}
 									Custom frame durations override this rate.
 								{:else}
@@ -1473,14 +1473,14 @@
 							<div class="flex items-center justify-between">
 								<span class="text-xs font-medium">Quality</span>
 								<span
-									class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+									class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 								>
 									{Math.round(videoQuality)}%
 								</span>
 							</div>
 							<Slider type="single" min={1} max={100} step={1} bind:value={videoQuality} />
 							{#if videoInfo.realtime}
-								<p class="text-[10px] leading-snug text-muted-foreground">
+								<p class="text-[0.625rem] leading-snug text-muted-foreground">
 									{videoInfo.label} records in real time.
 								</p>
 							{/if}
@@ -1494,7 +1494,7 @@
 					>
 						<span class="grid gap-0.5">
 							<span class="text-xs font-medium">Loop animation</span>
-							<span class="text-[10px] text-muted-foreground">
+							<span class="text-[0.625rem] text-muted-foreground">
 								Repeat forever when the player allows it.
 							</span>
 						</span>
@@ -1510,12 +1510,12 @@
 						(next) => (videoBackground = next),
 					)}
 					{#if videoFormat === "gif"}
-						<p class="text-[10px] text-muted-foreground">
+						<p class="text-[0.625rem] text-muted-foreground">
 							Transparent GIFs use a 50% alpha cutoff because GIF supports only binary
 							transparency.
 						</p>
 					{:else if !videoInfo.alpha}
-						<p class="text-[10px] text-muted-foreground">
+						<p class="text-[0.625rem] text-muted-foreground">
 							{videoInfo.label} has no alpha channel, so transparency is flattened to
 							the chosen background.
 						</p>
@@ -1574,7 +1574,7 @@
 					)}
 				</div>
 
-				<p class="text-[10px] text-muted-foreground">
+				<p class="text-[0.625rem] text-muted-foreground">
 					{#if iconFormat === "ico"}
 						Embeds 16, 32, 48, 64, 128, and 256 px sizes as PNG-compressed entries.
 					{:else}

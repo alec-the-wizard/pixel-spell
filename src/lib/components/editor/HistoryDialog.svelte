@@ -70,13 +70,13 @@
 			<div class="flex items-start justify-between gap-3">
 				<div class="grid gap-0.5">
 					<span class="text-xs font-medium">Saved steps</span>
-					<span class="text-[10px] text-muted-foreground">
+					<span class="text-[0.625rem] text-muted-foreground">
 						Applies to every project and sets how much of the process a timelapse
 						can replay.
 					</span>
 				</div>
 				<span
-					class="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+					class="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 				>
 					{editor.historyLimit}
 				</span>
@@ -90,7 +90,7 @@
 				onValueChange={(value) => editor.setHistoryLimit(value)}
 				aria-label="Saved history steps"
 			/>
-			<p class="text-[10px] text-muted-foreground">
+			<p class="text-[0.625rem] text-muted-foreground">
 				Estimated memory: ≈ {formatBytes(stepEstimate)} for pixel-only steps, up to
 				≈ {formatBytes(snapshotEstimate)} if every step is a structural snapshot.
 				History is also capped by a 128 MB budget.
@@ -126,7 +126,7 @@
 				>
 					<span
 						class={cn(
-							"w-6 shrink-0 text-right font-mono text-[10px] tabular-nums",
+							"w-6 shrink-0 text-right font-mono text-[0.625rem] tabular-nums",
 							row.current ? "text-primary" : "text-muted-foreground/70",
 						)}
 					>
@@ -134,7 +134,7 @@
 					</span>
 					<span class="min-w-0 flex-1 truncate font-medium">{row.label}</span>
 					{#if row.detail}
-						<span class="max-w-[45%] shrink-0 truncate text-[10px] text-muted-foreground">
+						<span class="max-w-[45%] shrink-0 truncate text-[0.625rem] text-muted-foreground">
 							{row.detail}
 						</span>
 					{/if}
@@ -145,7 +145,7 @@
 						></span>
 					{:else if row.redoable}
 						<span
-							class="shrink-0 rounded-sm border border-dashed border-border px-1 text-[9px] uppercase tracking-wide text-muted-foreground"
+							class="shrink-0 rounded-sm border border-dashed border-border px-1 text-[0.5625rem] uppercase tracking-wide text-muted-foreground"
 						>
 							redo
 						</span>
@@ -157,7 +157,7 @@
 		</div>
 
 		<Dialog.Footer class="sm:justify-between">
-			<div class="text-[10px] tabular-nums text-muted-foreground">
+			<div class="text-[0.625rem] tabular-nums text-muted-foreground">
 				<p class="font-medium text-foreground">Step {position} of {total}</p>
 				<p>
 					{undoable} undoable · {redoable} redoable

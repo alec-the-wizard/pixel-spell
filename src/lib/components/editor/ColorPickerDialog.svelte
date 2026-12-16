@@ -482,7 +482,7 @@
 
 				<div class="space-y-2">
 					<div class="flex items-center justify-between">
-						<span class="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+						<span class="text-[0.625rem] font-medium uppercase tracking-wider text-muted-foreground">
 							Picker
 						</span>
 						<div
@@ -628,7 +628,7 @@
 					<div class="space-y-2">
 						{#if shape === "circle"}
 							<div class="flex items-center gap-2">
-								<span class="w-3 shrink-0 text-[10px] font-medium text-muted-foreground">
+								<span class="w-3 shrink-0 text-[0.625rem] font-medium text-muted-foreground">
 									V
 								</span>
 								<input
@@ -653,7 +653,7 @@
 									onchange={(event) =>
 										applyHsv(hue, saturation, Number(event.currentTarget.value) / 100)}
 									aria-label={`${slotLabel} brightness value`}
-									class="h-7 w-16 shrink-0 px-1.5 text-right font-mono text-[11px] tabular-nums"
+									class="h-7 w-16 shrink-0 px-1.5 text-right font-mono text-[0.6875rem] tabular-nums"
 								/>
 							</div>
 						{/if}
@@ -694,7 +694,7 @@
 
 				<div class="space-y-2">
 					<div class="flex flex-wrap items-center justify-between gap-2">
-						<span class="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+						<span class="text-[0.625rem] font-medium uppercase tracking-wider text-muted-foreground">
 							Channels
 						</span>
 						<div
@@ -706,7 +706,7 @@
 								<button
 									type="button"
 									class={cn(
-										"rounded-md px-2 py-0.5 text-[10px] font-medium uppercase transition-colors",
+										"rounded-md px-2 py-0.5 text-[0.625rem] font-medium uppercase transition-colors",
 										modelId === option.id
 											? "bg-accent text-foreground"
 											: "text-muted-foreground hover:bg-accent/60",
@@ -725,7 +725,7 @@
 							{@const channelValue = modelValues[index] ?? channel.min}
 							<div class="flex items-center gap-2">
 								<span
-									class="w-3 shrink-0 text-[10px] font-medium text-muted-foreground"
+									class="w-3 shrink-0 text-[0.625rem] font-medium text-muted-foreground"
 									title={channel.name}
 								>
 									{channel.label}
@@ -752,7 +752,7 @@
 									onchange={(event) =>
 										commitChannel(index, Number(event.currentTarget.value))}
 									aria-label={`${slotLabel} ${channel.name} value`}
-									class="h-7 w-20 shrink-0 px-1.5 text-right font-mono text-[11px] tabular-nums"
+									class="h-7 w-20 shrink-0 px-1.5 text-right font-mono text-[0.6875rem] tabular-nums"
 								/>
 							</div>
 						{/each}
@@ -762,17 +762,17 @@
 
 			<div class="flex min-h-0 flex-col gap-2 md:border-l md:pl-5">
 				<div class="flex items-center justify-between gap-2">
-					<span class="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+					<span class="text-[0.625rem] font-medium uppercase tracking-wider text-muted-foreground">
 						Palette
 					</span>
-					<span class="truncate text-[10px] text-muted-foreground">
+					<span class="truncate text-[0.625rem] text-muted-foreground">
 						{palette.name}
 					</span>
 				</div>
 				<div class="max-h-72 min-h-24 overflow-y-auto p-1">
 					{#if palette.colors.length === 0}
 						<p
-							class="rounded-md border border-dashed px-2 py-2 text-center text-[10px] text-muted-foreground"
+							class="rounded-md border border-dashed px-2 py-2 text-center text-[0.625rem] text-muted-foreground"
 						>
 							This palette has no colors.
 						</p>
@@ -798,7 +798,7 @@
 					{/if}
 				</div>
 				{#if editor.indexedMode}
-					<p class="text-[10px] text-muted-foreground">
+					<p class="text-[0.625rem] text-muted-foreground">
 						{#if inPalette}
 							Indexed mode — this color is in the palette.
 						{:else if nearestPaletteHex}
@@ -814,11 +814,11 @@
 					<div class="flex items-center justify-between gap-2">
 						<Label
 							for="palette-vision-preview"
-							class="text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+							class="text-[0.625rem] font-medium uppercase tracking-wider text-muted-foreground"
 						>
 							Palette preview
 						</Label>
-						<span class="truncate text-[10px] text-muted-foreground">
+						<span class="truncate text-[0.625rem] text-muted-foreground">
 							{paletteVision === "none"
 								? "Original colors"
 								: `${colorVisionLabel(paletteVision)} simulation`}
@@ -836,7 +836,7 @@
 							<option value={option.id}>{option.label}</option>
 						{/each}
 					</select>
-					<span class="text-[10px] text-muted-foreground">
+					<span class="text-[0.625rem] text-muted-foreground">
 						Swatches above are simulated only; picking a color still uses its
 						original value.
 					</span>
@@ -857,7 +857,7 @@
 					Add to palette
 				</Button>
 				{#if editor.paletteLocked}
-					<span class="min-w-0 truncate text-[10px] text-muted-foreground">
+					<span class="min-w-0 truncate text-[0.625rem] text-muted-foreground">
 						Palette lock snaps picks to the nearest swatch.
 					</span>
 				{/if}

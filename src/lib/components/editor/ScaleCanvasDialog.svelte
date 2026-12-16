@@ -128,7 +128,7 @@
 			label="Scaled canvas preview"
 		/>
 
-		<div class="flex items-center justify-between gap-3 text-[10px]">
+		<div class="flex items-center justify-between gap-3 text-[0.625rem]">
 			<span class="font-mono tabular-nums text-muted-foreground">
 				{editor.doc.width} × {editor.doc.height} → {valid
 					? `${width} × ${height}`
@@ -183,7 +183,7 @@
 		<label class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
 			<span class="grid gap-0.5">
 				<span class="text-xs font-medium">Lock aspect ratio</span>
-				<span class="text-[10px] text-muted-foreground">
+				<span class="text-[0.625rem] text-muted-foreground">
 					Change one dimension and the other follows.
 				</span>
 			</span>

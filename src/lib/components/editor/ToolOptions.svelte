@@ -61,13 +61,13 @@
 				<span class="truncate text-xs font-medium">{tool.label}</span>
 				{#if tool.shortcut}
 					<kbd
-						class="rounded border bg-muted px-1 font-mono text-[10px] text-muted-foreground"
+						class="rounded border bg-muted px-1 font-mono text-[0.625rem] text-muted-foreground"
 					>
 						{tool.shortcut}
 					</kbd>
 				{/if}
 			</div>
-			<p class="truncate text-[10px] text-muted-foreground">{tool.description}</p>
+			<p class="truncate text-[0.625rem] text-muted-foreground">{tool.description}</p>
 		</div>
 		{#if editor.doubleToolEnabled}
 			<Button
@@ -96,7 +96,7 @@
 	<div class="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
 		<div class="space-y-5">
 			{#if editor.tool === "pan"}
-				<p class="text-[10px] leading-relaxed text-muted-foreground">
+				<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 					Drag anywhere on the canvas to pan. The pan tool works even when the active layer is
 					locked or hidden.
 				</p>
@@ -122,12 +122,12 @@
 								Zoom out
 							</Button>
 						</div>
-						<p class="text-[10px] leading-relaxed text-muted-foreground">
+						<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 							Click with the assigned mouse button to zoom in the chosen direction.
 						</p>
 					</div>
 				{:else}
-					<p class="text-[10px] leading-relaxed text-muted-foreground">
+					<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 						Left-click to zoom in and right-click to zoom out. Zooming stays focused on the
 						point under the pointer.
 					</p>
@@ -151,27 +151,27 @@
 					<span class="text-xs font-medium">Selection shape</span>
 					<ShapePicker bind:value={editor.selectionShape} />
 				</div>
-				<p class="text-[10px] leading-relaxed text-muted-foreground">
+				<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 					Drag to select a {editor.selectionShape}. Drag inside an existing selection to move
 					its pixels.
 				</p>
 				{@render deselectAction()}
 			{:else if editor.tool === "lasso"}
 				<div class="rounded-lg border border-dashed bg-muted/30 p-3">
-					<p class="text-[10px] leading-relaxed text-muted-foreground">
+					<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 						Drag to draw freehand, or click to place polygon points — mix both freely. Finish by
 						returning to the start point or double-clicking to close with a straight line.
 					</p>
 				</div>
 				{@render deselectAction()}
 			{:else if editor.tool === "select-color"}
-				<p class="text-[10px] leading-relaxed text-muted-foreground">
+				<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 					Selects every pixel on the active layer that exactly matches the clicked color.
 				</p>
 				{@render deselectAction()}
 			{:else if editor.tool === "move"}
 				<div class="rounded-lg border border-dashed bg-muted/30 p-3">
-					<p class="text-[10px] leading-relaxed text-muted-foreground">
+					<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 						Drag anywhere on the canvas to shift every pixel on the active layer. No selection
 						is needed; the move is applied when you release the pointer.
 					</p>
@@ -217,7 +217,7 @@
 					<div class="flex items-center justify-between">
 						<span class="text-xs font-medium">Spray radius</span>
 						<span
-							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 						>
 							{editor.sprayRadius}px
 						</span>
@@ -232,7 +232,7 @@
 							help="Hold the pointer still to keep scattering pixels across the round area."
 						/>
 						<span
-							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 						>
 							{editor.sprayRate} px/s
 						</span>
@@ -244,7 +244,7 @@
 					<div class="flex items-center justify-between">
 						<span class="text-xs font-medium">Area radius</span>
 						<span
-							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 						>
 							{editor.blurRadius}px
 						</span>
@@ -259,7 +259,7 @@
 							help="Pass over an area repeatedly to soften it further."
 						/>
 						<span
-							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 						>
 							{editor.blurPower}%
 						</span>
@@ -271,7 +271,7 @@
 					<div class="flex items-center justify-between">
 						<span class="text-xs font-medium">Area radius</span>
 						<span
-							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 						>
 							{editor.jumbleRadius}px
 						</span>
@@ -286,7 +286,7 @@
 							help="Higher values swap more pixels inside the round area on every pass."
 						/>
 						<span
-							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 						>
 							{editor.jumblePower}%
 						</span>
@@ -320,7 +320,7 @@
 					<div class="flex items-center justify-between">
 						<span class="text-xs font-medium">Area radius</span>
 						<span
-							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 						>
 							{editor.shadingRadius}px
 						</span>
@@ -335,7 +335,7 @@
 							help="Pass over an area repeatedly to build up the lightening or darkening."
 						/>
 						<span
-							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 						>
 							{editor.shadingPower}%
 						</span>
@@ -350,7 +350,7 @@
 							help="Higher values fill more colors that are close to the clicked pixel."
 						/>
 						<span
-							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 						>
 							{editor.fillTolerance}%
 						</span>
@@ -377,7 +377,7 @@
 							help="Higher values include more colors close to the clicked pixel."
 						/>
 						<span
-							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 						>
 							{editor.gradientTolerance}%
 						</span>
@@ -406,7 +406,7 @@
 							aria-pressed={editor.gradientShape === "linear"}
 						>
 							<Slash class="size-4" />
-							<span class="text-[10px]">Linear</span>
+							<span class="text-[0.625rem]">Linear</span>
 						</Button>
 						<Button
 							variant={editor.gradientShape === "radial" ? "secondary" : "outline"}
@@ -416,7 +416,7 @@
 							aria-pressed={editor.gradientShape === "radial"}
 						>
 							<Circle class="size-4" />
-							<span class="text-[10px]">Radial</span>
+							<span class="text-[0.625rem]">Radial</span>
 						</Button>
 					</div>
 				</div>
@@ -450,7 +450,7 @@
 			{:else if isTilesetTool(editor.tool)}
 				<div class="space-y-2.5">
 					<div class="rounded-lg border border-dashed bg-muted/30 p-3">
-						<p class="text-[10px] leading-relaxed text-muted-foreground">
+						<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 							Tile tools paint whole cells on the active tilemap layer. Pick
 							tiles, flip them, and enable autotiling in the Tileset panel.
 						</p>
@@ -508,7 +508,7 @@
 
 				{#if editor.tool === "curve"}
 					<div class="rounded-lg border border-dashed bg-muted/30 p-3">
-						<p class="text-[10px] leading-relaxed text-muted-foreground">
+						<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 							Drag to draw the base line, then click twice to bend the curve.
 						</p>
 					</div>

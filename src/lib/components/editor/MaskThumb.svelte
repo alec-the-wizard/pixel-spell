@@ -22,7 +22,7 @@
 
 	let canvas = $state<HTMLCanvasElement>();
 	let thumbColor = $derived(
-		color ?? (editor.theme === "dark" ? "#d4d4d8" : "#3f3f46"),
+		color ?? (editor.darkTheme ? "#d4d4d8" : "#3f3f46"),
 	);
 
 	$effect(() => {

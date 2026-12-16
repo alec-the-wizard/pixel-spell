@@ -91,7 +91,7 @@
 			<div class="grid gap-1.5">
 				<div class="flex items-center justify-between">
 					<Label for="cel-opacity">Opacity</Label>
-					<span class="font-mono text-[10px] tabular-nums text-muted-foreground">
+					<span class="font-mono text-[0.625rem] tabular-nums text-muted-foreground">
 						{opacity}%
 					</span>
 				</div>
@@ -108,7 +108,7 @@
 						Reset
 					</Button>
 				</div>
-				<p class="text-[10px] text-muted-foreground">
+				<p class="text-[0.625rem] text-muted-foreground">
 					Multiplies the layer opacity for this cel only. 100% uses the layer
 					opacity.
 				</p>
@@ -128,12 +128,12 @@
 						Reset
 					</Button>
 				</div>
-				<p class="text-[10px] text-muted-foreground">
+				<p class="text-[0.625rem] text-muted-foreground">
 					Stacks this cel above or below the other cels in the frame. Leave empty
 					to use the normal layer order.
 				</p>
 				{#if hasGroups}
-					<p class="flex items-start gap-1.5 text-[10px] text-amber-600 dark:text-amber-400">
+					<p class="flex items-start gap-1.5 text-[0.625rem] text-amber-600 dark:text-amber-400">
 						<TriangleAlert class="mt-px size-3 shrink-0" />
 						Z-index only affects non-grouped projects. This project has layer
 						groups, so a z-index here is saved but does not change the render
@@ -151,7 +151,7 @@
 					placeholder="Optional metadata"
 					autocomplete="off"
 				/>
-				<p class="text-[10px] text-muted-foreground">
+				<p class="text-[0.625rem] text-muted-foreground">
 					Single-line metadata saved with this cel in project files.
 				</p>
 			</div>

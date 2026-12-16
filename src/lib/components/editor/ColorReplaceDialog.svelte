@@ -174,7 +174,7 @@
 									aria-label="Color to replace"
 								/>
 							</label>
-							<span class="truncate font-mono text-[11px] uppercase text-muted-foreground">
+							<span class="truncate font-mono text-[0.6875rem] uppercase text-muted-foreground">
 								{fromColor}
 							</span>
 						</div>
@@ -207,7 +207,7 @@
 									aria-label="Replacement color"
 								/>
 							</label>
-							<span class="truncate font-mono text-[11px] uppercase text-muted-foreground">
+							<span class="truncate font-mono text-[0.6875rem] uppercase text-muted-foreground">
 								{toColor}
 							</span>
 						</div>
@@ -217,7 +217,7 @@
 				<div class="grid gap-1.5">
 					<div class="flex items-center justify-between gap-2">
 						<Label>Tolerance</Label>
-						<span class="text-[10px] tabular-nums text-muted-foreground">
+						<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 							{tolerance}%
 						</span>
 					</div>
@@ -243,7 +243,7 @@
 							class="h-8 w-20 tabular-nums"
 							aria-label="Color match tolerance percent"
 						/>
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							0% matches exactly; higher values also replace nearby shades.
 						</span>
 					</div>
@@ -254,7 +254,7 @@
 				>
 					<span class="grid gap-0.5">
 						<span class="text-xs font-medium">Preserve alpha</span>
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							Keep soft pixel edges instead of making every match opaque.
 						</span>
 					</span>
@@ -269,7 +269,7 @@
 						<button
 							type="button"
 							class={cn(
-								"rounded-md px-2 py-1 text-[11px] transition-colors",
+								"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 								scope === "active-cel"
 									? "bg-accent text-foreground"
 									: "text-muted-foreground hover:bg-accent/60",
@@ -282,7 +282,7 @@
 						<button
 							type="button"
 							class={cn(
-								"rounded-md px-2 py-1 text-[11px] transition-colors",
+								"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 								scope === "visible-layers"
 									? "bg-accent text-foreground"
 									: "text-muted-foreground hover:bg-accent/60",
@@ -295,7 +295,7 @@
 					</div>
 					<span
 						class={cn(
-							"text-[10px]",
+							"text-[0.625rem]",
 							canApply ? "text-muted-foreground" : "text-destructive",
 						)}
 					>
@@ -305,11 +305,11 @@
 
 				<div class="grid gap-1 rounded-lg border px-3 py-2.5">
 					<span class="text-xs font-medium">Matching pixels</span>
-					<span class="text-[10px] tabular-nums text-muted-foreground">
+					<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 						{matchCount} {matchCount === 1 ? "pixel" : "pixels"} will be
 						rewritten.
 					</span>
-					<span class="text-[10px] text-muted-foreground">
+					<span class="text-[0.625rem] text-muted-foreground">
 						{#if editor.hasSelection}
 							A selection is active, so only selected pixels are replaced.
 						{:else}
@@ -319,7 +319,7 @@
 				</div>
 
 				<div
-					class="grid gap-1 rounded-lg border px-3 py-2.5 text-[10px] text-muted-foreground"
+					class="grid gap-1 rounded-lg border px-3 py-2.5 text-[0.625rem] text-muted-foreground"
 				>
 					<span class="text-xs font-medium text-foreground">How it works</span>
 					<span>
@@ -330,7 +330,7 @@
 				</div>
 
 				{#if feedback}
-					<p class="text-[11px] text-muted-foreground" aria-live="polite">
+					<p class="text-[0.6875rem] text-muted-foreground" aria-live="polite">
 						{feedback}
 					</p>
 				{/if}

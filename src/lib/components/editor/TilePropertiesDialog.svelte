@@ -94,7 +94,7 @@
 								({tileset.hexOrientation})
 							{/if}
 						</p>
-						<p class="mt-1 font-mono text-[10px] text-muted-foreground">
+						<p class="mt-1 font-mono text-[0.625rem] text-muted-foreground">
 							{editor.activeTilesetUsage.get(tileIndex) ?? 0} placed
 						</p>
 					</div>
@@ -103,7 +103,7 @@
 				<div class="grid gap-1.5">
 					<div class="flex items-center justify-between">
 						<span class="text-xs font-medium">Placement weight</span>
-						<span class="font-mono text-[10px] tabular-nums text-muted-foreground">
+						<span class="font-mono text-[0.625rem] tabular-nums text-muted-foreground">
 							{probability.toFixed(2)}
 						</span>
 					</div>
@@ -115,7 +115,7 @@
 						bind:value={probability}
 						onValueChange={commit}
 					/>
-					<p class="text-[10px] text-muted-foreground">
+					<p class="text-[0.625rem] text-muted-foreground">
 						Used when several tiles are selected and the tile pencil picks one
 						at random. Zero disables the tile.
 					</p>
@@ -138,7 +138,7 @@
 							<button
 								type="button"
 								class={cn(
-									"flex h-9 items-center justify-center gap-1 rounded-md border text-[11px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+									"flex h-9 items-center justify-center gap-1 rounded-md border text-[0.6875rem] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
 									(peering & (1 << direction)) !== 0
 										? "border-primary bg-primary/15 text-foreground"
 										: "text-muted-foreground hover:bg-accent",
@@ -151,7 +151,7 @@
 							</button>
 						{/each}
 					</div>
-					<p class="text-[10px] leading-relaxed text-muted-foreground">
+					<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 						A bit means the tile connects to that neighbor. With autotiling
 						enabled, drawing picks the tile whose bits match the surrounding
 						placed tiles.

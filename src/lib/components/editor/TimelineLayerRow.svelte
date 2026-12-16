@@ -35,6 +35,7 @@
 	import { BLEND_MODE_LABELS } from "$lib/editor/blend.js";
 	import { isGroupLayer } from "$lib/editor/doc.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
+	import { preferences } from "$lib/editor/preferences.svelte.js";
 	import {
 		GROUP_EFFECT_CATEGORIES,
 		GROUP_EFFECT_KINDS,
@@ -100,6 +101,7 @@
 
 	let isGroup = $derived(isGroupLayer(layer));
 	let activeRow = $derived(layer.id === editor.activeLayerId);
+	let uiScale = $derived(preferences.scale);
 
 	const effectSections = GROUP_EFFECT_CATEGORIES.map((category) => ({
 		...category,
@@ -313,7 +315,7 @@
 				</span>
 				<button
 					type="button"
-					class="flex h-full min-w-0 items-center gap-1 rounded-sm px-1 text-[10px] font-medium outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+					class="flex h-full min-w-0 items-center gap-1 rounded-sm px-1 text-[0.625rem] font-medium outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
 					title={`${GROUP_EFFECT_LABELS[effect.kind]} · ${groupEffectSummary(effect)}. Click to customize.`}
 					onclick={() => onEditEffect?.(layer.id, effect.id)}
 				>
@@ -420,7 +422,7 @@
 			{#each indentLevels as level (level)}
 				<span
 					class="absolute inset-y-2.5 w-px rounded-full bg-muted-foreground/30"
-					style:left={`${10 + level * LAYER_INDENT}px`}
+					style:left={`${(10 + level * LAYER_INDENT) * uiScale}px`}
 				></span>
 			{/each}
 		</span>
@@ -450,7 +452,7 @@
 		>
 			<div
 				class="relative flex h-14 items-center gap-1"
-				style:padding-left={`${4 + depth * LAYER_INDENT}px`}
+				style:padding-left={`${(4 + depth * LAYER_INDENT) * uiScale}px`}
 			>
 				{@render indentGuides()}
 				<Button
@@ -511,7 +513,7 @@
 					<span class="block truncate text-xs font-medium">
 						{layer.name}
 					</span>
-					<span class="block truncate text-[10px] text-muted-foreground">
+					<span class="block truncate text-[0.625rem] text-muted-foreground">
 						{subtitle()}
 					</span>
 				</div>
@@ -548,7 +550,7 @@
 		>
 			<div
 				class="relative flex h-14 items-center gap-1 pr-2"
-				style:padding-left={`${4 + depth * LAYER_INDENT}px`}
+				style:padding-left={`${(4 + depth * LAYER_INDENT) * uiScale}px`}
 			>
 				{@render indentGuides()}
 
@@ -630,7 +632,7 @@
 					<span class="flex min-w-0 items-center gap-1">
 						<span class="truncate text-xs font-medium">{layer.name}</span>
 					</span>
-					<span class="block truncate text-[10px] text-muted-foreground">
+					<span class="block truncate text-[0.625rem] text-muted-foreground">
 						{subtitle()}
 					</span>
 				</div>

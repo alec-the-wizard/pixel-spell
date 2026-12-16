@@ -115,7 +115,7 @@
 				></canvas>
 			</div>
 			{#if selected}
-				<div class="flex items-center justify-between gap-3 text-[10px]">
+				<div class="flex items-center justify-between gap-3 text-[0.625rem]">
 					<span class="min-w-0 truncate text-xs font-medium text-foreground">
 						{selected.project.name}
 					</span>
@@ -156,11 +156,11 @@
 						</span>
 						<span class="grid min-w-0 flex-1 gap-0.5">
 							<span class="truncate text-xs font-medium">{entry.project.name}</span>
-							<span class="truncate text-[10px] text-muted-foreground">
+							<span class="truncate text-[0.625rem] text-muted-foreground">
 								{projectDetails(entry)}
 							</span>
 						</span>
-						<span class="shrink-0 text-[10px] text-muted-foreground">
+						<span class="shrink-0 text-[0.625rem] text-muted-foreground">
 							{savedAgo(entry.record.savedAt)}
 						</span>
 					</button>

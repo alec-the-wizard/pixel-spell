@@ -246,7 +246,7 @@
 					style={option.id === "transparent" ? "background-size: 6px 6px" : undefined}
 					aria-hidden="true"
 				></span>
-				<span class="text-[10px]">{option.label}</span>
+				<span class="text-[0.625rem]">{option.label}</span>
 			</Button>
 		{/each}
 	</div>
@@ -289,7 +289,7 @@
 					</div>
 				{/if}
 			</div>
-			<div class="flex items-center justify-between gap-3 text-[10px] text-muted-foreground">
+			<div class="flex items-center justify-between gap-3 text-[0.625rem] text-muted-foreground">
 				<span class="font-mono tabular-nums">
 					{outputWidth} × {outputHeight} px · {frameCount}
 					{frameCount === 1 ? "frame" : "frames"} · {durationLabel}
@@ -330,7 +330,7 @@
 				<div class="flex items-center justify-between">
 					<span class="text-xs font-medium">Scale</span>
 					<span
-						class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+						class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 					>
 						{videoScale}×
 					</span>
@@ -342,13 +342,13 @@
 				<div class="flex items-center justify-between">
 					<span class="text-xs font-medium">Playback speed</span>
 					<span
-						class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+						class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 					>
 						{Math.round(videoFps)} fps
 					</span>
 				</div>
 				<Slider type="single" min={1} max={60} step={1} bind:value={videoFps} />
-				<p class="text-[10px] text-muted-foreground">
+				<p class="text-[0.625rem] text-muted-foreground">
 					Each history step becomes one frame. Lower speeds make the process easier to
 					follow.
 				</p>
@@ -359,14 +359,14 @@
 					<div class="flex items-center justify-between">
 						<span class="text-xs font-medium">Quality</span>
 						<span
-							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+							class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 						>
 							{Math.round(videoQuality)}%
 						</span>
 					</div>
 					<Slider type="single" min={1} max={100} step={1} bind:value={videoQuality} />
 					{#if videoInfo.realtime}
-						<p class="text-[10px] text-muted-foreground">
+						<p class="text-[0.625rem] text-muted-foreground">
 							{videoInfo.label} records in real time, so the timelapse plays at the
 							chosen speed while exporting.
 						</p>
@@ -380,7 +380,7 @@
 				>
 					<span class="grid gap-0.5">
 						<span class="text-xs font-medium">Loop animation</span>
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							Repeat forever when the player allows it.
 						</span>
 					</span>
@@ -396,12 +396,12 @@
 					(next) => (videoBackground = next),
 				)}
 				{#if videoFormat === "gif"}
-					<p class="text-[10px] text-muted-foreground">
+					<p class="text-[0.625rem] text-muted-foreground">
 						Transparent GIFs use a 50% alpha cutoff because GIF supports only binary
 						transparency.
 					</p>
 				{:else if !videoInfo.alpha}
-					<p class="text-[10px] text-muted-foreground">
+					<p class="text-[0.625rem] text-muted-foreground">
 						{videoInfo.label} has no alpha channel, so transparency is flattened to the
 						chosen background.
 					</p>

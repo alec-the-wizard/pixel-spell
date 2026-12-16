@@ -99,7 +99,7 @@
 	<div class="flex items-center justify-between gap-2">
 		<Label>Gradient</Label>
 		<div class="flex items-center gap-0.5">
-			<span class="mr-1 text-[10px] tabular-nums text-muted-foreground">
+			<span class="mr-1 text-[0.625rem] tabular-nums text-muted-foreground">
 				{stops.length} stops
 			</span>
 			<Button
@@ -160,7 +160,7 @@
 					/>
 				</label>
 				<span
-					class="w-16 shrink-0 font-mono text-[10px] uppercase text-muted-foreground"
+					class="w-16 shrink-0 font-mono text-[0.625rem] uppercase text-muted-foreground"
 				>
 					{stop.color}
 				</span>
@@ -175,7 +175,7 @@
 					class="h-1 min-w-0 flex-1 cursor-pointer accent-primary"
 					aria-label={`Stop ${index + 1} position`}
 				/>
-				<span class="w-9 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground">
+				<span class="w-9 shrink-0 text-right text-[0.625rem] tabular-nums text-muted-foreground">
 					{Math.round(stop.position * 100)}%
 				</span>
 				<Button
@@ -200,7 +200,7 @@
 				<button
 					type="button"
 					class={cn(
-						"rounded-md px-2 py-1 text-[11px] transition-colors",
+						"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 						space === option.id
 							? "bg-accent text-foreground"
 							: "text-muted-foreground hover:bg-accent/60",
@@ -213,6 +213,6 @@
 				</button>
 			{/each}
 		</div>
-		<span class="text-[10px] text-muted-foreground">{spaceHint}</span>
+		<span class="text-[0.625rem] text-muted-foreground">{spaceHint}</span>
 	</div>
 </div>

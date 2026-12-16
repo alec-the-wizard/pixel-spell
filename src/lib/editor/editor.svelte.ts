@@ -1,8 +1,11 @@
 import {
 	type AutosaveRecord,
+	clearLastProject,
 	deleteAutosave,
 	writeAutosave,
+	writeLastProject,
 } from "./autosave.js";
+import { preferences, type ThemeMode } from "./preferences.svelte.js";
 import {
 	MAX_CANVAS_SIZE,
 	MIN_CANVAS_SIZE,
@@ -346,14 +349,6 @@ function siblingBlocks(
 	return blocks;
 }
 
-function readStoredTheme(): "light" | "dark" {
-	try {
-		return localStorage.getItem("pixel-spell-theme") === "dark" ? "dark" : "light";
-	} catch {
-		return "light";
-	}
-}
-
 /** Desktop-only preference: mirror saved projects after edit pauses. */
 function readDesktopAutosave(): boolean {
 	try {
@@ -692,7 +687,6 @@ export class EditorState {
 	rotation = $state(0);
 	viewport = $state<ViewportSize>({ w: 0, h: 0 });
 	playing = $state(false);
-	theme = $state<"light" | "dark">(readStoredTheme());
 
 	cursor = $state<Point | null>(null);
 	/** Last cursor position over the canvas, kept for the menu bar readout. */
@@ -2826,8 +2820,27 @@ export class EditorState {
 		return changed;
 	}
 
+	/** Active workspace theme mode, backed by the preferences store. */
+	get theme(): ThemeMode {
+		return preferences.themeMode;
+	}
+
+	set theme(value: ThemeMode) {
+		preferences.setThemeMode(value);
+	}
+
+	/** True when the resolved theme (light, dark, or custom) is dark. */
+	get darkTheme(): boolean {
+		return preferences.darkTheme;
+	}
+
+	/** Reactive fingerprint used by canvas overlays to follow custom themes. */
+	get themeSignature(): string {
+		return preferences.themeSignature;
+	}
+
 	toggleTheme(): void {
-		this.theme = this.theme === "dark" ? "light" : "dark";
+		preferences.setThemeMode(preferences.darkTheme ? "light" : "dark");
 	}
 
 	zoomIn(): void {
@@ -3048,6 +3061,13 @@ export class EditorState {
 	autosaveNow(): void {
 		const record = this.#autosaveActiveProject(true);
 		this.#writeDesktopAutosave(record);
+		if (record) {
+			this.#writeLastProject(
+				record.name,
+				record.bytes,
+				record.filePath ?? null,
+			);
+		}
 	}
 
 	/**
@@ -3620,6 +3640,7 @@ export class EditorState {
 		if (!this.projects.some((project) => project.id === id)) return;
 		this.#syncActiveProject();
 		this.#activateProject(id);
+		this.#rememberActiveProject();
 	}
 
 	/**
@@ -3717,12 +3738,14 @@ export class EditorState {
 
 		if (this.projects.length === 0) {
 			this.newProject(32, 32);
+			void clearLastProject();
 			return;
 		}
 
 		if (wasActive) {
 			const next = this.projects[Math.min(index, this.projects.length - 1)]!;
 			this.#activateProject(next.id);
+			this.#rememberOrClearActiveProject();
 		} else {
 			this.revision++;
 		}
@@ -3821,6 +3844,7 @@ export class EditorState {
 			...(options.filePath ? { filePath: options.filePath } : {}),
 		});
 		this.#activateProject(id);
+		this.#rememberActiveProject();
 		return id;
 	}
 
@@ -3883,6 +3907,7 @@ export class EditorState {
 		});
 		this.projects.push({ id, name, dirty: true, modified: true, sharedId: id });
 		this.#activateProject(id);
+		this.#rememberActiveProject();
 	}
 
 	/** Adds an imported image as a new normal layer on the active frame. */
@@ -4414,6 +4439,41 @@ export class EditorState {
 		// A saved project no longer needs a crash-recovery snapshot.
 		void deleteAutosave(this.#activeSharedId());
 		this.#syncActiveProject();
+		this.#rememberActiveProject();
+	}
+
+	#writeLastProject(
+		name: string,
+		bytes: Uint8Array,
+		filePath: string | null,
+	): void {
+		void writeLastProject({
+			name,
+			bytes,
+			...(filePath ? { filePath } : {}),
+			savedAt: Date.now(),
+		});
+	}
+
+	#rememberActiveProject(): void {
+		if (!this.modified && !this.activeFilePath) return;
+		try {
+			this.#writeLastProject(
+				this.name,
+				this.#serializeActiveProject(),
+				this.activeFilePath,
+			);
+		} catch {
+			// Oversized documents cannot be written to startup storage.
+		}
+	}
+
+	#rememberOrClearActiveProject(): void {
+		if (this.modified || this.activeFilePath) {
+			this.#rememberActiveProject();
+		} else {
+			void clearLastProject();
+		}
 	}
 
 	#serializeActiveProject(): Uint8Array<ArrayBuffer> {

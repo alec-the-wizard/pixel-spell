@@ -120,7 +120,7 @@
 							<button
 								type="button"
 								class={cn(
-									"rounded-md px-2 py-1 text-[11px] transition-colors",
+									"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 									source === option.id
 										? "bg-accent text-foreground"
 										: "text-muted-foreground hover:bg-accent/60",
@@ -133,7 +133,7 @@
 							</button>
 						{/each}
 					</div>
-					<span class="text-[10px] text-muted-foreground">{sourceHint}</span>
+					<span class="text-[0.625rem] text-muted-foreground">{sourceHint}</span>
 				</div>
 
 				<label
@@ -141,7 +141,7 @@
 				>
 					<span class="grid gap-0.5">
 						<span class="text-xs font-medium">Invert brightness</span>
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							Use the low end of the gradient for bright pixels.
 						</span>
 					</span>
@@ -156,7 +156,7 @@
 						<button
 							type="button"
 							class={cn(
-								"rounded-md px-2 py-1 text-[11px] transition-colors",
+								"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 								scope === "active-cel"
 									? "bg-accent text-foreground"
 									: "text-muted-foreground hover:bg-accent/60",
@@ -169,7 +169,7 @@
 						<button
 							type="button"
 							class={cn(
-								"rounded-md px-2 py-1 text-[11px] transition-colors",
+								"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 								scope === "visible-layers"
 									? "bg-accent text-foreground"
 									: "text-muted-foreground hover:bg-accent/60",
@@ -182,7 +182,7 @@
 					</div>
 					<span
 						class={cn(
-							"text-[10px]",
+							"text-[0.625rem]",
 							canApply ? "text-muted-foreground" : "text-destructive",
 						)}
 					>
@@ -191,7 +191,7 @@
 				</div>
 
 				<div
-					class="grid gap-1 rounded-lg border px-3 py-2.5 text-[10px] text-muted-foreground"
+					class="grid gap-1 rounded-lg border px-3 py-2.5 text-[0.625rem] text-muted-foreground"
 				>
 					<span class="text-xs font-medium text-foreground">How it works</span>
 					<span>
@@ -217,7 +217,7 @@
 				</div>
 
 				{#if feedback}
-					<p class="text-[11px] text-muted-foreground" aria-live="polite">
+					<p class="text-[0.6875rem] text-muted-foreground" aria-live="polite">
 						{feedback}
 					</p>
 				{/if}

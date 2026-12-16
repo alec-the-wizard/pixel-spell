@@ -140,7 +140,7 @@
 				<div class="grid gap-1.5">
 					<div class="flex items-center justify-between gap-2">
 						<Label for="outline-thickness">Thickness</Label>
-						<span class="text-[10px] tabular-nums text-muted-foreground">
+						<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 							{thickness} px
 						</span>
 					</div>
@@ -155,7 +155,7 @@
 						onblur={normalizeThickness}
 						class="tabular-nums"
 					/>
-					<span class="text-[10px] text-muted-foreground">
+					<span class="text-[0.625rem] text-muted-foreground">
 						{MIN_EFFECT_THICKNESS}–{MAX_EFFECT_THICKNESS} pixels, measured from
 						the sprite edge.
 					</span>
@@ -168,7 +168,7 @@
 							<button
 								type="button"
 								class={cn(
-									"rounded-md px-2 py-1 text-[11px] transition-colors",
+									"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 									placement === option.id
 										? "bg-accent text-foreground"
 										: "text-muted-foreground hover:bg-accent/60",
@@ -181,7 +181,7 @@
 							</button>
 						{/each}
 					</div>
-					<span class="text-[10px] text-muted-foreground">
+					<span class="text-[0.625rem] text-muted-foreground">
 						{PLACEMENTS.find((option) => option.id === placement)?.hint}
 					</span>
 				</div>
@@ -202,7 +202,7 @@
 								aria-label="Outline color"
 							/>
 						</label>
-						<span class="font-mono text-[11px] uppercase text-muted-foreground">
+						<span class="font-mono text-[0.6875rem] uppercase text-muted-foreground">
 							{color}
 						</span>
 					</div>
@@ -213,7 +213,7 @@
 				>
 					<span class="grid gap-0.5">
 						<span class="text-xs font-medium">Diagonal corners</span>
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							Include diagonal neighbors for a softer, rounded edge.
 						</span>
 					</span>
@@ -228,7 +228,7 @@
 						<button
 							type="button"
 							class={cn(
-								"rounded-md px-2 py-1 text-[11px] transition-colors",
+								"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 								scope === "active-cel"
 									? "bg-accent text-foreground"
 									: "text-muted-foreground hover:bg-accent/60",
@@ -241,7 +241,7 @@
 						<button
 							type="button"
 							class={cn(
-								"rounded-md px-2 py-1 text-[11px] transition-colors",
+								"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 								scope === "visible-layers"
 									? "bg-accent text-foreground"
 									: "text-muted-foreground hover:bg-accent/60",
@@ -254,7 +254,7 @@
 					</div>
 					<span
 						class={cn(
-							"text-[10px]",
+							"text-[0.625rem]",
 							canApply ? "text-muted-foreground" : "text-destructive",
 						)}
 					>
@@ -263,7 +263,7 @@
 				</div>
 
 				<div
-					class="grid gap-1 rounded-lg border px-3 py-2.5 text-[10px] text-muted-foreground"
+					class="grid gap-1 rounded-lg border px-3 py-2.5 text-[0.625rem] text-muted-foreground"
 				>
 					<span class="text-xs font-medium text-foreground">How it works</span>
 					<span>
@@ -283,7 +283,7 @@
 				</div>
 
 				{#if feedback}
-					<p class="text-[11px] text-muted-foreground" aria-live="polite">
+					<p class="text-[0.6875rem] text-muted-foreground" aria-live="polite">
 						{feedback}
 					</p>
 				{/if}

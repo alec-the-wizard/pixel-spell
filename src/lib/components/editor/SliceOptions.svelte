@@ -106,7 +106,7 @@
 				</option>
 			{/each}
 		</select>
-		<p class="text-[10px] leading-relaxed text-muted-foreground">
+		<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 			Drag on empty canvas to create a slice. Click a slice to select it, drag inside to move,
 			and drag its handles to resize. Slices cannot overlap.
 		</p>
@@ -199,7 +199,7 @@
 		</div>
 	{:else}
 		<div class="rounded-lg border border-dashed bg-muted/30 p-3">
-			<p class="text-[10px] leading-relaxed text-muted-foreground">
+			<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 				{slices.length === 0
 					? "No slices yet. Drag on the canvas to create the first slice."
 					: "Select a slice above or click one on the canvas to edit its bounds."}

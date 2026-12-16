@@ -4,8 +4,9 @@ import { parseProject, type LoadedProject } from "./file.js";
 export const AUTOSAVE_INTERVAL_MS = 5000;
 
 const DB_NAME = "pixel-spell-autosave";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = "projects";
+const LAST_PROJECT_STORE = "lastProject";
 /** Refuse individual snapshots that would likely exhaust a browser quota. */
 const MAX_RECORD_BYTES = 64 * 1024 * 1024;
 
@@ -32,6 +33,18 @@ export interface RecoveredProject {
 	project: LoadedProject;
 }
 
+/**
+ * The most recently active project, stored separately from dirty recovery
+ * snapshots so "Open last project on startup" can reopen a clean project too.
+ */
+export interface LastProjectRecord {
+	id: "current";
+	name: string;
+	bytes: Uint8Array;
+	filePath?: string;
+	savedAt: number;
+}
+
 let databasePromise: Promise<IDBDatabase | null> | null = null;
 /**
  * IndexedDB transactions are created when the queue reaches them, so a write
@@ -54,6 +67,9 @@ function openDatabase(): Promise<IDBDatabase | null> {
 				const database = request.result;
 				if (!database.objectStoreNames.contains(STORE_NAME)) {
 					database.createObjectStore(STORE_NAME, { keyPath: "id" });
+				}
+				if (!database.objectStoreNames.contains(LAST_PROJECT_STORE)) {
+					database.createObjectStore(LAST_PROJECT_STORE, { keyPath: "id" });
 				}
 			};
 			request.onsuccess = () => resolve(request.result);
@@ -179,6 +195,100 @@ async function readRecords(): Promise<AutosaveRecord[]> {
 		request.onerror = () => resolve([]);
 		transaction.onabort = () => resolve([]);
 	});
+}
+
+function isLastProjectRecord(value: unknown): value is LastProjectRecord {
+	if (!value || typeof value !== "object") return false;
+	const record = value as Partial<LastProjectRecord>;
+	return (
+		record.id === "current" &&
+		typeof record.name === "string" &&
+		record.bytes instanceof Uint8Array &&
+		record.bytes.length > 0 &&
+		(record.filePath === undefined || typeof record.filePath === "string") &&
+		typeof record.savedAt === "number" &&
+		Number.isFinite(record.savedAt)
+	);
+}
+
+async function writeLastProjectRecord(record: LastProjectRecord): Promise<void> {
+	const database = await openDatabase();
+	if (!database) return;
+	await new Promise<void>((resolve) => {
+		let transaction: IDBTransaction;
+		try {
+			transaction = database.transaction(LAST_PROJECT_STORE, "readwrite");
+		} catch {
+			resolve();
+			return;
+		}
+		transaction.oncomplete = () => resolve();
+		transaction.onerror = () => resolve();
+		transaction.onabort = () => resolve();
+		transaction.objectStore(LAST_PROJECT_STORE).put(record);
+	});
+}
+
+async function deleteLastProjectRecord(): Promise<void> {
+	const database = await openDatabase();
+	if (!database) return;
+	await new Promise<void>((resolve) => {
+		let transaction: IDBTransaction;
+		try {
+			transaction = database.transaction(LAST_PROJECT_STORE, "readwrite");
+		} catch {
+			resolve();
+			return;
+		}
+		transaction.oncomplete = () => resolve();
+		transaction.onerror = () => resolve();
+		transaction.onabort = () => resolve();
+		transaction.objectStore(LAST_PROJECT_STORE).delete("current");
+	});
+}
+
+async function readLastProjectRecord(): Promise<LastProjectRecord | null> {
+	const database = await openDatabase();
+	if (!database) return null;
+	return new Promise((resolve) => {
+		let transaction: IDBTransaction;
+		try {
+			transaction = database.transaction(LAST_PROJECT_STORE, "readonly");
+		} catch {
+			resolve(null);
+			return;
+		}
+		const request = transaction.objectStore(LAST_PROJECT_STORE).get("current");
+		request.onsuccess = () => {
+			resolve(isLastProjectRecord(request.result) ? request.result : null);
+		};
+		request.onerror = () => resolve(null);
+		transaction.onabort = () => resolve(null);
+	});
+}
+
+/** Remembers the most recently active project for startup restoration. */
+export function writeLastProject(
+	record: Omit<LastProjectRecord, "id">,
+): Promise<void> {
+	if (
+		record.bytes.length === 0 ||
+		record.bytes.length > MAX_RECORD_BYTES
+	) {
+		return Promise.resolve();
+	}
+	const next: LastProjectRecord = { ...record, id: "current" };
+	return enqueue(() => writeLastProjectRecord(next));
+}
+
+/** Removes the remembered last project (for example after Discard recovery). */
+export function clearLastProject(): Promise<void> {
+	return enqueue(deleteLastProjectRecord);
+}
+
+/** Reads the remembered last project, if one was stored. */
+export function readLastProject(): Promise<LastProjectRecord | null> {
+	return operationQueue.then(readLastProjectRecord);
 }
 
 /** Stores (or replaces) the autosave for one project tab. */

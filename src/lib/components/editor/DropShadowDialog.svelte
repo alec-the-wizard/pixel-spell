@@ -144,7 +144,7 @@
 					<Label>Offset</Label>
 					<div class="grid grid-cols-2 gap-2">
 						<div class="grid gap-1">
-							<Label for="shadow-offset-x" class="text-[10px] font-normal text-muted-foreground">
+							<Label for="shadow-offset-x" class="text-[0.625rem] font-normal text-muted-foreground">
 								X
 							</Label>
 							<Input
@@ -160,7 +160,7 @@
 							/>
 						</div>
 						<div class="grid gap-1">
-							<Label for="shadow-offset-y" class="text-[10px] font-normal text-muted-foreground">
+							<Label for="shadow-offset-y" class="text-[0.625rem] font-normal text-muted-foreground">
 								Y
 							</Label>
 							<Input
@@ -176,7 +176,7 @@
 							/>
 						</div>
 					</div>
-					<span class="text-[10px] text-muted-foreground">
+					<span class="text-[0.625rem] text-muted-foreground">
 						Positive X moves right, positive Y moves down. Range ±
 						{MAX_SHADOW_OFFSET} px.
 					</span>
@@ -185,7 +185,7 @@
 				<div class="grid gap-1.5">
 					<div class="flex items-center justify-between gap-2">
 						<Label for="shadow-spread">Spread</Label>
-						<span class="text-[10px] tabular-nums text-muted-foreground">
+						<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 							{spread} px
 						</span>
 					</div>
@@ -200,7 +200,7 @@
 						onblur={normalizeOffsets}
 						class="tabular-nums"
 					/>
-					<span class="text-[10px] text-muted-foreground">
+					<span class="text-[0.625rem] text-muted-foreground">
 						Thickens the shadow before it is offset.
 					</span>
 				</div>
@@ -221,7 +221,7 @@
 								aria-label="Shadow color"
 							/>
 						</label>
-						<span class="font-mono text-[11px] uppercase text-muted-foreground">
+						<span class="font-mono text-[0.6875rem] uppercase text-muted-foreground">
 							{color}
 						</span>
 					</div>
@@ -230,7 +230,7 @@
 				<div class="grid gap-1.5">
 					<div class="flex items-center justify-between gap-2">
 						<Label>Opacity</Label>
-						<span class="text-[10px] tabular-nums text-muted-foreground">
+						<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 							{opacity}%
 						</span>
 					</div>
@@ -254,7 +254,7 @@
 						<button
 							type="button"
 							class={cn(
-								"rounded-md px-2 py-1 text-[11px] transition-colors",
+								"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 								scope === "active-cel"
 									? "bg-accent text-foreground"
 									: "text-muted-foreground hover:bg-accent/60",
@@ -267,7 +267,7 @@
 						<button
 							type="button"
 							class={cn(
-								"rounded-md px-2 py-1 text-[11px] transition-colors",
+								"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 								scope === "visible-layers"
 									? "bg-accent text-foreground"
 									: "text-muted-foreground hover:bg-accent/60",
@@ -280,7 +280,7 @@
 					</div>
 					<span
 						class={cn(
-							"text-[10px]",
+							"text-[0.625rem]",
 							canApply ? "text-muted-foreground" : "text-destructive",
 						)}
 					>
@@ -289,7 +289,7 @@
 				</div>
 
 				<div
-					class="grid gap-1 rounded-lg border px-3 py-2.5 text-[10px] text-muted-foreground"
+					class="grid gap-1 rounded-lg border px-3 py-2.5 text-[0.625rem] text-muted-foreground"
 				>
 					<span class="text-xs font-medium text-foreground">How it works</span>
 					<span>
@@ -308,13 +308,13 @@
 				</div>
 
 				{#if zeroOffset}
-					<p class="text-[11px] text-muted-foreground">
+					<p class="text-[0.6875rem] text-muted-foreground">
 						Offset and spread are both zero, so the shadow would sit directly
 						behind the sprite and stay invisible.
 					</p>
 				{/if}
 				{#if feedback}
-					<p class="text-[11px] text-muted-foreground" aria-live="polite">
+					<p class="text-[0.6875rem] text-muted-foreground" aria-live="polite">
 						{feedback}
 					</p>
 				{/if}

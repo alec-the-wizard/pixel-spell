@@ -280,7 +280,7 @@
 							role="tab"
 							aria-selected={activeTab === tab}
 							class={cn(
-								"flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+								"flex min-w-0 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[0.6875rem] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
 								activeTab === tab
 									? "bg-background text-foreground shadow-sm ring-1 ring-border/60"
 									: "text-muted-foreground hover:text-foreground",
@@ -333,7 +333,7 @@
 						</div>
 
 						<div
-							class="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground"
+							class="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2 text-[0.6875rem] text-muted-foreground"
 						>
 							<span class="font-mono tabular-nums">
 								{project.originalWidth} × {project.originalHeight} px
@@ -384,7 +384,7 @@
 							</div>
 						</div>
 						<div
-							class="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground"
+							class="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2 text-[0.6875rem] text-muted-foreground"
 						>
 							<span class="font-mono tabular-nums">
 								{project.width} × {project.height} px image
@@ -424,7 +424,7 @@
 							</div>
 						</div>
 						<div
-							class="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground"
+							class="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2 text-[0.6875rem] text-muted-foreground"
 						>
 							<span class="font-mono tabular-nums">
 								{project.width} × {project.height} px image
@@ -466,7 +466,7 @@
 							{/if}
 						</div>
 						<div
-							class="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground"
+							class="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2 text-[0.6875rem] text-muted-foreground"
 						>
 							<span class="font-mono tabular-nums">
 								{reference.width} × {reference.height} px source

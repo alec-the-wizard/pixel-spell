@@ -125,26 +125,26 @@
 					<span class="truncate text-xs font-medium">{font.name}</span>
 					{#if font.source === "builtin"}
 						<span
-							class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-muted-foreground"
+							class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[0.5625rem] uppercase tracking-wide text-muted-foreground"
 						>
 							Built-in
 						</span>
 					{:else if font.source === "custom"}
 						<span
-							class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-muted-foreground"
+							class="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[0.5625rem] uppercase tracking-wide text-muted-foreground"
 						>
 							Custom
 						</span>
 					{/if}
 				</span>
 				<span
-					class="mt-0.5 block truncate text-[15px] leading-6 text-foreground"
+					class="mt-0.5 block truncate text-[0.9375rem] leading-6 text-foreground"
 					style={fontFamilyStyle(font)}
 				>
 					The quick brown fox 0123
 				</span>
 				{#if font.credit || font.license}
-					<span class="block text-[10px] text-muted-foreground">
+					<span class="block text-[0.625rem] text-muted-foreground">
 						{#if font.credit}By {font.credit}{/if}
 						{#if font.credit && font.license} · {/if}
 						{#if font.license}{font.license}{/if}
@@ -227,10 +227,10 @@
 				{#if builtins.length > 0}
 					<section class="space-y-1.5">
 						<div class="flex items-center justify-between gap-3 px-1">
-							<h3 class="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+							<h3 class="text-[0.625rem] font-semibold uppercase tracking-wide text-muted-foreground">
 								Pixel fonts
 							</h3>
-							<span class="text-[10px] text-muted-foreground">16 px native grid</span>
+							<span class="text-[0.625rem] text-muted-foreground">16 px native grid</span>
 						</div>
 						<div class="grid gap-1.5">
 							{#each builtins as font (font.id)}
@@ -242,10 +242,10 @@
 
 				<section class="space-y-1.5">
 					<div class="flex items-center justify-between gap-3 px-1">
-						<h3 class="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+						<h3 class="text-[0.625rem] font-semibold uppercase tracking-wide text-muted-foreground">
 							My fonts
 						</h3>
-						<span class="text-[10px] text-muted-foreground">Saved in this browser</span>
+						<span class="text-[0.625rem] text-muted-foreground">Saved in this browser</span>
 					</div>
 					{#if customFonts.length > 0}
 						<div class="grid gap-1.5">
@@ -255,7 +255,7 @@
 						</div>
 					{:else if !needle}
 						<div
-							class="rounded-lg border border-dashed bg-muted/20 px-3 py-4 text-center text-[11px] text-muted-foreground"
+							class="rounded-lg border border-dashed bg-muted/20 px-3 py-4 text-center text-[0.6875rem] text-muted-foreground"
 						>
 							No custom fonts yet. Use <span class="font-medium text-foreground">Add font file…</span>
 							to load a TTF, OTF, TTC, OTC, WOFF, or WOFF2 font.
@@ -266,11 +266,11 @@
 				{#if desktop}
 					<section class="space-y-1.5">
 						<div class="flex items-center justify-between gap-3 px-1">
-							<h3 class="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+							<h3 class="text-[0.625rem] font-semibold uppercase tracking-wide text-muted-foreground">
 								Installed system fonts
 							</h3>
 							{#if fontLibrary.systemLoaded}
-								<span class="text-[10px] text-muted-foreground">
+								<span class="text-[0.625rem] text-muted-foreground">
 									{systemFonts.length} found
 								</span>
 							{/if}
@@ -295,7 +295,7 @@
 								{/each}
 							</div>
 							{#if systemFonts.length > visibleSystemFonts.length}
-								<p class="px-1 text-[10px] text-muted-foreground">
+								<p class="px-1 text-[0.625rem] text-muted-foreground">
 									Showing {visibleSystemFonts.length} of {systemFonts.length} fonts. Type to
 									narrow the list.
 								</p>
@@ -315,7 +315,7 @@
 				{/if}
 			</div>
 
-			<p class="text-[10px] leading-relaxed text-muted-foreground">
+			<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 				Built-in fonts are by Daniel Linssen and licensed as CC0. Custom font files are
 				stored in this browser; installed fonts are available in the desktop app.
 			</p>

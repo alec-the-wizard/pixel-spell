@@ -37,6 +37,7 @@
 	import { Separator } from "$lib/components/ui/separator/index.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
 	import { normalizeAnimationMode } from "$lib/editor/doc.js";
+	import { preferences } from "$lib/editor/preferences.svelte.js";
 	import type { Layer } from "$lib/editor/types.js";
 	import { cn } from "$lib/utils.js";
 	import DuplicateFramesDialog from "./DuplicateFramesDialog.svelte";
@@ -144,6 +145,9 @@
 	const FRAME_COLUMN_WIDTH = 56; // w-14
 	const LAYER_ROW_HEIGHT = 56; // h-14
 	const OVERSCAN = 4;
+	const uiScale = $derived(preferences.scale);
+	const frameColumnWidth = $derived(FRAME_COLUMN_WIDTH * uiScale);
+	const layerRowHeight = $derived(LAYER_ROW_HEIGHT * uiScale);
 
 	/** Deepest nesting level, so the layer column can grow to fit its guides. */
 	let maxLayerDepth = $derived.by(() => {
@@ -164,7 +168,7 @@
 		return max;
 	});
 	let layerColumnWidth = $derived(
-		BASE_LAYER_COLUMN_WIDTH + maxLayerDepth * LAYER_INDENT,
+		(BASE_LAYER_COLUMN_WIDTH + maxLayerDepth * LAYER_INDENT) * uiScale,
 	);
 
 	let scrollElement = $state<HTMLDivElement | null>(null);
@@ -178,7 +182,7 @@
 	let firstFrame = $derived(
 		Math.max(
 			0,
-			Math.floor(scrollLeft / FRAME_COLUMN_WIDTH) - OVERSCAN,
+			Math.floor(scrollLeft / frameColumnWidth) - OVERSCAN,
 		),
 	);
 	let lastFrame = $derived(
@@ -188,7 +192,7 @@
 				firstFrame,
 				Math.ceil(
 					(scrollLeft + viewportWidth - layerColumnWidth) /
-						FRAME_COLUMN_WIDTH,
+						frameColumnWidth,
 				) +
 					OVERSCAN -
 					1,
@@ -209,14 +213,14 @@
 	let displayLayers = $derived(editor.timelineLayers);
 
 	let firstLayer = $derived(
-		Math.max(0, Math.floor(scrollTop / LAYER_ROW_HEIGHT) - OVERSCAN),
+		Math.max(0, Math.floor(scrollTop / layerRowHeight) - OVERSCAN),
 	);
 	let lastLayer = $derived(
 		Math.min(
 			displayLayers.length - 1,
 			Math.max(
 				firstLayer,
-				Math.ceil((scrollTop + viewportHeight) / LAYER_ROW_HEIGHT) +
+				Math.ceil((scrollTop + viewportHeight) / layerRowHeight) +
 					OVERSCAN -
 					1,
 			),
@@ -606,7 +610,7 @@
 		<span class="text-xs font-medium">Timeline</span>
 		<Badge
 			variant="secondary"
-			class="h-5 px-1.5 text-[10px] tabular-nums"
+			class="h-5 px-1.5 text-[0.625rem] tabular-nums"
 			title={`${editor.doc.layers.length} layers, ${editor.frameCount} frames`}
 		>
 			{editor.doc.layers.length} × {editor.frameCount}
@@ -614,7 +618,7 @@
 		{#if editor.selectedFrameCount > 1}
 			<Badge
 				variant="outline"
-				class="h-5 px-1.5 text-[10px] tabular-nums"
+				class="h-5 px-1.5 text-[0.625rem] tabular-nums"
 				title={`${editor.selectedFrameCount} frames selected`}
 			>
 				{editor.selectedFrameCount} frames
@@ -623,7 +627,7 @@
 		{#if editor.selectedLayerCount > 1}
 			<Badge
 				variant="outline"
-				class="h-5 px-1.5 text-[10px] tabular-nums"
+				class="h-5 px-1.5 text-[0.625rem] tabular-nums"
 				title={`${editor.selectedLayerCount} layers selected`}
 			>
 				{editor.selectedLayerCount} layers
@@ -915,7 +919,7 @@
 				<SkipForward class="size-3.5" />
 			</Button>
 
-			<div class="ml-1 flex items-center gap-1 text-[10px] text-muted-foreground">
+			<div class="ml-1 flex items-center gap-1 text-[0.625rem] text-muted-foreground">
 				<Input
 					type="number"
 					min={1}
@@ -924,14 +928,14 @@
 					onchange={(event) => editor.setFps(Number(event.currentTarget.value))}
 					aria-label="Frames per second"
 					title="Fallback frames per second for frames without a custom duration"
-					class="h-6 w-12 px-1 text-center font-mono text-[11px]"
+					class="h-6 w-12 px-1 text-center font-mono text-[0.6875rem]"
 				/>
 				<span>fps</span>
 			</div>
 
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger
-					class="ml-0.5 flex h-6 items-center gap-1 rounded-md px-1.5 text-[10px] text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+					class="ml-0.5 flex h-6 items-center gap-1 rounded-md px-1.5 text-[0.625rem] text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 					aria-label={`Animation mode: ${animationModeLabel}`}
 					title={`Animation mode: ${animationModeLabel}`}
 				>
@@ -999,7 +1003,7 @@
 						scope="col"
 						class="sticky left-0 top-0 z-40 h-6 w-[var(--layer-col-width)] min-w-[var(--layer-col-width)] max-w-[var(--layer-col-width)] border-b border-r bg-background px-3 text-left align-middle"
 					>
-						<span class="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">
+						<span class="flex items-center gap-1 text-[0.5625rem] font-semibold uppercase tracking-wider text-muted-foreground">
 							<Tag class="size-2.5" />
 							Tags
 						</span>
@@ -1041,7 +1045,7 @@
 										class="size-1.5 shrink-0 rounded-full"
 										style:background={tagDot(group.tag)}
 									></span>
-									<span class="truncate text-[9px] font-medium text-foreground/80">
+									<span class="truncate text-[0.5625rem] font-medium text-foreground/80">
 										{group.tag}
 									</span>
 								</button>
@@ -1162,7 +1166,7 @@
 							<button
 								type="button"
 								class={cn(
-									"relative flex h-8 w-full flex-col items-center justify-center gap-0.5 font-mono text-[10px] leading-none text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+									"relative flex h-8 w-full flex-col items-center justify-center gap-0.5 font-mono text-[0.625rem] leading-none text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
 									selected || index === editor.activeFrame
 										? "bg-primary/15 hover:bg-primary/25"
 										: "hover:bg-accent hover:text-foreground",
@@ -1187,7 +1191,7 @@
 								</span>
 								<span
 									class={cn(
-										"text-[7px] font-normal whitespace-nowrap",
+										"text-[0.4375rem] font-normal whitespace-nowrap",
 										frame.duration !== undefined ? "opacity-95" : "opacity-60",
 									)}
 								>
@@ -1239,7 +1243,7 @@
 						<td
 							colspan={editor.doc.frames.length + 3}
 							class="border-b p-0"
-							style:height={`${leadingLayerRows * LAYER_ROW_HEIGHT}px`}
+							style:height={`${leadingLayerRows * layerRowHeight}px`}
 						></td>
 					</tr>
 				{/if}
@@ -1273,7 +1277,7 @@
 						<td
 							colspan={editor.doc.frames.length + 3}
 							class="p-0"
-							style:height={`${trailingLayerRows * LAYER_ROW_HEIGHT}px`}
+							style:height={`${trailingLayerRows * layerRowHeight}px`}
 						></td>
 					</tr>
 				{/if}
@@ -1502,7 +1506,7 @@
 		style:left={`${contextMenu.x}px`}
 		style:top={`${contextMenu.y}px`}
 	>
-		<div class="px-2 py-1 text-[10px] font-medium text-muted-foreground">
+		<div class="px-2 py-1 text-[0.625rem] font-medium text-muted-foreground">
 			{contextTitle}
 		</div>
 		{#if contextMenu.kind === "layer"}

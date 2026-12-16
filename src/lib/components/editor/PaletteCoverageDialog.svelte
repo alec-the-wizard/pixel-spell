@@ -51,17 +51,17 @@
 		<div class="grid gap-4">
 			<div class="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-4">
 				<div class="bg-popover px-2.5 py-1.5">
-					<p class="text-[9px] font-medium uppercase tracking-wider text-muted-foreground">
+					<p class="text-[0.5625rem] font-medium uppercase tracking-wider text-muted-foreground">
 						Used
 					</p>
 					<p class="text-sm font-semibold tabular-nums">
-						{analysis.usedColors}<span class="text-[10px] font-normal text-muted-foreground"
+						{analysis.usedColors}<span class="text-[0.625rem] font-normal text-muted-foreground"
 							> / {analysis.paletteSize}</span
 						>
 					</p>
 				</div>
 				<div class="bg-popover px-2.5 py-1.5">
-					<p class="text-[9px] font-medium uppercase tracking-wider text-muted-foreground">
+					<p class="text-[0.5625rem] font-medium uppercase tracking-wider text-muted-foreground">
 						Unused
 					</p>
 					<p
@@ -74,13 +74,13 @@
 					</p>
 				</div>
 				<div class="bg-popover px-2.5 py-1.5">
-					<p class="text-[9px] font-medium uppercase tracking-wider text-muted-foreground">
+					<p class="text-[0.5625rem] font-medium uppercase tracking-wider text-muted-foreground">
 						Coverage
 					</p>
 					<p class="text-sm font-semibold tabular-nums">{coveragePercent}%</p>
 				</div>
 				<div class="bg-popover px-2.5 py-1.5">
-					<p class="text-[9px] font-medium uppercase tracking-wider text-muted-foreground">
+					<p class="text-[0.5625rem] font-medium uppercase tracking-wider text-muted-foreground">
 						Painted pixels
 					</p>
 					<p class="text-sm font-semibold tabular-nums">
@@ -93,14 +93,14 @@
 				<div class="grid min-w-0 content-start gap-1.5">
 					<div class="flex items-baseline justify-between gap-2">
 						<span class="text-xs font-medium">Palette usage</span>
-						<span class="truncate text-[10px] tabular-nums text-muted-foreground">
+						<span class="truncate text-[0.625rem] tabular-nums text-muted-foreground">
 							{analysis.matchedPixels.toLocaleString()} /
 							{analysis.paintedPixels.toLocaleString()} px on palette
 						</span>
 					</div>
 					{#if analysis.paintedPixels === 0}
 						<p
-							class="rounded-lg border border-dashed px-3 py-6 text-center text-[10px] text-muted-foreground"
+							class="rounded-lg border border-dashed px-3 py-6 text-center text-[0.625rem] text-muted-foreground"
 						>
 							Nothing is painted yet. Draw on a layer to see how the palette
 							is used.
@@ -121,7 +121,7 @@
 									></span>
 									<span
 										class={cn(
-											"w-14 shrink-0 font-mono text-[10px] uppercase",
+											"w-14 shrink-0 font-mono text-[0.625rem] uppercase",
 											entry.count === 0
 												? "text-muted-foreground"
 												: "text-foreground",
@@ -137,7 +137,7 @@
 									</div>
 									<span
 										class={cn(
-											"w-14 shrink-0 text-right text-[10px] tabular-nums",
+											"w-14 shrink-0 text-right text-[0.625rem] tabular-nums",
 											entry.count === 0
 												? "text-muted-foreground"
 												: "text-foreground",
@@ -159,7 +159,7 @@
 							<span class="text-xs font-medium">Hue coverage</span>
 							<span
 								class={cn(
-									"text-[10px] tabular-nums text-muted-foreground",
+									"text-[0.625rem] tabular-nums text-muted-foreground",
 									hueGaps > 0 && "text-primary",
 								)}
 							>
@@ -180,7 +180,7 @@
 										: `linear-gradient(to bottom, hsl(${hue(index)} 75% 58%), hsl(${hue(index)} 75% 34%))`}
 									title={`${bin.start}°–${bin.end}°: ${bin.count} ${bin.count === 1 ? "color" : "colors"}`}
 								>
-									<span class="text-[10px] font-medium tabular-nums">{bin.count}</span>
+									<span class="text-[0.625rem] font-medium tabular-nums">{bin.count}</span>
 								</div>
 							{/each}
 						</div>
@@ -193,7 +193,7 @@
 					<div class="grid gap-1">
 						<div class="flex items-baseline justify-between gap-2">
 							<span class="text-xs font-medium">Brightness coverage</span>
-							<span class="text-[10px] text-muted-foreground">palette colors</span>
+							<span class="text-[0.625rem] text-muted-foreground">palette colors</span>
 						</div>
 						<div class="grid grid-cols-8 gap-0.5" aria-label="Palette colors per brightness range">
 							{#each analysis.valueBins as bin (bin.start)}
@@ -211,7 +211,7 @@
 								>
 									<span
 										class={cn(
-											"text-[10px] font-medium tabular-nums",
+											"text-[0.625rem] font-medium tabular-nums",
 											bin.count > 0 && valueShade(bin) > 55
 												? "text-black/80"
 												: "text-white/90",
@@ -232,13 +232,13 @@
 			<div class="grid gap-1.5">
 				<div class="flex items-baseline justify-between gap-2">
 					<span class="text-xs font-medium">Off-palette colors</span>
-					<span class="text-[10px] tabular-nums text-muted-foreground">
+					<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 						{analysis.offPaletteCount.toLocaleString()} found ·
 						{analysis.offPalettePixels.toLocaleString()} px
 					</span>
 				</div>
 				{#if analysis.offPaletteCount === 0}
-					<p class="text-[10px] text-muted-foreground">
+					<p class="text-[0.625rem] text-muted-foreground">
 						Every painted pixel uses a color from the palette.
 					</p>
 				{:else}
@@ -252,13 +252,13 @@
 									class="size-3 shrink-0 rounded-[2px] ring-1 ring-black/10"
 									style:background={entry.color}
 								></span>
-								<span class="text-[9px] tabular-nums text-muted-foreground">
+								<span class="text-[0.5625rem] tabular-nums text-muted-foreground">
 									{entry.count.toLocaleString()}
 								</span>
 							</span>
 						{/each}
 						{#if analysis.offPaletteCount > analysis.offPalette.length}
-							<span class="self-center px-1 text-[9px] text-muted-foreground">
+							<span class="self-center px-1 text-[0.5625rem] text-muted-foreground">
 								+{(analysis.offPaletteCount - analysis.offPalette.length).toLocaleString()} more
 							</span>
 						{/if}
@@ -268,7 +268,7 @@
 		</div>
 
 		<Dialog.Footer class="sm:justify-between">
-			<p class="max-w-80 text-[10px] text-muted-foreground">
+			<p class="max-w-80 text-[0.625rem] text-muted-foreground">
 				{#if readOnlyNotice}
 					{readOnlyNotice}
 				{:else if analysis.unusedColors > 0}

@@ -1,13 +1,18 @@
 <script lang="ts">
 	import { cn } from "$lib/utils.js";
+	import { preferences } from "$lib/editor/preferences.svelte.js";
 	import TimelinePanel from "./TimelinePanel.svelte";
 
 	const MIN_HEIGHT = 180;
 	const DEFAULT_HEIGHT = 280;
 	const STORAGE_KEY = "pixel-spell-timeline-height";
+	let uiScale = $derived(preferences.scale);
 
 	function maxHeight(): number {
-		return Math.max(MIN_HEIGHT, window.innerHeight - 44 - 140);
+		return Math.max(
+			MIN_HEIGHT,
+			(window.innerHeight - (44 + 140) * uiScale) / uiScale,
+		);
 	}
 
 	function clampHeight(value: number): number {
@@ -56,7 +61,7 @@
 
 	function handlePointerMove(event: PointerEvent): void {
 		if (!resizing) return;
-		height = clampHeight(startHeight + (startY - event.clientY));
+		height = clampHeight(startHeight + (startY - event.clientY) / uiScale);
 	}
 
 	function endResize(event?: PointerEvent): void {
@@ -92,6 +97,11 @@
 	}
 
 	$effect(() => {
+		uiScale;
+		height = clampHeight(height);
+	});
+
+	$effect(() => {
 		const onResize = () => {
 			height = clampHeight(height);
 		};
@@ -107,7 +117,10 @@
 	});
 </script>
 
-<div class="relative flex min-h-0 shrink-0 flex-col" style:height={`${height}px`}>
+<div
+	class="relative flex min-h-0 shrink-0 flex-col"
+	style:height={`${height * uiScale}px`}
+>
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<div
@@ -116,9 +129,9 @@
 		role="separator"
 		aria-orientation="horizontal"
 		aria-label="Resize timeline"
-		aria-valuemin={MIN_HEIGHT}
-		aria-valuemax={Math.round(maxHeight())}
-		aria-valuenow={Math.round(height)}
+		aria-valuemin={Math.round(MIN_HEIGHT * uiScale)}
+		aria-valuemax={Math.round(maxHeight() * uiScale)}
+		aria-valuenow={Math.round(height * uiScale)}
 		tabindex="0"
 		onpointerdown={beginResize}
 		onpointermove={handlePointerMove}

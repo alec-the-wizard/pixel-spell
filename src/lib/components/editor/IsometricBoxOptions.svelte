@@ -26,7 +26,7 @@
 			help="Edge width for outlined boxes, and edge and size thickness for filled boxes."
 		/>
 		<span
-			class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+			class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 		>
 			{editor.isometricBoxThickness}px
 		</span>
@@ -64,7 +64,7 @@
 				<Button
 					variant={editor.isometricBoxEdgeMode === mode.id ? "secondary" : "outline"}
 					size="sm"
-					class="h-auto whitespace-normal py-1.5 text-[10px] leading-tight"
+					class="h-auto whitespace-normal py-1.5 text-[0.625rem] leading-tight"
 					onclick={() => (editor.isometricBoxEdgeMode = mode.id)}
 					aria-pressed={editor.isometricBoxEdgeMode === mode.id}
 				>
@@ -104,9 +104,9 @@
 		</div>
 		<div class="space-y-2">
 			<div class="flex items-center justify-between">
-				<span class="text-[10px] text-muted-foreground">Amount</span>
+				<span class="text-[0.625rem] text-muted-foreground">Amount</span>
 				<span
-					class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+					class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 				>
 					{editor.isometricBoxLeftShade}%
 				</span>
@@ -137,9 +137,9 @@
 		</div>
 		<div class="space-y-2">
 			<div class="flex items-center justify-between">
-				<span class="text-[10px] text-muted-foreground">Amount</span>
+				<span class="text-[0.625rem] text-muted-foreground">Amount</span>
 				<span
-					class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+					class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 				>
 					{editor.isometricBoxRightShade}%
 				</span>
@@ -156,13 +156,13 @@
 {/if}
 
 <div class="rounded-lg border border-dashed bg-muted/30 p-3">
-	<p class="text-[10px] leading-relaxed text-muted-foreground">
+	<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 		Click to place the corner, each side end, and the height to finish the box.
-		Hold <kbd class="rounded border bg-muted px-1 font-mono text-[9px]">Shift</kbd> to
-		snap the next basis point, <kbd class="rounded border bg-muted px-1 font-mono text-[9px]">Alt</kbd>
+		Hold <kbd class="rounded border bg-muted px-1 font-mono text-[0.5625rem]">Shift</kbd> to
+		snap the next basis point, <kbd class="rounded border bg-muted px-1 font-mono text-[0.5625rem]">Alt</kbd>
 		while moving to shift the whole box, and
-		<kbd class="rounded border bg-muted px-1 font-mono text-[9px]">Ctrl</kbd> to remove
+		<kbd class="rounded border bg-muted px-1 font-mono text-[0.5625rem]">Ctrl</kbd> to remove
 		the last point. Press
-		<kbd class="rounded border bg-muted px-1 font-mono text-[9px]">Esc</kbd> to cancel.
+		<kbd class="rounded border bg-muted px-1 font-mono text-[0.5625rem]">Esc</kbd> to cancel.
 	</p>
 </div>

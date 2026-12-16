@@ -147,7 +147,7 @@
 					placeholder="Optional metadata"
 					autocomplete="off"
 				/>
-				<p class="text-[10px] text-muted-foreground">
+				<p class="text-[0.625rem] text-muted-foreground">
 					Single-line metadata saved with this layer in project files.
 				</p>
 			</div>
@@ -155,7 +155,7 @@
 			<div class="grid gap-1.5">
 				<div class="flex items-center justify-between">
 					<Label for="layer-opacity">Opacity</Label>
-					<span class="font-mono text-[10px] tabular-nums text-muted-foreground">
+					<span class="font-mono text-[0.625rem] tabular-nums text-muted-foreground">
 						{opacity}%
 					</span>
 				</div>
@@ -216,7 +216,7 @@
 				<div class="grid gap-3 rounded-lg border p-3">
 					<div class="flex items-center justify-between">
 						<span class="text-xs font-medium">Tilemap</span>
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							{layer.tilemaps?.length ?? 0} frames
 						</span>
 					</div>
@@ -235,7 +235,7 @@
 					<label class="flex items-center justify-between gap-3 text-xs text-muted-foreground">
 						<span>
 							Place-only mode
-							<span class="block text-[10px]">Use a layer-specific grid size and shape.</span>
+							<span class="block text-[0.625rem]">Use a layer-specific grid size and shape.</span>
 						</span>
 						<Switch
 							checked={tilePlaceOnly}
@@ -301,7 +301,7 @@
 			<div class="grid gap-2">
 				<div class="flex items-center justify-between">
 					<Label>Color</Label>
-					<span class="text-[10px] text-muted-foreground">
+					<span class="text-[0.625rem] text-muted-foreground">
 						{color ? layerColorName(color) : "No color"}
 					</span>
 				</div>
@@ -353,7 +353,7 @@
 					</label>
 				</div>
 
-				<p class="text-[10px] text-muted-foreground">
+				<p class="text-[0.625rem] text-muted-foreground">
 					The color shades this {isGroup ? "group's" : "layer's"} header and
 					timeline track. It is never exported.
 				</p>

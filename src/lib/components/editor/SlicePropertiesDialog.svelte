@@ -204,7 +204,7 @@
 								/>
 							</div>
 						</div>
-						<p class="text-[10px] text-muted-foreground">
+						<p class="text-[0.625rem] text-muted-foreground">
 							Position and size in pixels. Slices stay inside the canvas and cannot
 							overlap.
 						</p>
@@ -225,7 +225,7 @@
 					<div class="grid gap-1.5">
 						<div class="flex items-center justify-between">
 							<Label>Color</Label>
-							<span class="text-[10px] text-muted-foreground">{colorLabel}</span>
+							<span class="text-[0.625rem] text-muted-foreground">{colorLabel}</span>
 						</div>
 						<div class="flex flex-wrap gap-1.5">
 							{#each LAYER_COLOR_PRESETS as preset (preset.value)}
@@ -252,7 +252,7 @@
 							<Button
 								variant="outline"
 								size="sm"
-								class="h-7 px-2 text-[11px]"
+								class="h-7 px-2 text-[0.6875rem]"
 								disabled={!color}
 								onclick={() => choose(null)}
 							>
@@ -260,7 +260,7 @@
 								No color
 							</Button>
 							<label
-								class="ml-auto flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+								class="ml-auto flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-[0.6875rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 								title="Pick a custom slice color"
 							>
 								<input
@@ -273,7 +273,7 @@
 								Custom
 							</label>
 						</div>
-						<p class="text-[10px] text-muted-foreground">
+						<p class="text-[0.625rem] text-muted-foreground">
 							Canvas preview only; slices are not exported.
 						</p>
 					</div>
@@ -284,7 +284,7 @@
 						<div class="flex items-center justify-between gap-3">
 							<div>
 								<Label for="slice-properties-nine">9-slice</Label>
-								<p class="text-[10px] text-muted-foreground">
+								<p class="text-[0.625rem] text-muted-foreground">
 									Corner and edge insets for nine-patch rendering.
 								</p>
 							</div>
@@ -349,7 +349,7 @@
 						<div class="flex items-center justify-between gap-3">
 							<div>
 								<Label for="slice-properties-pivot">Pivot</Label>
-								<p class="text-[10px] text-muted-foreground">
+								<p class="text-[0.625rem] text-muted-foreground">
 									Anchor measured from the slice's top-left corner.
 								</p>
 							</div>

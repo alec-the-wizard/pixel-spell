@@ -89,7 +89,7 @@
 						Use FPS
 					</Button>
 				</div>
-				<p class="text-[10px] text-muted-foreground">
+				<p class="text-[0.625rem] text-muted-foreground">
 					Milliseconds. Leave empty to use the project frame rate ({fallbackDuration} ms
 					per frame).
 				</p>
@@ -104,7 +104,7 @@
 					placeholder="e.g. walk, idle, attack"
 					autocomplete="off"
 				/>
-				<p class="text-[10px] text-muted-foreground">
+				<p class="text-[0.625rem] text-muted-foreground">
 					Contiguous frames with the same tag form a tag range above the timeline.
 				</p>
 			</div>
@@ -118,7 +118,7 @@
 					placeholder="Optional metadata"
 					autocomplete="off"
 				/>
-				<p class="text-[10px] text-muted-foreground">
+				<p class="text-[0.625rem] text-muted-foreground">
 					Single-line metadata saved with the selected frame or frames.
 				</p>
 			</div>

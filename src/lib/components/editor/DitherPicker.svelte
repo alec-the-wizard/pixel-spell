@@ -38,7 +38,7 @@
 					<span class="block truncate text-xs font-medium">
 						{editor.activeDitherPattern.name}
 					</span>
-					<span class="block text-[10px] text-muted-foreground">
+					<span class="block text-[0.625rem] text-muted-foreground">
 						{editor.activeDitherPattern.mask.width} × {editor.activeDitherPattern.mask.height} px
 					</span>
 				</span>
@@ -49,7 +49,7 @@
 		<div class="space-y-2.5">
 			<div class="flex items-center justify-between">
 				<span class="text-xs font-medium">Dither patterns</span>
-				<span class="text-[10px] text-muted-foreground">Tiled preview</span>
+				<span class="text-[0.625rem] text-muted-foreground">Tiled preview</span>
 			</div>
 			<div class="grid grid-cols-5 gap-1.5" role="listbox" aria-label="Dither patterns">
 				{#each allDitherPatterns() as pattern (pattern.id)}

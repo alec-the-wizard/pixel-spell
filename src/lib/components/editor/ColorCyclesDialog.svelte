@@ -273,7 +273,7 @@
 					<div class="grid gap-1.5">
 						<div class="flex items-center justify-between gap-2">
 							<Label for="cycle-start">Range</Label>
-							<span class="text-[10px] tabular-nums text-muted-foreground">
+							<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 								{rangeLength} colors · {period} phases
 							</span>
 						</div>
@@ -283,7 +283,7 @@
 								"First color in the cycle range",
 								(index) => changeRange(index, range.end),
 							)}
-							<span class="text-[10px] text-muted-foreground">to</span>
+							<span class="text-[0.625rem] text-muted-foreground">to</span>
 							{@render colorPicker(
 								range.end,
 								"Last color in the cycle range",
@@ -310,7 +310,7 @@
 									<button
 										type="button"
 										class={cn(
-											"rounded px-1 py-1 text-center text-[11px] transition-colors",
+											"rounded px-1 py-1 text-center text-[0.6875rem] transition-colors",
 											direction === option.id
 												? "bg-accent text-foreground"
 												: "text-muted-foreground hover:bg-accent/60",
@@ -346,7 +346,7 @@
 						<div class="flex items-center justify-between">
 							<Label>Preview</Label>
 							<div class="flex items-center gap-2">
-								<span class="text-[10px] tabular-nums text-muted-foreground">
+								<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 									Phase {phase + 1}/{period}
 								</span>
 								<Button
@@ -384,7 +384,7 @@
 							onValueChange={onPhaseChange}
 							aria-label="Cycle phase"
 						/>
-						<div class="flex items-center justify-between text-[10px] text-muted-foreground">
+						<div class="flex items-center justify-between text-[0.625rem] text-muted-foreground">
 							<span>Shift +{shift}</span>
 							<span>{editor.paletteCycleMs} ms per step</span>
 						</div>
@@ -395,7 +395,7 @@
 					<div class="flex items-center justify-between gap-2 rounded-lg border p-3">
 						<span class="grid gap-0.5">
 							<span class="text-xs font-medium">Bake phase</span>
-							<span class="text-[10px] text-muted-foreground">
+							<span class="text-[0.625rem] text-muted-foreground">
 								Writes the shown colors into visible layers.
 							</span>
 						</span>
@@ -407,7 +407,7 @@
 					<div class="grid gap-2.5 rounded-lg border p-3">
 						<div class="flex items-center justify-between gap-2">
 							<span class="text-xs font-medium">Generate animation</span>
-							<span class="text-[10px] text-muted-foreground">One cycle pass</span>
+							<span class="text-[0.625rem] text-muted-foreground">One cycle pass</span>
 						</div>
 						<div class="grid grid-cols-[5.5rem_1fr] gap-2">
 							<div class="grid gap-1">
@@ -437,10 +437,10 @@
 							</div>
 						</div>
 						<div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-							<span class="text-[10px] text-muted-foreground">
+							<span class="text-[0.625rem] text-muted-foreground">
 								Generated frames become the animation range
 							</span>
-							<span class="text-[10px] text-muted-foreground">
+							<span class="text-[0.625rem] text-muted-foreground">
 								2–{Math.max(2, period)} steps · {remainingFrames} slots left
 							</span>
 						</div>
@@ -448,14 +448,14 @@
 							<Sparkles class="size-3.5" />
 							Generate {steps} frames
 						</Button>
-						<p class="text-[10px] text-muted-foreground">
+						<p class="text-[0.625rem] text-muted-foreground">
 							Each frame lasts {editor.paletteCycleMs} ms and exports with GIF and
 							sprite sheets.
 						</p>
 					</div>
 
 					{#if feedback}
-						<p class="text-[11px] text-muted-foreground" aria-live="polite">
+						<p class="text-[0.6875rem] text-muted-foreground" aria-live="polite">
 							{feedback}
 						</p>
 					{/if}

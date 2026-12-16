@@ -358,7 +358,7 @@
 			<button
 				type="button"
 				class={cn(
-					"rounded-md px-2 py-1 text-[11px] transition-colors",
+					"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 					value === option.id
 						? "bg-accent text-foreground"
 						: "text-muted-foreground hover:bg-accent/60",
@@ -395,7 +395,7 @@
 					aria-label={label}
 				/>
 			</label>
-			<span class="truncate font-mono text-[11px] uppercase text-muted-foreground">
+			<span class="truncate font-mono text-[0.6875rem] uppercase text-muted-foreground">
 				{value}
 			</span>
 		</div>
@@ -430,7 +430,7 @@
 					<div class="grid gap-1.5">
 						<div class="flex items-center justify-between gap-2">
 							<Label for="group-effect-thickness">Thickness</Label>
-							<span class="text-[10px] tabular-nums text-muted-foreground">
+							<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 								{thickness} px
 							</span>
 						</div>
@@ -445,7 +445,7 @@
 							onblur={normalizeNumbers}
 							class="tabular-nums"
 						/>
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							{MIN_EFFECT_THICKNESS}–{MAX_EFFECT_THICKNESS} pixels, measured
 							from the group's silhouette.
 						</span>
@@ -473,7 +473,7 @@
 					>
 						<span class="grid gap-0.5">
 							<span class="text-xs font-medium">Diagonal corners</span>
-							<span class="text-[10px] text-muted-foreground">
+							<span class="text-[0.625rem] text-muted-foreground">
 								Include diagonal neighbors for a softer edge.
 							</span>
 						</span>
@@ -486,7 +486,7 @@
 							<div class="grid gap-1">
 								<Label
 									for="group-effect-offset-x"
-									class="text-[10px] font-normal text-muted-foreground"
+									class="text-[0.625rem] font-normal text-muted-foreground"
 								>
 									X
 								</Label>
@@ -505,7 +505,7 @@
 							<div class="grid gap-1">
 								<Label
 									for="group-effect-offset-y"
-									class="text-[10px] font-normal text-muted-foreground"
+									class="text-[0.625rem] font-normal text-muted-foreground"
 								>
 									Y
 								</Label>
@@ -522,7 +522,7 @@
 								/>
 							</div>
 						</div>
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							Positive X moves right, positive Y moves down.
 						</span>
 					</div>
@@ -530,7 +530,7 @@
 					<div class="grid gap-1.5">
 						<div class="flex items-center justify-between gap-2">
 							<Label for="group-effect-spread">Spread</Label>
-							<span class="text-[10px] tabular-nums text-muted-foreground">
+							<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 								{spread} px
 							</span>
 						</div>
@@ -557,7 +557,7 @@
 					<div class="grid gap-1.5">
 						<div class="flex items-center justify-between gap-2">
 							<Label>Opacity</Label>
-							<span class="text-[10px] tabular-nums text-muted-foreground">
+							<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 								{shadowOpacity}%
 							</span>
 						</div>
@@ -602,7 +602,7 @@
 					<div class="grid gap-1.5">
 						<div class="flex items-center justify-between gap-2">
 							<Label>Tolerance</Label>
-							<span class="text-[10px] tabular-nums text-muted-foreground">
+							<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 								{tolerance}%
 							</span>
 						</div>
@@ -616,7 +616,7 @@
 								changeSlider(value, (next) => (toleranceText = String(next)))}
 							aria-label="Color match tolerance"
 						/>
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							0% matches exactly; higher values also replace nearby shades.
 						</span>
 					</div>
@@ -626,7 +626,7 @@
 					>
 						<span class="grid gap-0.5">
 							<span class="text-xs font-medium">Preserve alpha</span>
-							<span class="text-[10px] text-muted-foreground">
+							<span class="text-[0.625rem] text-muted-foreground">
 								Keep soft pixel edges instead of making every match opaque.
 							</span>
 						</span>
@@ -659,7 +659,7 @@
 						>
 							<span class="grid gap-0.5">
 								<span class="text-xs font-medium">Serpentine scan</span>
-								<span class="text-[10px] text-muted-foreground">
+								<span class="text-[0.625rem] text-muted-foreground">
 									Alternate row direction to break up directional artifacts.
 								</span>
 							</span>
@@ -675,7 +675,7 @@
 							(id) => (target = id as DitherTarget),
 							"grid-cols-2",
 						)}
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							{#if target === "palette"}
 								{paletteAvailable
 									? `${ditherPalette.length} colors captured from the active palette.`
@@ -713,7 +713,7 @@
 							(id) => (gradientSource = id as GradientMapSource),
 							"grid-cols-2",
 						)}
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							{GRADIENT_MAP_SOURCES.find(
 								(option) => option.id === gradientSource,
 							)?.hint ?? ""}
@@ -725,7 +725,7 @@
 					>
 						<span class="grid gap-0.5">
 							<span class="text-xs font-medium">Invert brightness</span>
-							<span class="text-[10px] text-muted-foreground">
+							<span class="text-[0.625rem] text-muted-foreground">
 								Use the low end of the gradient for bright pixels.
 							</span>
 						</span>
@@ -740,14 +740,14 @@
 							(id) => (grayscaleBits = normalizeGrayscaleBits(id)),
 							"grid-cols-4",
 						)}
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							{1 << grayscaleBits} gray levels. Lower depths posterize the group
 							into a hard monochrome ramp.
 						</span>
 					</div>
 
 					<div
-						class="grid gap-1 rounded-lg border px-3 py-2.5 text-[10px] text-muted-foreground"
+						class="grid gap-1 rounded-lg border px-3 py-2.5 text-[0.625rem] text-muted-foreground"
 					>
 						<span class="text-xs font-medium text-foreground">
 							Perceptual luminance
@@ -766,7 +766,7 @@
 							(id) => (colorBlindness = normalizeColorBlindnessType(id)),
 							"grid-cols-2",
 						)}
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							{COLOR_BLINDNESS_OPTIONS.find(
 								(option) => option.id === colorBlindness,
 							)?.description ?? ""}
@@ -776,7 +776,7 @@
 					<div class="grid gap-1.5">
 						<div class="flex items-center justify-between gap-2">
 							<Label>Intensity</Label>
-							<span class="text-[10px] tabular-nums text-muted-foreground">
+							<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 								{colorBlindnessIntensity}%
 							</span>
 						</div>
@@ -793,13 +793,13 @@
 								)}
 							aria-label="Color-blindness intensity"
 						/>
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							0% leaves colors unchanged; 100% applies the full simulation.
 						</span>
 					</div>
 
 					<div
-						class="grid gap-1 rounded-lg border px-3 py-2.5 text-[10px] text-muted-foreground"
+						class="grid gap-1 rounded-lg border px-3 py-2.5 text-[0.625rem] text-muted-foreground"
 					>
 						<span class="text-xs font-medium text-foreground">
 							Accessibility check
@@ -825,7 +825,7 @@
 
 			<div class="grid content-start gap-3">
 				<div
-					class="grid gap-1 rounded-lg border px-3 py-2.5 text-[10px] text-muted-foreground"
+					class="grid gap-1 rounded-lg border px-3 py-2.5 text-[0.625rem] text-muted-foreground"
 				>
 					<span class="text-xs font-medium text-foreground">How it works</span>
 					<span>
@@ -843,7 +843,7 @@
 					</span>
 				</div>
 
-				<div class="grid gap-1 rounded-lg border px-3 py-2.5 text-[10px]">
+				<div class="grid gap-1 rounded-lg border px-3 py-2.5 text-[0.625rem]">
 					<span class="text-xs font-medium">Current summary</span>
 					<span class="text-muted-foreground">
 						{groupEffectSummary({
@@ -860,7 +860,7 @@
 				</div>
 
 				{#if feedback}
-					<p class="text-[11px] text-muted-foreground" aria-live="polite">
+					<p class="text-[0.6875rem] text-muted-foreground" aria-live="polite">
 						{feedback}
 					</p>
 				{/if}

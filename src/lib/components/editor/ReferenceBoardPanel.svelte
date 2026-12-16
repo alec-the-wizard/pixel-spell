@@ -100,8 +100,8 @@
 	>
 		<header class="flex h-9 items-center gap-2 border-b px-2.5">
 			<Images class="size-4 text-muted-foreground" />
-			<span class="text-[11px] font-medium">Reference Board</span>
-			<span class="text-[10px] tabular-nums text-muted-foreground">
+			<span class="text-[0.6875rem] font-medium">Reference Board</span>
+			<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 				{editor.doc.references.length}
 			</span>
 			<div class="ml-auto flex items-center gap-0.5">
@@ -171,10 +171,10 @@
 								<ReferenceThumb {reference} />
 							</span>
 							<span class="min-w-0">
-								<span class="block truncate text-[11px] font-medium">
+								<span class="block truncate text-[0.6875rem] font-medium">
 									{reference.name}
 								</span>
-								<span class="block truncate text-[10px] text-muted-foreground">
+								<span class="block truncate text-[0.625rem] text-muted-foreground">
 									{Math.round(reference.width)} × {Math.round(reference.height)} px ·
 									{Math.round(reference.opacity * 100)}%
 								</span>
@@ -231,7 +231,7 @@
 		{/if}
 
 		{#if error}
-			<p class="border-t px-3 py-2 text-[11px] text-destructive">{error}</p>
+			<p class="border-t px-3 py-2 text-[0.6875rem] text-destructive">{error}</p>
 		{/if}
 
 		{#if active}
@@ -247,7 +247,7 @@
 					}}
 				/>
 				<div class="flex items-center gap-2">
-					<span class="w-14 text-[10px] text-muted-foreground">Opacity</span>
+					<span class="w-14 text-[0.625rem] text-muted-foreground">Opacity</span>
 					<Slider
 						type="single"
 						min={0}
@@ -257,12 +257,12 @@
 						onValueChange={changeOpacity}
 						class="flex-1"
 					/>
-					<span class="w-8 text-right font-mono text-[10px] tabular-nums text-muted-foreground">
+					<span class="w-8 text-right font-mono text-[0.625rem] tabular-nums text-muted-foreground">
 						{opacity}%
 					</span>
 				</div>
 				<div class="flex items-center gap-2">
-					<span class="w-14 text-[10px] text-muted-foreground">Zoom</span>
+					<span class="w-14 text-[0.625rem] text-muted-foreground">Zoom</span>
 					<Slider
 						type="single"
 						min={1}
@@ -273,12 +273,12 @@
 						class="flex-1"
 						aria-label="Reference zoom"
 					/>
-					<span class="w-9 text-right font-mono text-[10px] tabular-nums text-muted-foreground">
+					<span class="w-9 text-right font-mono text-[0.625rem] tabular-nums text-muted-foreground">
 						{Math.round(zoom)}%
 					</span>
 				</div>
 				<div class="flex items-center gap-2">
-					<span class="w-14 text-[10px] text-muted-foreground">Rotation</span>
+					<span class="w-14 text-[0.625rem] text-muted-foreground">Rotation</span>
 					<Slider
 						type="single"
 						min={-180}
@@ -289,7 +289,7 @@
 						class="flex-1"
 						aria-label="Reference rotation"
 					/>
-					<span class="w-9 text-right font-mono text-[10px] tabular-nums text-muted-foreground">
+					<span class="w-9 text-right font-mono text-[0.625rem] tabular-nums text-muted-foreground">
 						{Math.round(rotation)}°
 					</span>
 				</div>

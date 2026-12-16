@@ -86,6 +86,10 @@
 		validateSliceRect,
 	} from "$lib/editor/slice.js";
 	import { editor, type FloatingSelection } from "$lib/editor/editor.svelte.js";
+	import {
+		PIXEL_CHECKER_TILE,
+		preferences,
+	} from "$lib/editor/preferences.svelte.js";
 	import { isSelectionTool, TOOL_BY_ID, usesBrush } from "$lib/editor/tools.js";
 	import type {
 		Guide,
@@ -762,7 +766,7 @@
 		width: number,
 		height: number,
 		currentZoom: number,
-		theme: "light" | "dark",
+		dark: boolean,
 	): void {
 		if (!gridCanvas) return;
 		const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
@@ -774,10 +778,12 @@
 		const context = gridCanvas.getContext("2d");
 		if (!context) return;
 		const styles = getComputedStyle(gridCanvas);
-		const gridFallback =
-			theme === "dark" ? "rgba(255, 255, 255, 0.13)" : "rgba(0, 0, 0, 0.16)";
-		const pixelFallback =
-			theme === "dark" ? "rgba(255, 255, 255, 0.06)" : "rgba(0, 0, 0, 0.07)";
+		const gridFallback = dark
+			? "rgba(255, 255, 255, 0.13)"
+			: "rgba(0, 0, 0, 0.16)";
+		const pixelFallback = dark
+			? "rgba(255, 255, 255, 0.06)"
+			: "rgba(0, 0, 0, 0.07)";
 		drawGridOverlay(context, {
 			width,
 			height,
@@ -798,7 +804,7 @@
 		if (size.cols * size.rows > 6000) return;
 		const primary =
 			styles.getPropertyValue("--primary").trim() ||
-			(theme === "dark" ? "rgba(255,255,255,0.55)" : "rgba(0,0,0,0.55)");
+			(dark ? "rgba(255,255,255,0.55)" : "rgba(0,0,0,0.55)");
 		const scale = dpr * currentZoom;
 		context.save();
 		context.setTransform(scale, 0, 0, scale, 0, 0);
@@ -866,14 +872,15 @@
 		const width = editor.doc.width;
 		const height = editor.doc.height;
 		const currentZoom = zoom;
-		const theme = editor.theme;
+		const dark = editor.darkTheme;
+		editor.themeSignature;
 		editor.activeLayerId;
 		editor.activeTilesetId;
 		editor.activeLayer.tilesetId;
 		editor.revision;
 		if (!gridCanvas) return;
 		const id = requestAnimationFrame(() =>
-			drawGridLayer(settings, width, height, currentZoom, theme),
+			drawGridLayer(settings, width, height, currentZoom, dark),
 		);
 		return () => cancelAnimationFrame(id);
 	});
@@ -1076,7 +1083,8 @@
 		editor.viewport;
 		editor.panX;
 		editor.panY;
-		editor.theme;
+		editor.darkTheme;
+		editor.themeSignature;
 		zoom;
 		canvasWidth;
 		canvasHeight;
@@ -4072,7 +4080,7 @@
 		}
 
 		context.setTransform(dpr, 0, 0, dpr, 0, 0);
-		const dark = editor.theme === "dark";
+		const dark = editor.darkTheme;
 		const bandColor = dark
 			? "rgba(24, 24, 27, 0.94)"
 			: "rgba(250, 250, 250, 0.95)";
@@ -5502,7 +5510,12 @@
 			style:height={`${canvasHeight}px`}
 			style:transform={`translate(calc(-50% + ${editor.panX}px), calc(-50% + ${editor.panY}px)) rotate(${editor.rotation}deg)`}
 		>
-			<div class="checkerboard checkerboard-lg absolute inset-0"></div>
+			<div
+				class="checkerboard checkerboard-lg absolute inset-0"
+				style={preferences.checkerMode === "pixel"
+					? `--checker-tile: ${PIXEL_CHECKER_TILE * zoom}px`
+					: undefined}
+			></div>
 
 			{#each editor.doc.references as reference (reference.id)}
 				{#if reference.visible}
@@ -5659,7 +5672,7 @@
 
 		{#if editor.showRulers && rulerReadout}
 			<div
-				class="pointer-events-none absolute z-30 rounded-md border bg-background/95 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-foreground shadow-sm backdrop-blur"
+				class="pointer-events-none absolute z-30 rounded-md border bg-background/95 px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-foreground shadow-sm backdrop-blur"
 				style:left={`${rulerReadout.x}px`}
 				style:top={`${rulerReadout.y}px`}
 				aria-hidden="true"
@@ -5710,7 +5723,7 @@
 			<Minus class="size-3.5" />
 		</Button>
 		<select
-			class="h-6 cursor-pointer rounded-full bg-transparent px-1.5 font-mono text-[11px] tabular-nums text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+			class="h-6 cursor-pointer rounded-full bg-transparent px-1.5 font-mono text-[0.6875rem] tabular-nums text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 			value={gridPresetValue}
 			onchange={(event) => {
 				const value = (event.currentTarget as HTMLSelectElement).value;
@@ -5765,7 +5778,7 @@
 			<RotateCcw class="size-3.5" />
 		</Button>
 		<select
-			class="h-6 min-w-14 cursor-pointer rounded-full bg-transparent px-1 font-mono text-[11px] tabular-nums text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+			class="h-6 min-w-14 cursor-pointer rounded-full bg-transparent px-1 font-mono text-[0.6875rem] tabular-nums text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 			value={editor.rotation}
 			onchange={(event) =>
 				editor.setRotation(Number((event.currentTarget as HTMLSelectElement).value))}
@@ -5800,7 +5813,7 @@
 		</Button>
 		<button
 			type="button"
-			class="min-w-11 rounded-full px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+			class="min-w-11 rounded-full px-1.5 py-0.5 font-mono text-[0.6875rem] tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 			onclick={() => editor.fitToWindow()}
 			title="Fit to window"
 		>

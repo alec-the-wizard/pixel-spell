@@ -20,7 +20,7 @@
 	 * in light mode and light gray in dark mode so it contrasts with the page.
 	 */
 	let neutralHalfColor = $derived(
-		editor.theme === "dark" ? "#d4d4d8" : "#52525b",
+		editor.darkTheme ? "#d4d4d8" : "#52525b",
 	);
 
 	let toolsDialogOpen = $state(false);
@@ -175,11 +175,11 @@
 						<div class="flex items-center gap-2">
 							<div class="grid gap-0.5">
 								<span class="text-xs font-medium">{tool.label}</span>
-								<span class="text-[11px] opacity-70">{tool.description}</span>
+								<span class="text-[0.6875rem] opacity-70">{tool.description}</span>
 							</div>
 							<kbd
 								data-slot="kbd"
-								class="ml-1 rounded border border-background/25 px-1 font-mono text-[10px] opacity-80"
+								class="ml-1 rounded border border-background/25 px-1 font-mono text-[0.625rem] opacity-80"
 							>
 								{shortcutLabel(tool.id)}
 							</kbd>

@@ -1,13 +1,18 @@
 <script lang="ts">
 	import { cn } from "$lib/utils.js";
+	import { preferences } from "$lib/editor/preferences.svelte.js";
 	import TilesetPanel from "./TilesetPanel.svelte";
 
 	const MIN_WIDTH = 232;
 	const DEFAULT_WIDTH = 296;
 	const STORAGE_KEY = "pixel-spell-tileset-width";
+	let uiScale = $derived(preferences.scale);
 
 	function maxWidth(): number {
-		return Math.max(MIN_WIDTH, Math.min(720, window.innerWidth - 520));
+		return Math.max(
+			MIN_WIDTH,
+			Math.min(720, window.innerWidth / uiScale - 520),
+		);
 	}
 
 	function clampWidth(value: number): number {
@@ -57,7 +62,7 @@
 	function handlePointerMove(event: PointerEvent): void {
 		if (!resizing) return;
 		// The panel sits on the right edge, so moving the divider left grows it.
-		width = clampWidth(startWidth + (startX - event.clientX));
+		width = clampWidth(startWidth + (startX - event.clientX) / uiScale);
 	}
 
 	function endResize(event?: PointerEvent): void {
@@ -93,6 +98,11 @@
 	}
 
 	$effect(() => {
+		uiScale;
+		width = clampWidth(width);
+	});
+
+	$effect(() => {
 		const onResize = () => {
 			width = clampWidth(width);
 		};
@@ -110,7 +120,7 @@
 
 <div
 	class="relative flex min-h-0 shrink-0 flex-col border-l bg-background"
-	style:width={`${width}px`}
+	style:width={`${width * uiScale}px`}
 >
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -120,9 +130,9 @@
 		role="separator"
 		aria-orientation="vertical"
 		aria-label="Resize tileset panel"
-		aria-valuemin={MIN_WIDTH}
-		aria-valuemax={Math.round(maxWidth())}
-		aria-valuenow={Math.round(width)}
+		aria-valuemin={Math.round(MIN_WIDTH * uiScale)}
+		aria-valuemax={Math.round(maxWidth() * uiScale)}
+		aria-valuenow={Math.round(width * uiScale)}
 		tabindex="0"
 		onpointerdown={beginResize}
 		onpointermove={handlePointerMove}

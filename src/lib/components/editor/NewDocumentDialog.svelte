@@ -205,7 +205,7 @@
 									: undefined}
 								aria-hidden="true"
 							></span>
-							<span class="text-[10px]">{option.label}</span>
+							<span class="text-[0.625rem]">{option.label}</span>
 						</Button>
 					{/each}
 				</div>
@@ -225,7 +225,7 @@
 						</Button>
 					{/each}
 				</div>
-				<p class="text-[10px] text-muted-foreground">
+				<p class="text-[0.625rem] text-muted-foreground">
 					{colorModes.find((option) => option.id === colorMode)?.hint}
 				</p>
 			</div>

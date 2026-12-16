@@ -140,12 +140,12 @@
 			<div class="flex items-center gap-1.5">
 				<span class="truncate text-xs font-medium">Tileset</span>
 				{#if tileset}
-					<span class="truncate font-mono text-[10px] text-muted-foreground">
+					<span class="truncate font-mono text-[0.625rem] text-muted-foreground">
 						{tileset.tileWidth}×{tileset.tileHeight}
 					</span>
 				{/if}
 			</div>
-			<p class="truncate text-[10px] text-muted-foreground">
+			<p class="truncate text-[0.625rem] text-muted-foreground">
 				{layer ? `${layer.name} · ${layer.tilePlaceOnly ? "Place-only" : "Tilemap"}` : hasTilemap ? "Select a tilemap layer" : "No tilemap layers yet"}
 			</p>
 		</div>
@@ -181,7 +181,7 @@
 				{#if editor.doc.tilesets && editor.doc.tilesets.length > 1}
 					<DropdownMenu.Root>
 						<DropdownMenu.Trigger
-							class="flex h-7 max-w-[11rem] items-center gap-1 rounded-md border px-2 text-[11px] outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+							class="flex h-7 max-w-[11rem] items-center gap-1 rounded-md border px-2 text-[0.6875rem] outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
 							title="Choose the tileset used by this tilemap layer"
 						>
 							<span class="truncate">{tileset.name}</span>
@@ -207,11 +207,11 @@
 						</DropdownMenu.Content>
 					</DropdownMenu.Root>
 				{:else}
-					<span class="max-w-[10rem] truncate rounded-md border px-2 py-1 text-[11px]">
+					<span class="max-w-[10rem] truncate rounded-md border px-2 py-1 text-[0.6875rem]">
 						{tileset.name}
 					</span>
 				{/if}
-				<span class="ml-auto font-mono text-[10px] tabular-nums text-muted-foreground">
+				<span class="ml-auto font-mono text-[0.625rem] tabular-nums text-muted-foreground">
 					{tileset.tiles.length} tiles
 				</span>
 			</div>
@@ -336,7 +336,7 @@
 			</div>
 
 			<div class="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5">
-				<label class="flex items-center gap-2 text-[11px] text-muted-foreground">
+				<label class="flex items-center gap-2 text-[0.6875rem] text-muted-foreground">
 					<Switch
 						checked={editor.tileAutotile}
 						onCheckedChange={(checked) => (editor.tileAutotile = checked)}
@@ -346,7 +346,7 @@
 				</label>
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger
-						class="flex h-7 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+						class="flex h-7 items-center gap-1 rounded-md px-1.5 text-[0.6875rem] text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 					>
 						<Upload class="size-3.5" />
 						Import / export
@@ -394,12 +394,12 @@
 			</div>
 
 			{#if !layer}
-				<div class="shrink-0 border-b bg-muted/30 px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
+				<div class="shrink-0 border-b bg-muted/30 px-3 py-2 text-[0.625rem] leading-relaxed text-muted-foreground">
 					Select a tilemap layer to paint. Tile tools only work on tilemap
 					layers; pixel layers keep the normal tools.
 				</div>
 			{:else if layer.tilePlaceOnly}
-				<div class="shrink-0 border-b bg-muted/30 px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
+				<div class="shrink-0 border-b bg-muted/30 px-3 py-2 text-[0.625rem] leading-relaxed text-muted-foreground">
 					Place-only mode: this layer uses its own grid size and shape and
 					cannot edit the tileset.
 				</div>
@@ -448,7 +448,7 @@
 							{/if}
 							{#if count > 0}
 								<span
-									class="pointer-events-none absolute bottom-0 right-0 rounded-tl bg-background/85 px-1 font-mono text-[8px] tabular-nums text-muted-foreground"
+									class="pointer-events-none absolute bottom-0 right-0 rounded-tl bg-background/85 px-1 font-mono text-[0.5rem] tabular-nums text-muted-foreground"
 								>
 									{count}
 								</span>
@@ -459,7 +459,7 @@
 			</div>
 
 			<div class="flex shrink-0 items-center gap-1 border-t px-2 py-1.5">
-				<span class="truncate text-[10px] text-muted-foreground">
+				<span class="truncate text-[0.625rem] text-muted-foreground">
 					{editor.tileSelection.length} selected
 					{#if editor.tileSelection.length > 1}
 						· random weighted

@@ -17,6 +17,7 @@
 	import LazyTimelapseDialog from "$lib/components/editor/LazyTimelapseDialog.svelte";
 	import LazyImportDialog from "$lib/components/editor/LazyImportDialog.svelte";
 	import OutlineDialog from "$lib/components/editor/OutlineDialog.svelte";
+	import PreferencesDialog from "$lib/components/editor/PreferencesDialog.svelte";
 	import RecoveryDialog from "$lib/components/editor/RecoveryDialog.svelte";
 	import TimelineDock from "$lib/components/editor/TimelineDock.svelte";
 	import TilesetDock from "$lib/components/editor/TilesetDock.svelte";
@@ -38,7 +39,9 @@
 	import {
 		AUTOSAVE_INTERVAL_MS,
 		clearAutosaves,
+		clearLastProject,
 		loadRecoveryProjects,
+		readLastProject,
 		type RecoveredProject,
 	} from "$lib/editor/autosave.js";
 	import {
@@ -48,6 +51,10 @@
 	} from "$lib/desktop/desktop.js";
 	import { COMMAND_BY_ID, setCommandHost } from "$lib/editor/commands.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
+	import {
+		applyPreferencesToDocument,
+		preferences,
+	} from "$lib/editor/preferences.svelte.js";
 	import { parseProject, readProjectFile } from "$lib/editor/file.js";
 	import { IMPORT_ACCEPT } from "$lib/editor/import.js";
 	import { comboFromEvent, keybindings } from "$lib/editor/keybindings.svelte.js";
@@ -57,6 +64,7 @@
 	let commandPaletteOpen = $state(false);
 	let shortcutsOpen = $state(false);
 	let aboutOpen = $state(false);
+	let preferencesOpen = $state(false);
 	let importDialogOpen = $state(false);
 	let exportDialogOpen = $state(false);
 	let timelapseDialogOpen = $state(false);
@@ -108,11 +116,52 @@
 			);
 		}
 
-		void loadRecoveryProjects().then((projects) => {
-			if (disposed || projects.length === 0) return;
-			recoveredProjects = projects;
-			recoveryOpen = true;
-		});
+		void Promise.all([loadRecoveryProjects(), readLastProject()]).then(
+			async ([projects, last]) => {
+				if (disposed) return;
+				if (projects.length > 0) {
+					recoveredProjects = projects;
+					recoveryOpen = true;
+					return;
+				}
+				if (!preferences.openLastProjectOnStartup || !last) return;
+				let project = null;
+				let filePath = last.filePath;
+				const api = desktopApi();
+				if (api && last.filePath) {
+					try {
+						const read = await api.readProjectFile(last.filePath);
+						if (read.ok && read.data) {
+							const parsed = parseProject(read.data);
+							if (parsed) {
+								project = parsed;
+								filePath = read.path ?? last.filePath;
+							}
+						}
+					} catch {
+						// Fall back to the last stored snapshot below.
+					}
+				}
+				if (disposed) return;
+				if (!project) project = parseProject(last.bytes);
+				if (!project) {
+					void clearLastProject();
+					return;
+				}
+				const opened = editor.openProject(project, {
+					...(filePath ? { filePath } : {}),
+				});
+				for (const id of initialProjectIds) {
+					if (
+						editor.projects.some((entry) => entry.id === id) &&
+						!editor.isProjectModified(id)
+					) {
+						editor.closeProject(id);
+					}
+				}
+				editor.selectProject(opened);
+			},
+		);
 
 		return () => {
 			disposed = true;
@@ -188,6 +237,7 @@
 		recoveryOpen = false;
 		recoveredProjects = [];
 		await clearAutosaves();
+		await clearLastProject();
 	}
 
 	function showImport(file: File): void {
@@ -325,12 +375,15 @@
 	}
 
 	$effect(() => {
-		document.documentElement.classList.toggle("dark", editor.theme === "dark");
-		try {
-			localStorage.setItem("pixel-spell-theme", editor.theme);
-		} catch {
-			// Storage can be unavailable in private browsing contexts.
-		}
+		// Workspace appearance preferences: UI scale, light/dark/custom theme
+		// tokens, and checkerboard colors. Reading them here tracks edits.
+		preferences.uiScale;
+		preferences.themeMode;
+		preferences.themeSignature;
+		preferences.checkerMode;
+		preferences.checkerLight;
+		preferences.checkerDark;
+		applyPreferencesToDocument();
 	});
 
 	$effect(() => {
@@ -495,6 +548,7 @@
 		openColorBlindness: () => (editor.effectColorBlindnessOpen = true),
 		openCustomShader: () => (editor.effectCustomShaderOpen = true),
 		openShortcuts: () => (shortcutsOpen = true),
+		openPreferences: () => (preferencesOpen = true),
 		openAbout: () => (aboutOpen = true),
 		openCommandPalette: () => (commandPaletteOpen = true),
 	});
@@ -593,6 +647,7 @@
 			onExportTimelapse={() => (timelapseDialogOpen = true)}
 			onCommandPalette={() => (commandPaletteOpen = true)}
 			onShortcuts={() => (shortcutsOpen = true)}
+			onPreferences={() => (preferencesOpen = true)}
 			onAbout={() => (aboutOpen = true)}
 			onScaleCanvas={() => (scaleCanvasOpen = true)}
 			onResizeCanvas={() => (resizeCanvasOpen = true)}
@@ -633,6 +688,7 @@
 	<NewDocumentDialog bind:open={newDialogOpen} />
 	<CommandPalette bind:open={commandPaletteOpen} />
 	<ShortcutsDialog bind:open={shortcutsOpen} />
+	<PreferencesDialog bind:open={preferencesOpen} />
 	<AboutDialog bind:open={aboutOpen} />
 	<LazyImportDialog bind:open={importDialogOpen} file={importFile} />
 	<LazyExportDialog bind:open={exportDialogOpen} />

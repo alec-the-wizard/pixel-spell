@@ -77,6 +77,7 @@
 		onExportTimelapse,
 		onCommandPalette,
 		onShortcuts,
+		onPreferences,
 		onAbout,
 		onScaleCanvas,
 		onResizeCanvas,
@@ -100,6 +101,7 @@
 		onExportTimelapse: () => void;
 		onCommandPalette: () => void;
 		onShortcuts: () => void;
+		onPreferences: () => void;
 		onAbout: () => void;
 		onScaleCanvas: () => void;
 		onResizeCanvas: () => void;
@@ -312,6 +314,11 @@
 				<DropdownMenu.Item onSelect={() => editor.clearFrame()}>
 					<Trash2 class="size-4" />
 					Clear frame
+				</DropdownMenu.Item>
+				<DropdownMenu.Separator />
+				<DropdownMenu.Item onSelect={onPreferences}>
+					<Settings2 class="size-4" />
+					Preferences…
 				</DropdownMenu.Item>
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
@@ -533,7 +540,7 @@
 					{/if}
 				</DropdownMenu.Item>
 				<DropdownMenu.Item onSelect={() => editor.toggleTheme()}>
-					{#if editor.theme === "dark"}
+					{#if editor.darkTheme}
 						<Sun class="size-4" />
 						Switch to light mode
 					{:else}
@@ -572,7 +579,7 @@
 
 	<div class="flex min-w-0 flex-1 items-center justify-center px-3">
 		<div
-			class="flex min-w-0 items-center gap-2 rounded-md border bg-muted/20 px-2.5 py-1 font-mono text-[10px] tabular-nums text-muted-foreground shadow-sm"
+			class="flex min-w-0 items-center gap-2 rounded-md border bg-muted/20 px-2.5 py-1 font-mono text-[0.625rem] tabular-nums text-muted-foreground shadow-sm"
 		>
 			<span class="shrink-0 font-medium text-foreground">
 				{editor.doc.width} × {editor.doc.height}
@@ -791,9 +798,9 @@
 						size="icon-sm"
 						class="text-muted-foreground"
 						onclick={() => editor.toggleTheme()}
-						aria-label={editor.theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+						aria-label={editor.darkTheme ? "Switch to light mode" : "Switch to dark mode"}
 					>
-						{#if editor.theme === "dark"}
+						{#if editor.darkTheme}
 							<Sun class="size-4" />
 						{:else}
 							<Moon class="size-4" />
@@ -802,7 +809,7 @@
 				{/snippet}
 			</Tooltip.Trigger>
 			<Tooltip.Content side="bottom" sideOffset={8} class="px-2 py-1 text-xs">
-				{editor.theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+				{editor.darkTheme ? "Switch to light mode" : "Switch to dark mode"}
 			</Tooltip.Content>
 		</Tooltip.Root>
 	</div>

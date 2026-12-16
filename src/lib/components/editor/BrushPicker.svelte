@@ -50,11 +50,11 @@
 						<span class="block truncate text-xs font-medium">
 							{editor.activeBrush.name}
 						</span>
-						<span class="block text-[10px] text-muted-foreground">
+						<span class="block text-[0.625rem] text-muted-foreground">
 							{editor.activeBrushMask.width} × {editor.activeBrushMask.height} px
 						</span>
 					</span>
-					<span class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+					<span class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground">
 						{editor.brushSize}px
 					</span>
 				</button>
@@ -64,7 +64,7 @@
 			<div class="space-y-2.5">
 				<div class="flex items-center justify-between">
 					<span class="text-xs font-medium">Brushes</span>
-					<span class="text-[10px] text-muted-foreground">
+					<span class="text-[0.625rem] text-muted-foreground">
 						Click to select
 					</span>
 				</div>

@@ -73,7 +73,7 @@
 	<div class="space-y-2">
 		<div class="flex items-center justify-between">
 			<label for="text-tool-content" class="text-xs font-medium">Text</label>
-			<span class="text-[10px] tabular-nums text-muted-foreground">
+			<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 				{editor.textContent.length}/{TEXT_MAX_LENGTH}
 			</span>
 		</div>
@@ -87,7 +87,7 @@
 			value={editor.textContent}
 			oninput={onTextInput}
 		></textarea>
-		<p class="text-[10px] leading-relaxed text-muted-foreground">
+		<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 			Press Enter for a new line. The text stays here while you place copies on the canvas.
 		</p>
 	</div>
@@ -102,14 +102,14 @@
 		>
 			<span class="min-w-0 text-left">
 				<span class="block truncate text-xs font-medium">{currentFont.name}</span>
-				<span class="block truncate text-[10px] font-normal text-muted-foreground">
+				<span class="block truncate text-[0.625rem] font-normal text-muted-foreground">
 					{fontSourceLabel}
 				</span>
 			</span>
 			<ChevronDown class="size-3.5 shrink-0 text-muted-foreground" />
 		</Button>
 		{#if currentFont.source === "builtin"}
-			<p class="text-[10px] leading-relaxed text-muted-foreground">
+			<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 				Built-in pixel fonts use a 16 px cell; 16, 32, 48… px stay perfectly crisp.
 			</p>
 		{/if}
@@ -128,10 +128,10 @@
 					oninput={(event) => (sizeText = event.currentTarget.value)}
 					onchange={commitSize}
 					onblur={commitSize}
-					class="h-7 w-16 px-2 text-right font-mono text-[11px] tabular-nums"
+					class="h-7 w-16 px-2 text-right font-mono text-[0.6875rem] tabular-nums"
 					aria-label="Font size in pixels"
 				/>
-				<span class="text-[10px] text-muted-foreground">px</span>
+				<span class="text-[0.625rem] text-muted-foreground">px</span>
 			</div>
 		</div>
 		<Slider
@@ -147,7 +147,7 @@
 		<div class="flex items-center justify-between">
 			<span class="text-xs font-medium">Line height</span>
 			<span
-				class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground"
+				class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground"
 			>
 				{editor.textLineHeight.toFixed(2)}×
 			</span>
@@ -172,7 +172,7 @@
 	</div>
 
 	<div class="rounded-lg border border-dashed bg-muted/30 p-3">
-		<p class="text-[10px] leading-relaxed text-muted-foreground">
+		<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 			Hover the canvas to preview the text. Click to place it with the primary color;
 			right-click uses the secondary color. Placements are clipped to the selection and
 			respect alpha lock.

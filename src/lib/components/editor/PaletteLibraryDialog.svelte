@@ -74,7 +74,7 @@
 				/>
 			</div>
 
-			<div class="flex items-center justify-between gap-3 text-[10px] text-muted-foreground">
+			<div class="flex items-center justify-between gap-3 text-[0.625rem] text-muted-foreground">
 				<span>{filtered.length} palettes</span>
 				<span>Hardware palettes are compatibility references.</span>
 			</div>
@@ -94,7 +94,7 @@
 									<div class="flex items-baseline justify-between gap-3">
 										<span class="truncate text-sm font-medium">{entry.name}</span>
 										<span
-											class="shrink-0 text-[10px] tabular-nums text-muted-foreground"
+											class="shrink-0 text-[0.625rem] tabular-nums text-muted-foreground"
 										>
 											{entry.colors.length} colors
 										</span>
@@ -110,13 +110,13 @@
 									</div>
 
 									{#if entry.colors.length > PREVIEW_LIMIT}
-										<p class="text-[10px] text-muted-foreground">
+										<p class="text-[0.625rem] text-muted-foreground">
 											+{entry.colors.length - PREVIEW_LIMIT} more colors
 										</p>
 									{/if}
 
 									{#if entry.author || entry.legal}
-										<p class="text-[10px] text-muted-foreground">
+										<p class="text-[0.625rem] text-muted-foreground">
 											{#if entry.author}By {entry.author}{/if}
 											{#if entry.author && entry.legal} · {/if}
 											{#if entry.legal}{entry.legal}{/if}

@@ -118,7 +118,7 @@
 								aria-label="Ramp start color"
 							/>
 						</label>
-						<span class="truncate font-mono text-[11px] uppercase text-muted-foreground">
+						<span class="truncate font-mono text-[0.6875rem] uppercase text-muted-foreground">
 							{startColor}
 						</span>
 					</div>
@@ -151,7 +151,7 @@
 								aria-label="Ramp end color"
 							/>
 						</label>
-						<span class="truncate font-mono text-[11px] uppercase text-muted-foreground">
+						<span class="truncate font-mono text-[0.6875rem] uppercase text-muted-foreground">
 							{endColor}
 						</span>
 					</div>
@@ -172,7 +172,7 @@
 						onblur={normalizeStepText}
 						class="tabular-nums"
 					/>
-					<span class="text-[10px] text-muted-foreground">
+					<span class="text-[0.625rem] text-muted-foreground">
 						{MIN_RAMP_STEPS}–{MAX_RAMP_STEPS} colors, endpoints included
 					</span>
 				</div>
@@ -184,7 +184,7 @@
 							<button
 								type="button"
 								class={cn(
-									"rounded-md px-2 py-1 text-[11px] transition-colors",
+									"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 									space === option.id
 										? "bg-accent text-foreground"
 										: "text-muted-foreground hover:bg-accent/60",
@@ -197,7 +197,7 @@
 							</button>
 						{/each}
 					</div>
-					<span class="text-[10px] text-muted-foreground">
+					<span class="text-[0.625rem] text-muted-foreground">
 						{SPACES.find((option) => option.id === space)?.hint}
 					</span>
 				</div>
@@ -206,7 +206,7 @@
 			<div class="grid gap-1.5">
 				<div class="flex items-center justify-between">
 					<Label>Preview</Label>
-					<span class="text-[10px] tabular-nums text-muted-foreground">
+					<span class="text-[0.625rem] tabular-nums text-muted-foreground">
 						{stepCount} colors
 					</span>
 				</div>
@@ -224,14 +224,14 @@
 			<label class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
 				<span class="grid gap-0.5">
 					<span class="text-xs font-medium">Lock palette after generating</span>
-					<span class="text-[10px] text-muted-foreground">
+					<span class="text-[0.625rem] text-muted-foreground">
 						Keeps the ramp fixed for indexed-style work.
 					</span>
 				</span>
 				<Switch bind:checked={lockAfter} />
 			</label>
 
-			<div class="grid gap-1 text-[10px] text-muted-foreground">
+			<div class="grid gap-1 text-[0.625rem] text-muted-foreground">
 				{#if unavailableMessage}
 					<p class="text-destructive">{unavailableMessage}</p>
 				{:else if additions.length === 0}

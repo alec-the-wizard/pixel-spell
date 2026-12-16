@@ -252,7 +252,7 @@
 					</div>
 				</div>
 			{:else}
-				<p class="rounded-lg border bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground">
+				<p class="rounded-lg border bg-muted/30 px-3 py-2 text-[0.6875rem] text-muted-foreground">
 					Appending to <span class="font-medium text-foreground">{target.name}</span>
 					({target.tileWidth}×{target.tileHeight}, {target.shape}). The tileset's
 					size and shape cannot change during an import.
@@ -272,13 +272,13 @@
 					onchange={onInput}
 				/>
 				{#if source}
-					<p class="text-[11px] text-muted-foreground">
+					<p class="text-[0.6875rem] text-muted-foreground">
 						{source.fileName} · {source.width}×{source.height} · {columns} × {rows}
 						tiles ({tileCount})
 					</p>
 				{/if}
 				{#if error}
-					<p class="text-[11px] text-destructive">{error}</p>
+					<p class="text-[0.6875rem] text-destructive">{error}</p>
 				{/if}
 			</div>
 		</div>

@@ -65,7 +65,7 @@
 			</div>
 		</div>
 
-		<p class="rounded-md border bg-muted/30 px-3 py-2 text-[10px] text-muted-foreground">
+		<p class="rounded-md border bg-muted/30 px-3 py-2 text-[0.625rem] text-muted-foreground">
 			Duplicating {count} {count === 1 ? "frame" : "frames"} at
 			({offsetX}, {offsetY}) px.
 		</p>

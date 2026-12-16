@@ -34,6 +34,7 @@ export interface CommandHost {
 	openColorBlindness: () => void;
 	openCustomShader: () => void;
 	openShortcuts: () => void;
+	openPreferences: () => void;
 	openAbout: () => void;
 	openCommandPalette: () => void;
 }
@@ -57,6 +58,7 @@ const NOOP_HOST: CommandHost = {
 	openColorBlindness: () => {},
 	openCustomShader: () => {},
 	openShortcuts: () => {},
+	openPreferences: () => {},
 	openAbout: () => {},
 	openCommandPalette: () => {},
 };
@@ -282,6 +284,13 @@ const ACTION_COMMANDS: CommandDef[] = [
 		label: "Clear frame",
 		group: "Edit",
 		run: () => editor.clearFrame(),
+	},
+	{
+		id: "edit.preferences",
+		label: "Preferences…",
+		group: "Edit",
+		keywords: "settings theme canvas reset ui scale checkerboard startup",
+		run: () => host.openPreferences(),
 	},
 	{
 		id: "view.zoom-in",

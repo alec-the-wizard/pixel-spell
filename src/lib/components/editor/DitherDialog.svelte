@@ -129,7 +129,7 @@
 							<button
 								type="button"
 								class={cn(
-									"rounded-md px-2 py-1 text-[11px] transition-colors",
+									"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 									method === option.id
 										? "bg-accent text-foreground"
 										: "text-muted-foreground hover:bg-accent/60",
@@ -151,7 +151,7 @@
 								<button
 									type="button"
 									class={cn(
-										"rounded-md px-1.5 py-1 text-[10px] transition-colors",
+										"rounded-md px-1.5 py-1 text-[0.625rem] transition-colors",
 										matrix === option.id
 											? "bg-accent text-foreground"
 											: "text-muted-foreground hover:bg-accent/60",
@@ -170,13 +170,13 @@
 					>
 						<span class="grid gap-0.5">
 							<span class="text-xs font-medium">Serpentine scan</span>
-							<span class="text-[10px] text-muted-foreground">
+							<span class="text-[0.625rem] text-muted-foreground">
 								Alternate row direction to break up directional artifacts.
 							</span>
 						</span>
 						<Switch bind:checked={serpentine} />
 					</label>
-					<p class="text-[10px] leading-relaxed text-muted-foreground">
+					<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 						Floyd–Steinberg diffuses quantization error into neighboring pixels.
 					</p>
 				{/if}
@@ -189,7 +189,7 @@
 								type="button"
 								disabled={option.id === "palette" && !paletteAvailable}
 								class={cn(
-									"rounded-md px-2 py-1 text-[11px] transition-colors disabled:opacity-40",
+									"rounded-md px-2 py-1 text-[0.6875rem] transition-colors disabled:opacity-40",
 									target === option.id
 										? "bg-accent text-foreground"
 										: "text-muted-foreground hover:bg-accent/60",
@@ -201,7 +201,7 @@
 							</button>
 						{/each}
 					</div>
-					<span class="text-[10px] text-muted-foreground">
+					<span class="text-[0.625rem] text-muted-foreground">
 						{#if target === "palette"}
 							{paletteColors.length} colors in the active palette.
 						{:else}
@@ -228,7 +228,7 @@
 										aria-label="Dither light color"
 									/>
 								</label>
-								<span class="font-mono text-[11px] uppercase text-muted-foreground">
+								<span class="font-mono text-[0.6875rem] uppercase text-muted-foreground">
 									{lightColor}
 								</span>
 							</div>
@@ -249,7 +249,7 @@
 										aria-label="Dither dark color"
 									/>
 								</label>
-								<span class="font-mono text-[11px] uppercase text-muted-foreground">
+								<span class="font-mono text-[0.6875rem] uppercase text-muted-foreground">
 									{darkColor}
 								</span>
 							</div>
@@ -265,7 +265,7 @@
 						<button
 							type="button"
 							class={cn(
-								"rounded-md px-2 py-1 text-[11px] transition-colors",
+								"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 								scope === "active-cel"
 									? "bg-accent text-foreground"
 									: "text-muted-foreground hover:bg-accent/60",
@@ -278,7 +278,7 @@
 						<button
 							type="button"
 							class={cn(
-								"rounded-md px-2 py-1 text-[11px] transition-colors",
+								"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 								scope === "visible-layers"
 									? "bg-accent text-foreground"
 									: "text-muted-foreground hover:bg-accent/60",
@@ -291,7 +291,7 @@
 					</div>
 					<span
 						class={cn(
-							"text-[10px]",
+							"text-[0.625rem]",
 							canApply ? "text-muted-foreground" : "text-destructive",
 						)}
 					>
@@ -300,7 +300,7 @@
 				</div>
 
 				<div
-					class="grid gap-1 rounded-lg border px-3 py-2.5 text-[10px] text-muted-foreground"
+					class="grid gap-1 rounded-lg border px-3 py-2.5 text-[0.625rem] text-muted-foreground"
 				>
 					<span class="text-xs font-medium text-foreground">How it works</span>
 					<span>
@@ -318,7 +318,7 @@
 				</div>
 
 				{#if feedback}
-					<p class="text-[11px] text-muted-foreground" aria-live="polite">
+					<p class="text-[0.6875rem] text-muted-foreground" aria-live="polite">
 						{feedback}
 					</p>
 				{/if}

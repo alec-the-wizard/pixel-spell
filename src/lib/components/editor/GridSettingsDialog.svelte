@@ -110,7 +110,7 @@
 				<div class="flex items-start justify-between gap-4 border-b px-3 py-2.5">
 					<div class="grid gap-0.5">
 						<span class="text-sm font-medium">Grid</span>
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							Square, isometric, or hexagonal guide lines with a configurable
 							origin.
 						</span>
@@ -135,7 +135,7 @@
 								<button
 									type="button"
 									class={cn(
-										"rounded-md px-2 py-1 text-[11px] transition-colors",
+										"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 										editor.gridMode === option.id
 											? "bg-accent text-foreground"
 											: "text-muted-foreground hover:bg-accent/60",
@@ -147,7 +147,7 @@
 								</button>
 							{/each}
 						</div>
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							{MODE_HINTS[editor.gridMode]}
 						</span>
 					</div>
@@ -169,7 +169,7 @@
 								onblur={() => (widthText = String(editor.gridWidth))}
 								class="tabular-nums"
 							/>
-							<span class="text-[10px] text-muted-foreground">
+							<span class="text-[0.625rem] text-muted-foreground">
 								{sizeLabels.widthHint}
 							</span>
 						</div>
@@ -189,7 +189,7 @@
 								onblur={() => (heightText = String(editor.gridHeight))}
 								class="tabular-nums"
 							/>
-							<span class="text-[10px] text-muted-foreground">
+							<span class="text-[0.625rem] text-muted-foreground">
 								{sizeLabels.heightHint}
 							</span>
 						</div>
@@ -203,7 +203,7 @@
 									<button
 										type="button"
 										class={cn(
-											"rounded-md px-2 py-1 text-[11px] transition-colors",
+											"rounded-md px-2 py-1 text-[0.6875rem] transition-colors",
 											editor.gridHexOrientation === option.id
 												? "bg-accent text-foreground"
 												: "text-muted-foreground hover:bg-accent/60",
@@ -254,7 +254,7 @@
 							/>
 						</div>
 					</div>
-					<span class="text-[10px] text-muted-foreground">
+					<span class="text-[0.625rem] text-muted-foreground">
 						Offsets are in document pixels. Positive values move the grid right
 						and down; negative values move it left and up.
 					</span>
@@ -265,7 +265,7 @@
 				<div class="flex items-start justify-between gap-4 px-3 py-2.5">
 					<div class="grid gap-0.5">
 						<span class="text-sm font-medium">Pixel grid</span>
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							Separates every document pixel. It is shown when each pixel is at
 							least 6 screen pixels wide, and it does not depend on the main
 							grid.

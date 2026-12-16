@@ -153,7 +153,7 @@
 			{#each rows as row, index (row.command.id)}
 				{#if row.showGroup}
 					<div
-						class="px-2 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground first:pt-1"
+						class="px-2 pt-2 pb-1 text-[0.625rem] font-semibold uppercase tracking-wider text-muted-foreground first:pt-1"
 					>
 						{row.command.group}
 					</div>
@@ -176,12 +176,12 @@
 					{#if shortcutLabel(row.command)}
 						<span class="flex shrink-0 items-center gap-1">
 							<kbd
-								class="rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+								class="rounded border bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground"
 							>
 								{shortcutLabel(row.command)}
 							</kbd>
 							{#if extraBindings(row.command) > 0}
-								<span class="text-[10px] text-muted-foreground">
+								<span class="text-[0.625rem] text-muted-foreground">
 									+{extraBindings(row.command)}
 								</span>
 							{/if}
@@ -198,7 +198,7 @@
 		</div>
 
 		<div
-			class="flex items-center justify-between gap-2 border-t bg-muted/40 px-3 py-1.5 text-[10px] text-muted-foreground"
+			class="flex items-center justify-between gap-2 border-t bg-muted/40 px-3 py-1.5 text-[0.625rem] text-muted-foreground"
 		>
 			<span>↑↓ to navigate · Enter to run · Esc to close</span>
 			<span class="font-mono">

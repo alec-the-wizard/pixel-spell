@@ -130,7 +130,7 @@
 						</span>
 						<span class="min-w-0 flex-1 truncate text-sm">{tool.label}</span>
 						<kbd
-							class="shrink-0 rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+							class="shrink-0 rounded border bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground"
 						>
 							{shortcutLabel(tool.id)}
 						</kbd>

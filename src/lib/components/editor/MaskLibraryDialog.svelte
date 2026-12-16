@@ -483,7 +483,7 @@
 				<button
 					type="button"
 					class={cn(
-						"rounded-md px-3 py-1 text-[11px] transition-colors",
+						"rounded-md px-3 py-1 text-[0.6875rem] transition-colors",
 						tab === "brush"
 							? "bg-accent text-foreground"
 							: "text-muted-foreground hover:bg-accent/60",
@@ -496,7 +496,7 @@
 				<button
 					type="button"
 					class={cn(
-						"rounded-md px-3 py-1 text-[11px] transition-colors",
+						"rounded-md px-3 py-1 text-[0.6875rem] transition-colors",
 						tab === "pattern"
 							? "bg-accent text-foreground"
 							: "text-muted-foreground hover:bg-accent/60",
@@ -524,7 +524,7 @@
 							<Input id="mask-name" bind:value={draft.name} />
 						</label>
 						<label class="grid gap-1">
-							<span class="text-[10px] font-medium text-muted-foreground">Width</span>
+							<span class="text-[0.625rem] font-medium text-muted-foreground">Width</span>
 							<Input
 								type="number"
 								min={1}
@@ -537,7 +537,7 @@
 							/>
 						</label>
 						<label class="grid gap-1">
-							<span class="text-[10px] font-medium text-muted-foreground">Height</span>
+							<span class="text-[0.625rem] font-medium text-muted-foreground">Height</span>
 							<Input
 								type="number"
 								min={1}
@@ -625,7 +625,7 @@
 								class="size-full max-h-48"
 							/>
 						</div>
-						<span class="text-[10px] text-muted-foreground">
+						<span class="text-[0.625rem] text-muted-foreground">
 							{draft.mask.width} × {draft.mask.height} px ·
 							{Math.round(draftDensity * 100)}% coverage
 						</span>
@@ -635,7 +635,7 @@
 						<div class="space-y-2.5">
 							<div class="flex items-center justify-between">
 								<span class="text-xs font-medium">Default size</span>
-								<span class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+								<span class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground">
 									{Math.round(draft.defaultSize)}px
 								</span>
 							</div>
@@ -648,7 +648,7 @@
 							/>
 							<div class="flex items-center justify-between">
 								<span class="text-xs font-medium">Default opacity</span>
-								<span class="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+								<span class="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums text-muted-foreground">
 									{Math.round(draft.defaultOpacity)}%
 								</span>
 							</div>
@@ -661,14 +661,14 @@
 							/>
 						</div>
 					{:else}
-						<p class="text-[10px] leading-relaxed text-muted-foreground">
+						<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 							Patterns repeat in both directions. Use a non-repeating edge if you
 							want a deliberate seam.
 						</p>
 					{/if}
 
 					{#if error}
-						<p class="text-[11px] text-destructive" aria-live="polite">{error}</p>
+						<p class="text-[0.6875rem] text-destructive" aria-live="polite">{error}</p>
 					{/if}
 
 					<div class="grid gap-1.5">
@@ -706,8 +706,8 @@
 										class="size-full"
 									/>
 								</span>
-								<span class="truncate text-[10px] font-medium">{item.name}</span>
-								<span class="text-[9px] text-muted-foreground">
+								<span class="truncate text-[0.625rem] font-medium">{item.name}</span>
+								<span class="text-[0.5625rem] text-muted-foreground">
 									{item.builtin ? "Built-in" : "Custom"}
 								</span>
 							</button>
@@ -740,12 +740,12 @@
 							</Button>
 						{/if}
 					</div>
-					<p class="text-[10px] leading-relaxed text-muted-foreground">
+					<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 						Double-click an item to edit it. Built-ins are duplicated into an
 						editable copy. Masks are saved in this browser.
 					</p>
 					{#if error}
-						<p class="text-[11px] text-destructive" aria-live="polite">{error}</p>
+						<p class="text-[0.6875rem] text-destructive" aria-live="polite">{error}</p>
 					{/if}
 				</div>
 
@@ -763,13 +763,13 @@
 								/>
 							</div>
 							<span class="text-xs font-medium">{selectedItem.name}</span>
-							<span class="text-[10px] text-muted-foreground">
+							<span class="text-[0.625rem] text-muted-foreground">
 								{selectedItem.builtin ? "Built-in · " : "Custom · "}
 								{tab === "brush"
 									? `${(selectedBrush?.mask?.width ?? brushMaskFor(selectedBrush!, 16).width)} × ${(selectedBrush?.mask?.height ?? brushMaskFor(selectedBrush!, 16).height)} px`
 									: `${selectedPattern?.mask.width} × ${selectedPattern?.mask.height} px`}
 							</span>
-							<span class="text-[10px] text-muted-foreground">
+							<span class="text-[0.625rem] text-muted-foreground">
 								{tab === "brush"
 									? `${Math.round(maskDensity(previewMask) * 100)}% coverage`
 									: `${Math.round(maskDensity(selectedPattern?.mask ?? previewMask) * 100)}% coverage`}
@@ -791,7 +791,7 @@
 							</Button>
 						</div>
 					{:else}
-						<p class="text-[11px] text-muted-foreground">No item selected.</p>
+						<p class="text-[0.6875rem] text-muted-foreground">No item selected.</p>
 					{/if}
 				</div>
 			</div>
