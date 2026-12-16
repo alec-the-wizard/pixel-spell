@@ -37,6 +37,7 @@
 	import Maximize2 from "@lucide/svelte/icons/maximize-2";
 	import Moon from "@lucide/svelte/icons/moon";
 	import Palette from "@lucide/svelte/icons/palette";
+	import PanelsTopLeft from "@lucide/svelte/icons/panels-top-left";
 	import Redo2 from "@lucide/svelte/icons/redo-2";
 	import Replace from "@lucide/svelte/icons/replace";
 	import Ruler from "@lucide/svelte/icons/ruler";
@@ -65,6 +66,7 @@
 		RADIAL_SYMMETRY_MAX,
 		RADIAL_SYMMETRY_MIN,
 	} from "$lib/editor/editor.svelte.js";
+	import { LAYOUT_PRESETS, layout } from "$lib/editor/layout.svelte.js";
 	import { layerColorName } from "$lib/editor/layer-color.js";
 	import type { ColorMode } from "$lib/editor/types.js";
 
@@ -788,6 +790,45 @@
 		</DropdownMenu.Root>
 
 		<Separator orientation="vertical" class="mx-1 h-5" />
+
+		<DropdownMenu.Root>
+			<Tooltip.Root>
+				<Tooltip.Trigger>
+					{#snippet child({ props: tooltipProps })}
+						<DropdownMenu.Trigger>
+							{#snippet child({ props: menuProps })}
+								<Button
+									{...tooltipProps}
+									{...menuProps}
+									variant="ghost"
+									size="icon-sm"
+									class="text-muted-foreground"
+									aria-label="Layout"
+								>
+									<PanelsTopLeft class="size-4" />
+								</Button>
+							{/snippet}
+						</DropdownMenu.Trigger>
+					{/snippet}
+				</Tooltip.Trigger>
+				<Tooltip.Content side="bottom" sideOffset={8} class="px-2 py-1 text-xs">
+					Layout
+				</Tooltip.Content>
+			</Tooltip.Root>
+			<DropdownMenu.Content class="w-44" side="bottom" align="end">
+				<DropdownMenu.Label>Layout</DropdownMenu.Label>
+				<DropdownMenu.RadioGroup
+					value={layout.preset}
+					onValueChange={(value) => layout.setPreset(value)}
+				>
+					{#each LAYOUT_PRESETS as preset (preset.id)}
+						<DropdownMenu.RadioItem value={preset.id} closeOnSelect>
+							{preset.label}
+						</DropdownMenu.RadioItem>
+					{/each}
+				</DropdownMenu.RadioGroup>
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
 
 		<Tooltip.Root>
 			<Tooltip.Trigger>

@@ -51,6 +51,7 @@
 	} from "$lib/desktop/desktop.js";
 	import { COMMAND_BY_ID, setCommandHost } from "$lib/editor/commands.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
+	import { layout } from "$lib/editor/layout.svelte.js";
 	import {
 		applyPreferencesToDocument,
 		preferences,
@@ -636,6 +637,51 @@
 	}
 </script>
 
+{#snippet toolStrip(side: "left" | "right")}
+	<ToolStrip {side} />
+{/snippet}
+
+{#snippet leftPanel(side: "left" | "right")}
+	<LeftPanel {side} />
+{/snippet}
+
+{#snippet projectTabs()}
+	<ProjectTabs onNew={() => (newDialogOpen = true)} />
+{/snippet}
+
+{#snippet canvasTimelineColumn()}
+	<div class="flex min-h-0 min-w-0 flex-1 flex-col">
+		<CanvasStage />
+		{#if editor.showTimeline}
+			<TimelineDock side="bottom" />
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet tilesetPanel(side: "left" | "right" | "bottom")}
+	{#if editor.showTileset}
+		<TilesetDock {side} />
+	{/if}
+{/snippet}
+
+{#snippet standardWorkspace(
+	tilesetSide: "left" | "right",
+	tilesetFirst: boolean,
+)}
+	<main class="flex min-w-0 flex-1 flex-col">
+		{@render projectTabs()}
+		<div class="flex min-h-0 min-w-0 flex-1">
+			{#if tilesetFirst}
+				{@render tilesetPanel(tilesetSide)}
+			{/if}
+			{@render canvasTimelineColumn()}
+			{#if !tilesetFirst}
+				{@render tilesetPanel(tilesetSide)}
+			{/if}
+		</div>
+	</main>
+{/snippet}
+
 <Tooltip.Provider delayDuration={300}>
 	<div class="flex h-svh flex-col overflow-hidden bg-background text-foreground">
 		<MenuBar
@@ -665,23 +711,40 @@
 		/>
 
 		<div class="flex min-h-0 flex-1">
-			<ToolStrip />
-			<LeftPanel />
-
-			<main class="flex min-w-0 flex-1 flex-col">
-				<ProjectTabs onNew={() => (newDialogOpen = true)} />
-				<div class="flex min-h-0 min-w-0 flex-1">
-					<div class="flex min-h-0 min-w-0 flex-1 flex-col">
-						<CanvasStage />
+			{#if layout.preset === "mirrored"}
+				{@render standardWorkspace("left", true)}
+				{@render leftPanel("right")}
+				{@render toolStrip("right")}
+			{:else if layout.preset === "a"}
+				{@render toolStrip("left")}
+				{@render leftPanel("left")}
+				<main class="flex min-w-0 flex-1 flex-col">
+					{@render projectTabs()}
+					<div class="flex min-h-0 min-w-0 flex-1">
+						<div class="flex min-h-0 min-w-0 flex-1 flex-col">
+							<CanvasStage />
+							{#if editor.showTileset}
+								<TilesetDock side="bottom" />
+							{/if}
+						</div>
 						{#if editor.showTimeline}
-							<TimelineDock />
+							<TimelineDock side="right" />
 						{/if}
 					</div>
-					{#if editor.showTileset}
-						<TilesetDock />
-					{/if}
-				</div>
-			</main>
+				</main>
+			{:else if layout.preset === "b"}
+				{@render leftPanel("left")}
+				{@render standardWorkspace("right", false)}
+				{@render toolStrip("right")}
+			{:else if layout.preset === "c"}
+				{@render toolStrip("left")}
+				{@render standardWorkspace("right", false)}
+				{@render leftPanel("right")}
+			{:else}
+				{@render toolStrip("left")}
+				{@render leftPanel("left")}
+				{@render standardWorkspace("right", false)}
+			{/if}
 		</div>
 	</div>
 

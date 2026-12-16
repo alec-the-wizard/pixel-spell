@@ -604,8 +604,8 @@
 	}
 </script>
 
-<section class="flex h-full min-h-0 flex-col bg-background">
-	<header class="flex h-11 shrink-0 items-center gap-1.5 border-b px-3">
+<section class="flex h-full min-h-0 min-w-0 flex-col bg-background">
+	<header class="flex h-11 shrink-0 items-center gap-1.5 overflow-hidden border-b px-3">
 		<Film class="size-4 text-muted-foreground" />
 		<span class="text-xs font-medium">Timeline</span>
 		<Badge

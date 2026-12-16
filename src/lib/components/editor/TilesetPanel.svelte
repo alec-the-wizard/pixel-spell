@@ -32,6 +32,11 @@
 
 	const TILE_TOOLS: ToolId[] = ["tile-pencil", "tile-eraser", "tile-picker"];
 
+	let {
+		orientation = "vertical",
+	}: { orientation?: "vertical" | "horizontal" } = $props();
+	let horizontal = $derived(orientation === "horizontal");
+
 	let tileset = $derived(editor.activeTileset);
 	let layer = $derived(editor.activeTilemapLayer);
 	let usage = $derived(editor.activeTilesetUsage);
@@ -131,6 +136,50 @@
 	}
 </script>
 
+{#snippet footerBar()}
+	<div class="flex shrink-0 items-center gap-1 border-t px-2 py-1.5">
+		<span class="truncate text-[0.625rem] text-muted-foreground">
+			{editor.tileSelection.length} selected
+			{#if editor.tileSelection.length > 1}
+				· random weighted
+			{/if}
+		</span>
+		<Button
+			variant="ghost"
+			size="icon-xs"
+			class="ml-auto text-muted-foreground"
+			onclick={duplicateTile}
+			title="Duplicate selected tile"
+			aria-label="Duplicate selected tile"
+		>
+			<Copy class="size-3.5" />
+		</Button>
+		<Button
+			variant="ghost"
+			size="icon-xs"
+			class="text-muted-foreground"
+			onclick={deleteSelectedTiles}
+			disabled={!canDeleteTile}
+			title={canDeleteTile
+				? "Delete selected tile"
+				: "At least one tile must remain"}
+			aria-label="Delete selected tile"
+		>
+			<Trash2 class="size-3.5" />
+		</Button>
+		<Button
+			variant="ghost"
+			size="icon-xs"
+			class="text-muted-foreground"
+			onclick={() => (editor.tilePropertiesOpen = true)}
+			title="Selected tile properties (probability and peering bits)"
+			aria-label="Selected tile properties"
+		>
+			<Settings2 class="size-3.5" />
+		</Button>
+	</div>
+{/snippet}
+
 <section class="flex min-h-0 flex-1 flex-col">
 	<header class="flex h-11 shrink-0 items-center gap-2 border-b px-3">
 		<div class="grid size-7 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
@@ -176,7 +225,19 @@
 			</div>
 		</div>
 	{:else}
-		<div class="flex min-h-0 flex-1 flex-col">
+		<div
+			class={cn(
+				"flex min-h-0 flex-1",
+				horizontal ? "flex-row" : "flex-col",
+			)}
+		>
+			<div
+				class={cn(
+					horizontal
+						? "flex w-72 shrink-0 flex-col overflow-y-auto border-r"
+						: "contents",
+				)}
+			>
 			<div class="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1.5">
 				{#if editor.doc.tilesets && editor.doc.tilesets.length > 1}
 					<DropdownMenu.Root>
@@ -405,7 +466,17 @@
 				</div>
 			{/if}
 
-			<div class="min-h-0 flex-1 overflow-auto p-2">
+			{#if horizontal}
+				{@render footerBar()}
+			{/if}
+			</div>
+
+			<div
+				class={cn(
+					"min-h-0 overflow-auto p-2",
+					horizontal ? "min-w-0 flex-1" : "flex-1",
+				)}
+			>
 				<div
 					class="grid gap-1"
 					style:grid-template-columns="repeat(auto-fill, minmax(42px, 1fr))"
@@ -458,47 +529,9 @@
 				</div>
 			</div>
 
-			<div class="flex shrink-0 items-center gap-1 border-t px-2 py-1.5">
-				<span class="truncate text-[0.625rem] text-muted-foreground">
-					{editor.tileSelection.length} selected
-					{#if editor.tileSelection.length > 1}
-						· random weighted
-					{/if}
-				</span>
-				<Button
-					variant="ghost"
-					size="icon-xs"
-					class="ml-auto text-muted-foreground"
-					onclick={duplicateTile}
-					title="Duplicate selected tile"
-					aria-label="Duplicate selected tile"
-				>
-					<Copy class="size-3.5" />
-				</Button>
-				<Button
-					variant="ghost"
-					size="icon-xs"
-					class="text-muted-foreground"
-					onclick={deleteSelectedTiles}
-					disabled={!canDeleteTile}
-					title={canDeleteTile
-						? "Delete selected tile"
-						: "At least one tile must remain"}
-					aria-label="Delete selected tile"
-				>
-					<Trash2 class="size-3.5" />
-				</Button>
-				<Button
-					variant="ghost"
-					size="icon-xs"
-					class="text-muted-foreground"
-					onclick={() => (editor.tilePropertiesOpen = true)}
-					title="Selected tile properties (probability and peering bits)"
-					aria-label="Selected tile properties"
-				>
-					<Settings2 class="size-3.5" />
-				</Button>
-			</div>
+			{#if !horizontal}
+				{@render footerBar()}
+			{/if}
 		</div>
 	{/if}
 </section>

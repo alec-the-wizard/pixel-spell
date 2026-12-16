@@ -11,6 +11,8 @@
 	import ToolIcon from "./ToolIcon.svelte";
 	import ToolsDialog from "./ToolsDialog.svelte";
 
+	let { side = "left" }: { side?: "left" | "right" } = $props();
+
 	/** Accent colors for the left (primary blue) and right (orange) tool slots. */
 	const LEFT_SLOT_COLOR = "var(--primary)";
 	const RIGHT_SLOT_COLOR = "#f97316";
@@ -91,7 +93,10 @@
 </script>
 
 <aside
-	class="flex w-14 shrink-0 flex-col items-center border-r bg-muted/20 py-2"
+	class={cn(
+		"flex w-14 shrink-0 flex-col items-center bg-muted/20 py-2",
+		side === "left" ? "border-r" : "border-l",
+	)}
 	aria-label="Tools"
 >
 	<div
@@ -171,7 +176,11 @@
 							</Button>
 						{/snippet}
 					</Tooltip.Trigger>
-					<Tooltip.Content side="right" sideOffset={10} class="px-2.5 py-1.5">
+					<Tooltip.Content
+						side={side === "left" ? "right" : "left"}
+						sideOffset={10}
+						class="px-2.5 py-1.5"
+					>
 						<div class="flex items-center gap-2">
 							<div class="grid gap-0.5">
 								<span class="text-xs font-medium">{tool.label}</span>
@@ -212,7 +221,11 @@
 					</Button>
 				{/snippet}
 			</Tooltip.Trigger>
-			<Tooltip.Content side="right" sideOffset={10} class="px-2.5 py-1.5">
+			<Tooltip.Content
+				side={side === "left" ? "right" : "left"}
+				sideOffset={10}
+				class="px-2.5 py-1.5"
+			>
 				<span class="text-xs font-medium">Show or hide tools</span>
 			</Tooltip.Content>
 		</Tooltip.Root>
