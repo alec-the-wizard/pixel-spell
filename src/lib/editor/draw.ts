@@ -38,7 +38,7 @@ function radialRotations(count: number): readonly { cos: number; sin: number }[]
 	return rotations;
 }
 
-function forEachSymmetryPoint(
+export function forEachSymmetryPoint(
 	x: number,
 	y: number,
 	width: number,

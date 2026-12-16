@@ -12,6 +12,7 @@
 	import BrushSettings from "./BrushSettings.svelte";
 	import CropOptions from "./CropOptions.svelte";
 	import DitherSettings from "./DitherSettings.svelte";
+	import IsometricBoxOptions from "./IsometricBoxOptions.svelte";
 	import MaskLibraryDialog from "./MaskLibraryDialog.svelte";
 	import OptionLabel from "./OptionLabel.svelte";
 	import ShapePicker from "./ShapePicker.svelte";
@@ -444,6 +445,8 @@
 				<SliceOptions />
 			{:else if editor.tool === "crop"}
 				<CropOptions />
+			{:else if editor.tool === "isometric-box"}
+				<IsometricBoxOptions />
 			{:else if isTilesetTool(editor.tool)}
 				<div class="space-y-2.5">
 					<div class="rounded-lg border border-dashed bg-muted/30 p-3">

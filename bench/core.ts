@@ -95,6 +95,15 @@ import {
 	normalizeGradientStops,
 	sampleGradientHex,
 } from "../src/lib/editor/gradient-map.js";
+import {
+	ISO_BOX_STATE,
+	constrainIsoBoxAngle,
+	constrainIsoBoxPoint,
+	generateIsometricBox,
+	isoBoxEdgePoints,
+	isoBoxEdges,
+	shadeIsoBoxColor,
+} from "../src/lib/editor/isometric-box.js";
 import { parseProject, serializeProject } from "../src/lib/editor/file.js";
 import {
 	autotileTileAt,
@@ -2542,6 +2551,133 @@ function assertAnimationSequence(): void {
 }
 assertTimelapse();
 assertAnimationSequence();
+assertIsometricBox();
+
+function assertIsometricBox(): void {
+	const origin = { x: 0, y: 12 };
+	const controls = [
+		{ x: 7, y: 14 },
+		{ x: 8, y: 14 },
+		{ x: 15, y: 12 },
+	];
+	if (constrainIsoBoxPoint({ x: 0, y: 0 }, { x: -4, y: 8 }, ISO_BOX_STATE.SIDE_A, origin, []).x !== 0) {
+		throw new Error("isometric box: side A did not clamp x to the origin");
+	}
+	const height = constrainIsoBoxPoint(
+		{ x: 0, y: 0 },
+		{ x: 2, y: 3 },
+		ISO_BOX_STATE.HEIGHT,
+		origin,
+		controls,
+	);
+	if (height.x !== 15 || height.y !== 3) {
+		throw new Error(`isometric box: height constraint produced ${height.x},${height.y}`);
+	}
+	const snapped = constrainIsoBoxAngle({ x: 10, y: 15 }, true, ISO_BOX_STATE.SIDE_A, origin, []);
+	const snappedRelative = { x: snapped.x, y: snapped.y - origin.y };
+	if (snappedRelative.x !== 9 || snappedRelative.y !== 4) {
+		throw new Error(`isometric box: angle snap produced ${snappedRelative.x},${snappedRelative.y}`);
+	}
+
+	const line = isoBoxEdges(origin, [], ISO_BOX_STATE.SIDE_A, { x: 3, y: 12 }, 1);
+	if (line.edgeTopLeft.length !== 4) {
+		throw new Error("isometric box: initial line preview changed");
+	}
+
+	const fullControls: [
+		{ x: number; y: number },
+		{ x: number; y: number },
+		{ x: number; y: number },
+		{ x: number; y: number },
+	] = [
+		{ x: 7, y: 14 },
+		{ x: 8, y: 14 },
+		{ x: 15, y: 12 },
+		{ x: 15, y: 4 },
+	];
+	const blue = packColor("#0098fe");
+	const bitmap = generateIsometricBox({
+		origin,
+		controls: fullControls,
+		thickness: 1,
+		topColor: blue,
+		leftColor: blue,
+		rightColor: blue,
+		edgeColor: shadeIsoBoxColor(blue, "darken", 0.5),
+		edgeMode: "tool",
+	});
+	if (!bitmap || bitmap.width !== 16 || bitmap.height !== 14) {
+		throw new Error("isometric box: unexpected filled bitmap dimensions");
+	}
+	let filled = 0;
+	let bright = 0;
+	let dark = 0;
+	for (const pixel of bitmap.pixels) {
+		if (pixel === 0) continue;
+		filled++;
+		if (pixel === blue) bright++;
+		else dark++;
+	}
+	if (filled === 0 || bright === 0 || dark === 0) {
+		throw new Error(`isometric box: fill/edge colors missing (${filled}, ${bright}, ${dark})`);
+	}
+	const outline = isoBoxEdgePoints(
+		isoBoxEdges(origin, fullControls, ISO_BOX_STATE.READY, null, 1),
+	);
+	if (outline.length < 30) {
+		throw new Error("isometric box: final outline is unexpectedly small");
+	}
+	if (shadeIsoBoxColor(packColor("#808080"), "lighten", 1) !== packColor("#ffffff")) {
+		throw new Error("isometric box: lighten shading is wrong");
+	}
+
+	const thick = generateIsometricBox({
+		origin,
+		controls: fullControls,
+		thickness: 3,
+		topColor: blue,
+		leftColor: blue,
+		rightColor: blue,
+		edgeColor: packColor("#000000"),
+		edgeMode: "tool",
+	});
+	if (!thick || thick.width !== 18 || thick.pixels.every((pixel) => pixel === 0)) {
+		throw new Error("isometric box: thick edges did not render");
+	}
+	const red = packColor("#ff0000");
+	const green = packColor("#00ff00");
+	const blueFace = packColor("#0000ff");
+	const yellow = packColor("#ffff00");
+	const none = generateIsometricBox({
+		origin,
+		controls: fullControls,
+		thickness: 1,
+		topColor: red,
+		leftColor: green,
+		rightColor: blueFace,
+		edgeColor: yellow,
+		edgeMode: "none",
+	});
+	if (!none) throw new Error("isometric box: none edge mode is missing");
+	const allowed = new Set([0, red, green, blueFace]);
+	if (none.pixels.some((pixel) => !allowed.has(pixel))) {
+		throw new Error("isometric box: none edge mode introduced an edge color");
+	}
+	const average = generateIsometricBox({
+		origin,
+		controls: fullControls,
+		thickness: 1,
+		topColor: red,
+		leftColor: green,
+		rightColor: blueFace,
+		edgeColor: yellow,
+		edgeMode: "average",
+	});
+	const averageColor = packColor("#555555");
+	if (!average || !average.pixels.includes(averageColor)) {
+		throw new Error("isometric box: adjusted average edge color is missing");
+	}
+}
 
 // --- Report ---------------------------------------------------------------
 const report = {

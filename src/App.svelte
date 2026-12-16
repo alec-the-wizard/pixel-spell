@@ -513,6 +513,9 @@
 		const entry = HELD_TOOL_MODIFIERS.find((item) => item.key === event.key);
 		if (!entry) return;
 		if (isTypingTarget(event.target)) return;
+		// The Isometric Box tool owns Alt (move shape) and Ctrl (remove the last
+		// point) while a multi-click box is in progress.
+		if (editor.tool === "isometric-box" && editor.isometricBoxActive) return;
 		const element = event.target as HTMLElement | null;
 		if (
 			element instanceof Element &&

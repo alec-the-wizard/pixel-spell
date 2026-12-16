@@ -13,6 +13,7 @@ export type ToolId =
 	| "eraser"
 	| "line"
 	| "curve"
+	| "isometric-box"
 	| "shape"
 	| "text"
 	| "fill"
@@ -47,6 +48,9 @@ export type ColorSlot = "primary" | "secondary";
 
 /** Direction of the Shading tool's brightness adjustment. */
 export type ShadingMode = "lighten" | "darken";
+
+/** Edge coloring strategies for the filled isometric box. */
+export type IsoBoxEdgeMode = "tool" | "average" | "interface" | "none";
 
 export type MirrorKind = "x" | "y" | "diagonal-down" | "diagonal-up";
 

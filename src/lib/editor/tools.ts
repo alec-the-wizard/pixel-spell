@@ -87,6 +87,14 @@ export const TOOLS: ToolDef[] = [
 		shortcut: "U",
 	},
 	{
+		id: "isometric-box",
+		label: "Isometric Box",
+		description:
+			"Click basis points to build an isometric box: side A, gap, side B, then height",
+		shortcut: "",
+		enabledByDefault: false,
+	},
+	{
 		id: "shape",
 		label: "Shape",
 		description: "Draw a rectangle, ellipse, star, or heart",

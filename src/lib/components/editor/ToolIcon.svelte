@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Blend from "@lucide/svelte/icons/blend";
+	import Box from "@lucide/svelte/icons/box";
 	import Crop from "@lucide/svelte/icons/crop";
 	import Dices from "@lucide/svelte/icons/dices";
 	import Droplets from "@lucide/svelte/icons/droplets";
@@ -53,6 +54,8 @@
 	<Slash class={className} />
 {:else if tool === "curve"}
 	<LetterS class={className} />
+{:else if tool === "isometric-box"}
+	<Box class={className} />
 {:else if tool === "shape"}
 	<Square class={className} />
 {:else if tool === "text"}

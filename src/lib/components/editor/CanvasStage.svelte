@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from "svelte";
 	import Grid2x2 from "@lucide/svelte/icons/grid-2x2";
 	import Grid3x3 from "@lucide/svelte/icons/grid-3x3";
 	import Maximize2 from "@lucide/svelte/icons/maximize-2";
@@ -28,6 +29,7 @@
 	import {
 		blurPixels,
 		fillPixels,
+		forEachSymmetryPoint,
 		gradientPixels,
 		jumblePixels,
 		paintPixel,
@@ -38,6 +40,16 @@
 		sprayPixels,
 		stampMask,
 	} from "$lib/editor/draw.js";
+	import {
+		ISO_BOX_STATE,
+		constrainIsoBoxAngle,
+		constrainIsoBoxPoint,
+		generateIsometricBox,
+		isoBoxEdgePoints,
+		isoBoxEdges,
+		shadeIsoBoxColor,
+		type IsoBoxState,
+	} from "$lib/editor/isometric-box.js";
 	import type { DitherSampler } from "$lib/editor/dither.js";
 	import type { PixelMask } from "$lib/editor/mask.js";
 	import {
@@ -175,6 +187,18 @@
 	let curveControl2: Point | null = null;
 	let curveBackup: Uint32Array | null = null;
 	let curveHistoryPushed = false;
+
+	/** Multi-click Isometric Box draft. Non-null origin means a box is in progress. */
+	let isoOrigin = $state<Point | null>(null);
+	let isoControls = $state<Point[]>([]);
+	let isoState = $state<IsoBoxState>(ISO_BOX_STATE.SIDE_A);
+	let isoPreviewPoint = $state<Point | null>(null);
+	let isoLastPoint: Point | null = null;
+	let isoRawPointer: Point | null = null;
+	let isoColor = 0;
+	let isoOtherColor = 0;
+	let isoMirrors: readonly MirrorAxis[] = [];
+	let isoRadial: RadialSymmetry | null = null;
 
 	let panning = $state(false);
 	let panOrigin = { x: 0, y: 0, panX: 0, panY: 0 };
@@ -427,6 +451,42 @@
 		return any ? { pixels, width: bitmap.width, height: bitmap.height } : null;
 	});
 
+	interface IsoBoxOverlayPreview {
+		/** Deduplicated outline pixels for the in-progress box. */
+		edges: Point[];
+		/** Origin and placed basis points, drawn with crosshair markers. */
+		handles: Point[];
+		/** Live corner or height readout. */
+		measure: { from: Point; to: Point; label: string } | null;
+	}
+
+	let isoOverlayPreview = $derived.by<IsoBoxOverlayPreview | null>(() => {
+		if (editor.tool !== "isometric-box" || !isoOrigin) return null;
+		const origin = isoOrigin;
+		const controls = isoControls.slice();
+		const state = isoState;
+		const cursor = isoPreviewPoint ?? origin;
+		const thickness = editor.isometricBoxFilled
+			? 1
+			: Math.max(1, Math.min(64, Math.round(editor.isometricBoxThickness)));
+		const edges = isoBoxEdgePoints(
+			isoBoxEdges(origin, controls, state, cursor, thickness),
+		);
+		const placed = [origin, ...controls];
+		let measure: IsoBoxOverlayPreview["measure"] = null;
+		if (placed.length === 2 || placed.length === 4) {
+			const from = placed[placed.length - 1]!;
+			const distance = Math.round(Math.hypot(cursor.x - from.x, cursor.y - from.y));
+			const corner = placed.length === 2;
+			measure = {
+				from,
+				to: cursor,
+				label: `${corner ? "Corner" : "Height"}: ${corner ? distance + 1 : distance} px`,
+			};
+		}
+		return { edges, handles: placed, measure };
+	});
+
 	let areaToolRadius = $derived(
 		editor.tool === "spray"
 			? editor.sprayRadius
@@ -456,6 +516,7 @@
 			editor.tool !== "text" &&
 			editor.tool !== "slice" &&
 			editor.tool !== "crop" &&
+			editor.tool !== "isometric-box" &&
 			!isSelectionTool(editor.tool),
 	);
 
@@ -827,6 +888,7 @@
 		const hover = lassoHover;
 		transformActive;
 		hoveredHandle;
+		const isoPreview = isoOverlayPreview;
 		// Handles depend on the active tool and whether the layer is editable.
 		editor.tool;
 		editor.activeLayerDrawable;
@@ -871,7 +933,16 @@
 
 			const context = overlayCanvas.getContext("2d");
 			if (!context) return;
-			drawOverlay(context, selection, floating, lasso, hover, doc.width, doc.height);
+			drawOverlay(
+				context,
+				selection,
+				floating,
+				lasso,
+				hover,
+				doc.width,
+				doc.height,
+				isoPreview,
+			);
 		});
 		return () => cancelAnimationFrame(id);
 	});
@@ -1047,6 +1118,11 @@
 		if (tool !== "spray") stopSpray();
 		if (tool !== "lasso") resetLasso();
 		if (tool !== "curve" && curvePhase !== "idle") finishCurve();
+		if (tool !== "isometric-box") {
+			untrack(() => {
+				if (isoOrigin) resetIsoBox();
+			});
+		}
 		if (transformActive && !isSelectionTool(tool)) finishSelectionTransform();
 		if (tileDrawing) finishTileGesture();
 		if (tool !== "slice") {
@@ -1076,6 +1152,9 @@
 		stopSpray();
 		resetLasso();
 		resetCurveState(false);
+		untrack(() => {
+			if (isoOrigin) resetIsoBox();
+		});
 		resetTransformState();
 		draggingReference = null;
 		hoveringReference = false;
@@ -1099,6 +1178,9 @@
 		stopSpray();
 		resetTransformState();
 		if (curvePhase !== "idle") finishCurve();
+		untrack(() => {
+			if (isoOrigin) resetIsoBox();
+		});
 		if (tileDrawing) finishTileGesture();
 	});
 
@@ -1107,8 +1189,18 @@
 		stopSpray();
 		resetTransformState();
 		if (curvePhase !== "idle") resetCurveState(false);
+		untrack(() => {
+			if (isoOrigin) resetIsoBox();
+		});
 		cropDrag = null;
 		cropCursor = "cursor-crosshair";
+	});
+
+	$effect(() => {
+		if (isDrawable) return;
+		untrack(() => {
+			if (isoOrigin) resetIsoBox();
+		});
 	});
 
 	/** Maps a pointer event into unrotated canvas-local screen pixels. */
@@ -1943,6 +2035,264 @@
 	function finishCurve(): void {
 		resetCurveState(false);
 		commitTilemapPixelSession();
+	}
+
+	function resetIsoBox(): void {
+		isoOrigin = null;
+		isoControls = [];
+		isoState = ISO_BOX_STATE.SIDE_A;
+		isoPreviewPoint = null;
+		isoLastPoint = null;
+		isoRawPointer = null;
+		isoMirrors = [];
+		isoRadial = null;
+		isoColor = 0;
+		isoOtherColor = 0;
+		editor.isometricBoxActive = false;
+	}
+
+	function beginIsoBox(point: Point, secondary: boolean): void {
+		isoOrigin = { ...point };
+		isoControls = [];
+		isoState = ISO_BOX_STATE.SIDE_A;
+		isoPreviewPoint = { ...point };
+		isoLastPoint = { ...point };
+		isoRawPointer = { ...point };
+		isoColor = secondary ? editor.secondaryCurrentColor : editor.currentColor;
+		isoOtherColor = secondary ? editor.currentColor : editor.secondaryCurrentColor;
+		isoMirrors = editor.mirrorAxes;
+		isoRadial = editor.radialSymmetry;
+		editor.isometricBoxActive = true;
+	}
+
+	/** Writes the finished box into the active cel with symmetry, clipping, and undo. */
+	function commitIsoBox(controls: [Point, Point, Point, Point]): void {
+		const origin = isoOrigin;
+		if (!origin) return;
+		const cel = editor.activeLayer.cels[editor.activeFrame];
+		if (!cel) return;
+
+		const width = editor.doc.width;
+		const height = editor.doc.height;
+		const thickness = Math.max(
+			1,
+			Math.min(64, Math.round(editor.isometricBoxThickness)),
+		);
+		const targets = new Map<number, number>();
+		const addWrite = (x: number, y: number, color: number) => {
+			forEachSymmetryPoint(
+				x,
+				y,
+				width,
+				height,
+				isoMirrors,
+				isoRadial,
+				(px, py) => targets.set(py * width + px, color),
+			);
+		};
+
+		if (editor.isometricBoxFilled) {
+			const leftColor = shadeIsoBoxColor(
+				isoColor,
+				editor.isometricBoxLeftShadeMode,
+				editor.isometricBoxLeftShade / 100,
+			);
+			const rightColor = shadeIsoBoxColor(
+				isoColor,
+				editor.isometricBoxRightShadeMode,
+				editor.isometricBoxRightShade / 100,
+			);
+			const edgeColor = editor.isometricBoxEdgeOtherColor
+				? isoOtherColor
+				: isoColor;
+			const bitmap = generateIsometricBox({
+				origin,
+				controls,
+				thickness,
+				topColor: isoColor,
+				leftColor,
+				rightColor,
+				edgeColor,
+				edgeMode: editor.isometricBoxEdgeMode,
+			});
+			if (bitmap) {
+				for (let y = 0; y < bitmap.height; y++) {
+					for (let x = 0; x < bitmap.width; x++) {
+						const color = bitmap.pixels[y * bitmap.width + x]!;
+						if ((color >>> 24) === 0) continue;
+						addWrite(bitmap.x + x, bitmap.y + y, color);
+					}
+				}
+			}
+		} else {
+			const edges = isoBoxEdges(
+				origin,
+				controls,
+				ISO_BOX_STATE.READY,
+				null,
+				thickness,
+			);
+			for (const point of isoBoxEdgePoints(edges)) {
+				addWrite(point.x, point.y, isoColor);
+			}
+		}
+
+		const selection = editor.selection;
+		const lockAlpha = editor.lockAlpha;
+		const writes: [number, number][] = [];
+		for (const [index, color] of targets) {
+			if (selection && !selection[index]) continue;
+			if (lockAlpha && ((cel[index] ?? 0) >>> 24) === 0) continue;
+			if (cel[index] === color) continue;
+			writes.push([index, color]);
+		}
+		if (writes.length === 0) return;
+
+		startTilemapPixelSession(cel);
+		editor.pushPaintHistory(
+			editor.activeLayerId,
+			editor.activeFrame,
+			TOOL_BY_ID["isometric-box"].label,
+		);
+		for (const [index, color] of writes) cel[index] = color;
+		if (editor.indexedMode) editor.snapActiveCelToPalette();
+		else editor.touch();
+		commitTilemapPixelSession();
+	}
+
+	/** Adds one click of the multi-click isometric box sequence. */
+	function handleIsoBoxPress(event: PointerEvent, point: Point, secondary: boolean): void {
+		if (!isoOrigin) {
+			if (editor.selection && !isPointSelected(point)) return;
+			beginIsoBox(point, secondary);
+			return;
+		}
+		if (event.altKey) return;
+
+		const origin = isoOrigin;
+		const controls = isoControls;
+		const state = isoState;
+		const angled = constrainIsoBoxAngle(
+			point,
+			event.shiftKey,
+			state,
+			origin,
+			controls,
+		);
+		const next = constrainIsoBoxPoint(
+			isoLastPoint ?? point,
+			angled,
+			state,
+			origin,
+			controls,
+		);
+		isoRawPointer = { ...point };
+
+		if (state < ISO_BOX_STATE.HEIGHT) {
+			isoControls = [...controls, { ...next }];
+			isoState = (state + 1) as IsoBoxState;
+			isoPreviewPoint = { ...next };
+			isoLastPoint = { ...next };
+			return;
+		}
+
+		const fullControls: [Point, Point, Point, Point] = [
+			controls[0]!,
+			controls[1]!,
+			controls[2]!,
+			next,
+		];
+		commitIsoBox(fullControls);
+		resetIsoBox();
+	}
+
+	/** Updates the live preview and handles Alt-drag displacement. */
+	function updateIsoPointer(event: PointerEvent, point: Point): void {
+		const origin = isoOrigin;
+		if (!origin) return;
+		const state = isoState;
+		let controls = isoControls;
+
+		if (event.altKey) {
+			const previous = isoRawPointer;
+			if (previous) {
+				const dx = point.x - previous.x;
+				const dy = point.y - previous.y;
+				if (dx !== 0 || dy !== 0) {
+					const shiftedOrigin = { x: origin.x + dx, y: origin.y + dy };
+					isoOrigin = shiftedOrigin;
+					if (controls.length > 0) {
+						controls = controls.map((control) => ({
+							x: control.x + dx,
+							y: control.y + dy,
+						}));
+						isoControls = controls;
+					}
+					if (isoLastPoint) {
+						isoLastPoint = { x: isoLastPoint.x + dx, y: isoLastPoint.y + dy };
+					}
+					if (isoPreviewPoint) {
+						isoPreviewPoint = {
+							x: isoPreviewPoint.x + dx,
+							y: isoPreviewPoint.y + dy,
+						};
+					}
+				}
+			}
+			isoRawPointer = { ...point };
+			const activeOrigin = isoOrigin ?? origin;
+			const constrained = constrainIsoBoxPoint(
+				isoLastPoint ?? point,
+				point,
+				state,
+				activeOrigin,
+				controls,
+			);
+			const snapped = constrainIsoBoxAngle(
+				constrained,
+				event.shiftKey,
+				state,
+				activeOrigin,
+				controls,
+			);
+			isoLastPoint = { ...snapped };
+			isoPreviewPoint = { ...snapped };
+			return;
+		}
+
+		isoRawPointer = { ...point };
+		const constrained = constrainIsoBoxPoint(
+			isoLastPoint ?? point,
+			point,
+			state,
+			origin,
+			controls,
+		);
+		const snapped = constrainIsoBoxAngle(
+			constrained,
+			event.shiftKey,
+			state,
+			origin,
+			controls,
+		);
+		isoLastPoint = { ...snapped };
+		isoPreviewPoint = { ...snapped };
+	}
+
+	/** Ctrl removes the last added basis point, or cancels when only the origin remains. */
+	function removeLastIsoPoint(): void {
+		if (!isoOrigin) return;
+		if (isoControls.length === 0) {
+			resetIsoBox();
+			return;
+		}
+		const controls = isoControls.slice(0, -1);
+		isoControls = controls;
+		isoState = Math.max(ISO_BOX_STATE.SIDE_A, isoState - 1) as IsoBoxState;
+		const anchor = controls[controls.length - 1] ?? isoOrigin;
+		isoLastPoint = { ...anchor };
+		isoRawPointer = { ...anchor };
+		isoPreviewPoint = { ...anchor };
 	}
 
 	function appendPixelPerfectPointTo(
@@ -3279,6 +3629,105 @@
 		context.restore();
 	}
 
+	/** White pixel outline, crosshair basis handles, and live measurement for the box tool. */
+	function drawIsoBoxOverlay(
+		context: CanvasRenderingContext2D,
+		preview: IsoBoxOverlayPreview | null,
+		scaleX: number,
+		scaleY: number,
+		dpr: number,
+	): void {
+		if (!preview) return;
+
+		context.save();
+		const unit = (scaleX + scaleY) / 2;
+
+		// High-contrast pixel preview, matching Pixelorama's white outline.
+		const shadowPad = Math.max(0.75, Math.min(2.5 * dpr, unit * 0.1));
+		context.fillStyle = "rgba(0, 0, 0, 0.55)";
+		for (const point of preview.edges) {
+			context.fillRect(
+				point.x * scaleX - shadowPad,
+				point.y * scaleY - shadowPad,
+				scaleX + shadowPad * 2,
+				scaleY + shadowPad * 2,
+			);
+		}
+		context.fillStyle = "rgba(255, 255, 255, 0.95)";
+		for (const point of preview.edges) {
+			context.fillRect(point.x * scaleX, point.y * scaleY, scaleX + 0.35, scaleY + 0.35);
+		}
+
+		context.lineCap = "round";
+		if (preview.measure) {
+			const { from, to, label } = preview.measure;
+			const fx = (from.x + 0.5) * scaleX;
+			const fy = (from.y + 0.5) * scaleY;
+			const tx = (to.x + 0.5) * scaleX;
+			const ty = (to.y + 0.5) * scaleY;
+			const dx = tx - fx;
+			const dy = ty - fy;
+			const length = Math.hypot(dx, dy);
+			const nx = length > 0.001 ? (-dy / length) * 6 * dpr : 0;
+			const ny = length > 0.001 ? (dx / length) * 6 * dpr : -6 * dpr;
+
+			context.beginPath();
+			context.moveTo(fx + nx, fy + ny);
+			context.lineTo(tx + nx, ty + ny);
+			context.moveTo(fx, fy);
+			context.lineTo(fx + nx, fy + ny);
+			context.moveTo(tx, ty);
+			context.lineTo(tx + nx, ty + ny);
+			context.lineWidth = Math.max(2.5, 2.5 * dpr);
+			context.strokeStyle = "rgba(0, 0, 0, 0.65)";
+			context.stroke();
+			context.lineWidth = Math.max(1, dpr);
+			context.strokeStyle = "rgba(255, 255, 255, 0.95)";
+			context.stroke();
+
+			const fontSize = Math.max(10, Math.round(11 * dpr));
+			context.font = `600 ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
+			context.textBaseline = "middle";
+			const textWidth = context.measureText(label).width;
+			const padX = 5 * dpr;
+			const padY = 3 * dpr;
+			const badgeW = textWidth + padX * 2;
+			const badgeH = fontSize + padY * 2;
+			let bx = (fx + tx) / 2 + nx * 1.5 - badgeW / 2;
+			let by = (fy + ty) / 2 + ny * 1.5 - badgeH - 3 * dpr;
+			bx = Math.max(2 * dpr, Math.min(context.canvas.width - badgeW - 2 * dpr, bx));
+			by = Math.max(2 * dpr, Math.min(context.canvas.height - badgeH - 2 * dpr, by));
+			context.fillStyle = "rgba(17, 24, 39, 0.88)";
+			context.fillRect(bx, by, badgeW, badgeH);
+			context.fillStyle = "rgba(255, 255, 255, 0.96)";
+			context.fillText(label, bx + padX, by + badgeH / 2);
+		}
+
+		for (const point of preview.handles) {
+			const cx = (point.x + 0.5) * scaleX;
+			const cy = (point.y + 0.5) * scaleY;
+			const radius = Math.max(4 * dpr, Math.min(9 * dpr, unit * 0.36));
+			context.beginPath();
+			context.moveTo(cx - radius, cy);
+			context.lineTo(cx + radius, cy);
+			context.moveTo(cx, cy - radius);
+			context.lineTo(cx, cy + radius);
+			context.arc(cx, cy, radius * 0.72, 0, Math.PI * 2);
+			context.lineWidth = Math.max(2.5, 2.5 * dpr);
+			context.strokeStyle = "rgba(0, 0, 0, 0.7)";
+			context.stroke();
+			context.lineWidth = Math.max(1, 1.2 * dpr);
+			context.strokeStyle = "rgba(255, 255, 255, 0.98)";
+			context.stroke();
+			context.beginPath();
+			context.arc(cx, cy, Math.max(1, 1.4 * dpr), 0, Math.PI * 2);
+			context.fillStyle = "rgba(255, 255, 255, 0.98)";
+			context.fill();
+		}
+
+		context.restore();
+	}
+
 	function drawOverlay(
 		context: CanvasRenderingContext2D,
 		selection: Uint8Array | null,
@@ -3287,6 +3736,7 @@
 		hover: Point | null,
 		docWidth: number,
 		docHeight: number,
+		isoPreview: IsoBoxOverlayPreview | null = null,
 	): void {
 		const scaleX = context.canvas.width / docWidth;
 		const scaleY = context.canvas.height / docHeight;
@@ -3424,6 +3874,8 @@
 			context.strokeStyle = "rgba(0, 0, 0, 0.85)";
 			context.stroke();
 		}
+
+		drawIsoBoxOverlay(context, isoPreview, scaleX, scaleY, dpr);
 
 		context.restore();
 	}
@@ -4205,6 +4657,7 @@
 		// Starting a different tool's gesture commits any pending curve so its
 		// multi-phase state cannot leak into the new stroke.
 		if (tool !== "curve" && curvePhase !== "idle") finishCurve();
+		if (tool !== "isometric-box" && isoOrigin) resetIsoBox();
 
 		if (beginGuideInteraction(event, canvas)) {
 			if (curvePhase !== "idle") finishCurve();
@@ -4421,6 +4874,12 @@
 		}
 
 		if (!isDrawable) return;
+
+		if (tool === "isometric-box") {
+			handleIsoBoxPress(event, point, secondary);
+			setCursor(point);
+			return;
+		}
 
 		const layer = editor.activeLayer;
 		const cel = layer.cels[editor.activeFrame];
@@ -4651,6 +5110,15 @@
 			return;
 		}
 
+		if (isoOrigin && editor.tool === "isometric-box") {
+			const point = pixelFromEvent(event, true);
+			if (point) {
+				setCursor(pixelFromEvent(event));
+				updateIsoPointer(event, point);
+			}
+			return;
+		}
+
 		if (curvePhase !== "idle") {
 			const point = pixelFromEvent(event, true);
 			if (!point) return;
@@ -4743,6 +5211,12 @@
 
 		if (cropDrag) {
 			finishCropDrag(event);
+			return;
+		}
+
+		if (strokeTool === "isometric-box") {
+			releasePointer(event);
+			setCursor(pixelFromEvent(event));
 			return;
 		}
 
@@ -4994,6 +5468,19 @@
 
 	function handleWindowKeydown(event: KeyboardEvent): void {
 		if (event.key === "Escape" && lassoPoints.length > 0) resetLasso();
+		if (!isoOrigin) return;
+		if (event.key === "Escape") {
+			event.preventDefault();
+			resetIsoBox();
+			return;
+		}
+		if (
+			(event.key === "Control" || event.key === "Meta") &&
+			!event.repeat
+		) {
+			event.preventDefault();
+			removeLastIsoPoint();
+		}
 	}
 </script>
 

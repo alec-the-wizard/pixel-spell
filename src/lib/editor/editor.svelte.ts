@@ -163,6 +163,7 @@ import type {
 	GradientDither,
 	GradientShape,
 	GroupEffect,
+	IsoBoxEdgeMode,
 	GroupEffectKind,
 	GroupEffectOptions,
 	Guide,
@@ -606,6 +607,20 @@ export class EditorState {
 	gradientContiguous = $state(true);
 	gradientShape = $state<GradientShape>("linear");
 	gradientDither = $state<GradientDither>("bayer2");
+	/** Workspace-wide Isometric Box tool options; never stored in project files. */
+	isometricBoxThickness = $state(1);
+	isometricBoxFilled = $state(false);
+	isometricBoxEdgeMode = $state<IsoBoxEdgeMode>("tool");
+	isometricBoxEdgeOtherColor = $state(false);
+	isometricBoxLeftShadeMode = $state<ShadingMode>("darken");
+	isometricBoxLeftShade = $state(50);
+	isometricBoxRightShadeMode = $state<ShadingMode>("lighten");
+	isometricBoxRightShade = $state(50);
+	/**
+	 * True while a multi-click isometric box is being built. Held Alt/Ctrl keep
+	 * editing the box instead of switching to the temporary eyedropper/Move tools.
+	 */
+	isometricBoxActive = $state(false);
 	sampleAllLayers = $state(true);
 	magicWandDiagonal = $state(false);
 	/** Workspace-wide Text tool settings; not stored in project files. */
