@@ -109,6 +109,9 @@
 	const GRID_SIZES = [1, 2, 4, 8, 16, 32, 64];
 	const GRID_MIN = GRID_SIZES[0]!;
 	const GRID_MAX = GRID_SIZES[GRID_SIZES.length - 1]!;
+	/** Marching-ants speed in CSS pixels per second and dash period. */
+	const MARCHING_ANTS_SPEED = 8;
+	const MARCHING_ANTS_PERIOD = 8;
 
 	/** Accent colors for the left (blue) and right (orange) tool slots. */
 	const LEFT_SLOT_COLOR = "#3b82f6";
@@ -136,6 +139,8 @@
 	let floatingCanvas: HTMLCanvasElement | null = null;
 	let mirrorCanvasHasContent = false;
 	let rulerCanvasHasContent = false;
+	/** Marching-ants dash phase in CSS pixels; animation is driven by the overlay loop. */
+	let marchingAntsPhase = 0;
 	/** Cached stage bounds; refreshed by the ResizeObserver. */
 	let stageRect = { left: 0, top: 0, width: 0, height: 0 };
 
@@ -246,7 +251,11 @@
 		| "s"
 		| "sw"
 		| "w"
-		| "rotate";
+		| "rotate"
+		| "skew-x-n"
+		| "skew-x-s"
+		| "skew-y-w"
+		| "skew-y-e";
 
 	/** Captured selection content plus its document-space bounds. */
 	interface TransformSource {
@@ -580,9 +589,15 @@
 	);
 
 	let stageCursor = $derived(
-		guideDrag
-			? "cursor-grabbing"
-			: hoveringGuide
+		transformActive
+			? transformHandle
+				? handleCursor(transformHandle)
+				: "cursor-move"
+			: hoveredHandle
+				? handleCursor(hoveredHandle)
+				: guideDrag
+				? "cursor-grabbing"
+				: hoveringGuide
 				? "cursor-move"
 				: hoveringRuler
 					? hoveringRuler === "top"
@@ -926,12 +941,35 @@
 			editor.cropRect.height;
 		}
 
+		const docWidth = doc.width;
+		const docHeight = doc.height;
+
 		if (!overlayCanvas) return;
-		const id = requestAnimationFrame(() => {
-			if (!overlayCanvas) return;
+		const animate = !!selection || !!floating || lasso.length > 0;
+		let frameId = 0;
+		let cancelled = false;
+		let lastDraw = 0;
+		const frame = (now: number) => {
+			if (cancelled || !overlayCanvas) return;
+			if (animate) {
+				if (lastDraw !== 0) {
+					const elapsed = now - lastDraw;
+					if (elapsed < 40) {
+						frameId = requestAnimationFrame(frame);
+						return;
+					}
+					marchingAntsPhase =
+						(marchingAntsPhase +
+							(elapsed / 1000) * MARCHING_ANTS_SPEED) %
+						MARCHING_ANTS_PERIOD;
+					lastDraw = now;
+				} else {
+					lastDraw = now;
+				}
+			}
 			const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
-			const bufferWidth = Math.max(1, Math.round(doc.width * currentZoom * dpr));
-			const bufferHeight = Math.max(1, Math.round(doc.height * currentZoom * dpr));
+			const bufferWidth = Math.max(1, Math.round(docWidth * currentZoom * dpr));
+			const bufferHeight = Math.max(1, Math.round(docHeight * currentZoom * dpr));
 			if (overlayCanvas.width !== bufferWidth) overlayCanvas.width = bufferWidth;
 			if (overlayCanvas.height !== bufferHeight) overlayCanvas.height = bufferHeight;
 
@@ -943,12 +981,17 @@
 				floating,
 				lasso,
 				hover,
-				doc.width,
-				doc.height,
+				docWidth,
+				docHeight,
 				isoPreview,
 			);
-		});
-		return () => cancelAnimationFrame(id);
+			if (animate) frameId = requestAnimationFrame(frame);
+		};
+		frameId = requestAnimationFrame(frame);
+		return () => {
+			cancelled = true;
+			cancelAnimationFrame(frameId);
+		};
 	});
 
 	$effect(() => {
@@ -2896,8 +2939,6 @@
 	function transformBoxInfo(): {
 		corners: { id: TransformHandle; x: number; y: number }[];
 		edges: { id: TransformHandle; x: number; y: number }[];
-		rotate: { x: number; y: number };
-		center: { x: number; y: number };
 		polygon: { x: number; y: number }[];
 	} | null {
 		const source = transformSource;
@@ -2946,16 +2987,6 @@
 		const s = mid(se, sw);
 		const w = mid(sw, nw);
 
-		const center = { x: pivotX, y: pivotY };
-		const dirX = n.x - center.x;
-		const dirY = n.y - center.y;
-		const length = Math.hypot(dirX, dirY) || 1;
-		const gap = 18 / zoom;
-		const rotate = {
-			x: clampToDoc(n.x + (dirX / length) * gap, editor.doc.width),
-			y: clampToDoc(n.y + (dirY / length) * gap, editor.doc.height),
-		};
-
 		return {
 			corners: [
 				{ id: "nw", x: nw.x, y: nw.y },
@@ -2969,26 +3000,47 @@
 				{ id: "s", x: s.x, y: s.y },
 				{ id: "w", x: w.x, y: w.y },
 			],
-			rotate,
-			center,
 			polygon: [nw, ne, se, sw],
 		};
 	}
 
-	function clampToDoc(value: number, size: number): number {
-		return Math.max(0, Math.min(size, value));
-	}
-
+	/**
+	 * Handle hit-testing follows Aseprite/Pixelorama: the square handles scale,
+	 * while the area just outside each handle shears edge handles or rotates
+	 * corner handles.
+	 */
 	function handleAtPoint(point: Point): TransformHandle | null {
 		const info = transformBoxInfo();
 		if (!info) return null;
-		const hit = 6 / zoom;
-		const within = (p: { x: number; y: number }) =>
-			Math.hypot(p.x - point.x, p.y - point.y) <= hit;
-		if (within(info.rotate)) return "rotate";
-		for (const corner of info.corners) if (within(corner)) return corner.id;
-		for (const edge of info.edges) if (within(edge)) return edge.id;
-		return null;
+		const innerRadius = 9 / zoom;
+		const outerRadius = 24 / zoom;
+		let closest: { id: TransformHandle; distance: number } | null = null;
+		for (const handle of [...info.corners, ...info.edges]) {
+			const distance = Math.hypot(handle.x - point.x, handle.y - point.y);
+			if (!closest || distance < closest.distance) {
+				closest = { id: handle.id, distance };
+			}
+		}
+		if (!closest || closest.distance > outerRadius) return null;
+		if (closest.distance <= innerRadius) return closest.id;
+		if (pointInPolygon(info.polygon, point)) return null;
+		switch (closest.id) {
+			case "nw":
+			case "ne":
+			case "se":
+			case "sw":
+				return "rotate";
+			case "n":
+				return "skew-x-n";
+			case "s":
+				return "skew-x-s";
+			case "w":
+				return "skew-y-w";
+			case "e":
+				return "skew-y-e";
+			default:
+				return null;
+		}
 	}
 
 	function pointInPolygon(
@@ -3047,7 +3099,13 @@
 			case "w":
 				return "cursor-ew-resize";
 			case "rotate":
-				return "cursor-alias";
+				return "selection-cursor-rotate";
+			case "skew-x-n":
+			case "skew-x-s":
+				return "selection-cursor-skew-x";
+			case "skew-y-w":
+			case "skew-y-e":
+				return "selection-cursor-skew-y";
 			default:
 				return "cursor-move";
 		}
@@ -3179,6 +3237,28 @@
 			return;
 		}
 
+		if (transformHandle === "skew-x-n" || transformHandle === "skew-x-s") {
+			const dirY = transformHandle === "skew-x-n" ? -1 : 1;
+			const baseY = dirY * halfHeight * transformScaleY;
+			transformSkewX = clampTransformSkew(
+				transformStartSkewX + deltaX / (baseY || 1),
+			);
+			transformSkewY = transformStartSkewY;
+			recomputeTransform();
+			return;
+		}
+
+		if (transformHandle === "skew-y-w" || transformHandle === "skew-y-e") {
+			const dirX = transformHandle === "skew-y-e" ? 1 : -1;
+			const baseX = dirX * halfWidth * transformScaleX;
+			transformSkewY = clampTransformSkew(
+				transformStartSkewY + deltaY / (baseX || 1),
+			);
+			transformSkewX = transformStartSkewX;
+			recomputeTransform();
+			return;
+		}
+
 		const dir = transformHandleDir(transformHandle);
 
 		if (ctrl && dir.x !== 0 && dir.y !== 0) {
@@ -3275,6 +3355,27 @@
 		context.restore();
 	}
 
+	/** Strokes the current path as slow marching black-and-white ants. */
+	function strokeMarchingAnts(
+		context: CanvasRenderingContext2D,
+		lineWidth: number,
+		dpr: number,
+	): void {
+		const dash = 4 * dpr;
+		const offset = (marchingAntsPhase % MARCHING_ANTS_PERIOD) * dpr;
+		context.save();
+		context.lineWidth = lineWidth;
+		context.lineCap = "butt";
+		context.setLineDash([dash, dash]);
+		context.strokeStyle = "rgba(0, 0, 0, 0.92)";
+		context.lineDashOffset = -offset;
+		context.stroke();
+		context.strokeStyle = "rgba(255, 255, 255, 0.98)";
+		context.lineDashOffset = dash - offset;
+		context.stroke();
+		context.restore();
+	}
+
 	function drawTransformBox(
 		context: CanvasRenderingContext2D,
 		info: NonNullable<ReturnType<typeof transformBoxInfo>>,
@@ -3284,22 +3385,22 @@
 		dpr: number,
 	): void {
 		const lineWidth = Math.max(1, dpr);
-		const handleHalf = Math.max(3, dpr * 2.5);
+		const handleHalf = Math.max(3, dpr * 4.25);
 
-		// Dashed outline of the (possibly rotated) selection box.
-		context.beginPath();
-		const first = info.polygon[0]!;
-		context.moveTo(first.x * scaleX, first.y * scaleY);
-		for (let i = 1; i < info.polygon.length; i++) {
-			const point = info.polygon[i]!;
-			context.lineTo(point.x * scaleX, point.y * scaleY);
+		// While dragging a transform, show the box outline because the pixel
+		// selection outline is hidden. Otherwise the marching-ants selection
+		// boundary is enough and avoids an extra rectangle around irregular selections.
+		if (transformActive) {
+			context.beginPath();
+			const first = info.polygon[0]!;
+			context.moveTo(first.x * scaleX, first.y * scaleY);
+			for (let i = 1; i < info.polygon.length; i++) {
+				const point = info.polygon[i]!;
+				context.lineTo(point.x * scaleX, point.y * scaleY);
+			}
+			context.closePath();
+			strokeMarchingAnts(context, lineWidth, dpr);
 		}
-		context.closePath();
-		context.lineWidth = lineWidth;
-		context.setLineDash([4 * dpr, 4 * dpr]);
-		context.strokeStyle = "rgba(255, 255, 255, 0.85)";
-		context.stroke();
-		context.setLineDash([]);
 
 		const drawSquare = (
 			point: { x: number; y: number },
@@ -3319,30 +3420,6 @@
 
 		for (const corner of info.corners) drawSquare(corner, corner.id);
 		for (const edge of info.edges) drawSquare(edge, edge.id);
-
-		// Rotate handle: a circle above the top edge, connected by a stem.
-		const rotate = info.rotate;
-		const top = info.edges.find((edge) => edge.id === "n")!;
-		context.beginPath();
-		context.moveTo(top.x * scaleX, top.y * scaleY);
-		context.lineTo(rotate.x * scaleX, rotate.y * scaleY);
-		context.lineWidth = lineWidth;
-		context.strokeStyle = "rgba(255, 255, 255, 0.85)";
-		context.stroke();
-
-		context.beginPath();
-		context.arc(
-			rotate.x * scaleX,
-			rotate.y * scaleY,
-			Math.max(3, dpr * 2.5),
-			0,
-			Math.PI * 2,
-		);
-		context.fillStyle = hovered === "rotate" ? "#3b82f6" : "rgba(255, 255, 255, 0.95)";
-		context.fill();
-		context.lineWidth = lineWidth;
-		context.strokeStyle = "rgba(0, 0, 0, 0.85)";
-		context.stroke();
 	}
 
 	function withHexAlpha(hex: string, alpha: number): string {
@@ -3829,13 +3906,7 @@
 					}
 				}
 			}
-			context.lineWidth = lineWidth;
-			context.setLineDash([]);
-			context.strokeStyle = "rgba(0, 0, 0, 0.85)";
-			context.stroke();
-			context.setLineDash([4 * dpr, 4 * dpr]);
-			context.strokeStyle = "rgba(255, 255, 255, 0.95)";
-			context.stroke();
+			strokeMarchingAnts(context, lineWidth, dpr);
 		}
 
 		if (isSelectionTool(editor.tool) && isEditable() && !selecting && !lassoDragging && !movingSelection) {
@@ -3856,13 +3927,7 @@
 				context.lineTo((hover.x + 0.5) * scaleX, (hover.y + 0.5) * scaleY);
 			}
 
-			context.lineWidth = lineWidth;
-			context.setLineDash([]);
-			context.strokeStyle = "rgba(0, 0, 0, 0.85)";
-			context.stroke();
-			context.setLineDash([4 * dpr, 4 * dpr]);
-			context.strokeStyle = "rgba(255, 255, 255, 0.95)";
-			context.stroke();
+			strokeMarchingAnts(context, lineWidth, dpr);
 
 			context.setLineDash([]);
 			context.beginPath();
@@ -5393,7 +5458,28 @@
 			return;
 		}
 
-		if (isSelectionTool(editor.toolForButton(0))) editor.clearSelection();
+		// Selection handles can sit just outside the canvas; allow skewing and
+		// rotating there just like over the canvas.
+		const selectionTool = editor.toolForButton(0);
+		if (
+			isSelectionTool(selectionTool) &&
+			isEditable() &&
+			(editor.selection || editor.floating) &&
+			!event.shiftKey &&
+			!event.ctrlKey &&
+			!event.metaKey
+		) {
+			const docPoint = documentPointFromEvent(event);
+			const handle = docPoint ? handleAtPoint(docPoint) : null;
+			if (handle) {
+				event.preventDefault();
+				beginSelectionTransform(handle, docPoint!);
+				capturePointer(event, stage);
+				return;
+			}
+		}
+
+		if (isSelectionTool(selectionTool)) editor.clearSelection();
 		if (editor.tool === "slice") editor.selectSlice(null);
 	}
 
@@ -5401,6 +5487,12 @@
 		if (event.target === canvas) return;
 
 		updateMouseGuidePointer(event);
+
+		if (transformActive) {
+			const docPoint = documentPointFromEvent(event);
+			if (docPoint) updateTransform(docPoint, event);
+			return;
+		}
 
 		if (guideDrag) {
 			updateGuideDrag(event);
@@ -5429,10 +5521,20 @@
 		hoveringMirror = mirrorAtEvent(event)?.kind ?? null;
 		if (editor.tool === "slice") updateSliceHover(event);
 		if (editor.tool === "crop") updateCropHover(event);
+		if (isSelectionTool(editor.tool) && isEditable() && (editor.selection || editor.floating)) {
+			const docPoint = documentPointFromEvent(event);
+			hoveredHandle = docPoint ? handleAtPoint(docPoint) : null;
+			hoveringSelection = false;
+		}
 	}
 
 	function handleStagePointerUp(event: PointerEvent): void {
 		if (event.target === canvas) return;
+		if (transformActive) {
+			finishSelectionTransform();
+			releasePointer(event, stage);
+			return;
+		}
 		if (guideDrag) {
 			finishGuideDrag(event, stage);
 			return;
@@ -5458,7 +5560,8 @@
 			draggingRadialCenter ||
 			guideDrag ||
 			sliceDrag ||
-			cropDrag
+			cropDrag ||
+			transformActive
 		) {
 			return;
 		}
@@ -5466,6 +5569,8 @@
 		hoveringReference = false;
 		hoveringMirror = null;
 		hoveringRadialCenter = false;
+		hoveredHandle = null;
+		hoveringSelection = false;
 		if (editor.tool === "slice") sliceCursor = "cursor-crosshair";
 		if (editor.tool === "crop") cropCursor = "cursor-crosshair";
 		clearGuideHover();
