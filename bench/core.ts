@@ -75,6 +75,7 @@ import {
 	sheetFrameInfos,
 	sheetMetadata,
 	sheetTagRanges,
+	sliceMetadata,
 } from "../src/lib/editor/export.js";
 import {
 	countColorReplacement,
@@ -105,6 +106,7 @@ import {
 	shadeIsoBoxColor,
 } from "../src/lib/editor/isometric-box.js";
 import { parseProject, serializeProject } from "../src/lib/editor/file.js";
+import { stretchNineSlicePixels } from "../src/lib/editor/slice.js";
 import {
 	autotileTileAt,
 	buildGodotTileset,
@@ -537,6 +539,35 @@ function assertProjectRoundtrip(doc: PixelDoc, label: string): void {
 					throw new Error(`${label}: pixel mismatch`);
 				}
 			}
+		}
+	}
+	const originalSlices = doc.slices ?? [];
+	const restoredSlices = parsed.doc.slices ?? [];
+	if (originalSlices.length !== restoredSlices.length) {
+		throw new Error(`${label}: slice count changed`);
+	}
+	for (let index = 0; index < originalSlices.length; index++) {
+		const original = originalSlices[index]!;
+		const restored = restoredSlices[index]!;
+		if (
+			original.id !== restored.id ||
+			original.name !== restored.name ||
+			original.x !== restored.x ||
+			original.y !== restored.y ||
+			original.width !== restored.width ||
+			original.height !== restored.height ||
+			(original.color ?? null) !== (restored.color ?? null) ||
+			(original.userData ?? null) !== (restored.userData ?? null)
+		) {
+			throw new Error(`${label}: slice geometry or metadata changed`);
+		}
+		if (
+			JSON.stringify(original.nineSlice ?? null) !==
+				JSON.stringify(restored.nineSlice ?? null) ||
+			JSON.stringify(original.pivot ?? null) !==
+				JSON.stringify(restored.pivot ?? null)
+		) {
+			throw new Error(`${label}: slice nine-slice or pivot changed`);
 		}
 	}
 	for (let index = 0; index < doc.references.length; index++) {
@@ -1617,6 +1648,133 @@ function assertSheetMetadata(): void {
 	}
 }
 
+function assertSliceExport(): void {
+	const A = packColor("#ff0000");
+	const B = packColor("#00ff00");
+	const C = packColor("#0000ff");
+	const D = packColor("#ffff00");
+	const E = packColor("#ff00ff");
+	const F = packColor("#00ffff");
+	const G = packColor("#112233");
+	const H = packColor("#445566");
+	const I = packColor("#abcdef");
+	const source = new Uint32Array([A, B, C, D, E, F, G, H, I]);
+	const stretched = stretchNineSlicePixels(
+		source,
+		3,
+		3,
+		{ left: 1, top: 1, right: 1, bottom: 1 },
+		5,
+		5,
+	);
+	const expected = [
+		A, B, B, B, C,
+		D, E, E, E, F,
+		D, E, E, E, F,
+		D, E, E, E, F,
+		G, H, H, H, I,
+	];
+	if (stretched.join() !== expected.join()) {
+		throw new Error("nine-slice stretch mapping changed");
+	}
+
+	const noCenter = stretchNineSlicePixels(
+		new Uint32Array([A, B, C, D]),
+		2,
+		2,
+		{ left: 1, top: 1, right: 1, bottom: 1 },
+		4,
+		4,
+	);
+	if (noCenter[0] !== A || noCenter[3] !== B || noCenter[5] !== 0) {
+		throw new Error("nine-slice no-center stretch changed");
+	}
+
+	const metadata = JSON.parse(
+		sliceMetadata({
+			scale: 2,
+			frame: 1,
+			slices: [
+				{
+					image: "panel.png",
+					slice: {
+						id: "slice-a",
+						name: "Panel",
+						x: 2,
+						y: 4,
+						width: 12,
+						height: 10,
+						nineSlice: { left: 2, top: 1, right: 3, bottom: 4 },
+						pivot: { x: 6, y: 5 },
+						userData: "frame hint",
+					},
+				},
+				{
+					image: "icon.png",
+					slice: {
+						id: "slice-b",
+						name: "Icon",
+						x: 20,
+						y: 0,
+						width: 4,
+						height: 4,
+					},
+				},
+			],
+		}),
+	) as {
+		format: string;
+		scale: number;
+		frame: number;
+		slices: {
+			name: string;
+			image: string;
+			source: { x: number; y: number; w: number; h: number };
+			size: { w: number; h: number };
+			nineSlice?: { left: number; top: number; right: number; bottom: number };
+			pivot?: { x: number; y: number };
+			userData?: string;
+		}[];
+	};
+	if (metadata.format !== "pixel-spell-ui" || metadata.scale !== 2 || metadata.frame !== 1) {
+		throw new Error("slice metadata header changed");
+	}
+	if (metadata.slices.length !== 2) throw new Error("slice metadata count changed");
+	const panel = metadata.slices[0]!;
+	if (
+		panel.name !== "Panel" ||
+		panel.image !== "panel.png" ||
+		panel.source.x !== 2 ||
+		panel.source.y !== 4 ||
+		panel.source.w !== 12 ||
+		panel.source.h !== 10 ||
+		panel.size.w !== 24 ||
+		panel.size.h !== 20
+	) {
+		throw new Error("slice metadata bounds changed");
+	}
+	if (
+		panel.nineSlice?.left !== 4 ||
+		panel.nineSlice.top !== 2 ||
+		panel.nineSlice.right !== 6 ||
+		panel.nineSlice.bottom !== 8 ||
+		panel.pivot?.x !== 12 ||
+		panel.pivot.y !== 10 ||
+		panel.userData !== "frame hint"
+	) {
+		throw new Error("slice metadata nine-slice or pivot scaling changed");
+	}
+	const icon = metadata.slices[1]!;
+	if (
+		icon.image !== "icon.png" ||
+		"nineSlice" in icon ||
+		"pivot" in icon ||
+		"userData" in icon
+	) {
+		throw new Error("slice metadata optional fields changed");
+	}
+}
+
 function assertSelectionTransform(): void {
 	const A = packColor("#ff0000");
 	const B = packColor("#00ff00");
@@ -2299,6 +2457,7 @@ assertIndexedPng();
 await assertIndexedPngBytes();
 assertExportLayerScope();
 assertSheetMetadata();
+assertSliceExport();
 assertLayerGroups();
 assertSelectionTransform();
 assertBrushAndDither();
@@ -2349,6 +2508,31 @@ timingDoc.guides = [
 	{ id: "guide-b", orientation: "horizontal", position: 8 },
 ];
 assertProjectRoundtrip(timingDoc, "frame metadata");
+
+const sliceDoc = makeDoc(16, 16, 1, 2, 46);
+sliceDoc.slices = [
+	{
+		id: "slice-a",
+		name: "Panel",
+		x: 1,
+		y: 2,
+		width: 10,
+		height: 8,
+		color: "#f97316",
+		nineSlice: { left: 2, top: 1, right: 3, bottom: 4 },
+		pivot: { x: 5, y: 4 },
+		userData: "ui panel",
+	},
+	{
+		id: "slice-b",
+		name: "Button",
+		x: 12,
+		y: 2,
+		width: 3,
+		height: 3,
+	},
+];
+assertProjectRoundtrip(sliceDoc, "slices");
 
 // Cel links, per-cel opacity, and continuous layers.
 {

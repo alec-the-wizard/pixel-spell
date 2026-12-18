@@ -23,6 +23,7 @@
 		FORMAT_EXTENSION,
 		ICON_FORMATS,
 		SHEET_METADATA_FORMATS,
+		SLICE_METADATA_FORMATS,
 		VIDEO_FORMATS,
 		animationFrameIndices,
 		cropExportDocToRect,
@@ -38,6 +39,7 @@
 		getSheetGeometry,
 		iconFormatInfo,
 		sheetMetadata,
+		sliceMetadata,
 		validateExportSize,
 		videoFormatInfo,
 		type ExportBackground,
@@ -47,6 +49,7 @@
 		type IconFormat,
 		type SheetLayout,
 		type SheetMetadataChoice,
+		type SliceMetadataChoice,
 		type VideoFormat,
 	} from "$lib/editor/export.js";
 	import { drawPixels, drawScaled } from "$lib/editor/render.js";
@@ -54,7 +57,7 @@
 	import { snapHexToPalette } from "$lib/editor/indexed.js";
 	import { indexedPreviewPixels } from "$lib/editor/indexed-png.js";
 	import { selectionBounds } from "$lib/editor/selection.js";
-	import { sliceColor } from "$lib/editor/slice.js";
+	import { sliceColor, stretchNineSlicePixels } from "$lib/editor/slice.js";
 	import type { Slice } from "$lib/editor/types.js";
 	import { cn } from "$lib/utils.js";
 
@@ -101,6 +104,8 @@
 	let imageFileName = $state("");
 	let imageGrayscale = $state(false);
 	let imageIndexed = $state(false);
+	let sliceMetadataFormat = $state<SliceMetadataChoice>("none");
+	let sliceStretchPreview = $state(false);
 
 	let sheetScale = $state(1);
 	let sheetLayout = $state<SheetLayout>("horizontal");
@@ -187,6 +192,12 @@
 		}));
 	});
 	let previewTarget = $derived(areaTargets[0] ?? null);
+	let selectedNineSliceCount = $derived(
+		selectedSliceTargets.filter((slice) => slice.nineSlice).length,
+	);
+	let sliceStretchAvailable = $derived(
+		areaScope === "slices" && Boolean(previewTarget?.slice?.nineSlice),
+	);
 
 	let previewDoc = $derived(
 		previewTarget
@@ -273,7 +284,11 @@
 				imageIndexed && exportFormatSupportsIndexed(imageFormat)
 					? ` · indexed (${paletteName})`
 					: "";
-			return `${format(imageFormat)} · ${imageBackground}${indexed}${grayscale}`;
+			const sliceMetadataLabel =
+				areaScope === "slices" && sliceMetadataFormat !== "none"
+					? ` · ${SLICE_METADATA_FORMATS.find((entry) => entry.id === sliceMetadataFormat)?.summary ?? "Slice JSON"}`
+					: "";
+			return `${format(imageFormat)} · ${imageBackground}${indexed}${grayscale}${sliceMetadataLabel}`;
 		}
 		if (activeTab === "spritesheet") {
 			const metadata =
@@ -322,6 +337,12 @@
 			imageFileName = `${exportBaseName(editor.name)}-frame-${editor.activeFrame + 1}.png`;
 			imageGrayscale = false;
 			imageIndexed = editor.indexedMode;
+			sliceMetadataFormat = editor.slices.some(
+				(slice) => slice.nineSlice || slice.pivot || slice.userData,
+			)
+				? "json"
+				: "none";
+			sliceStretchPreview = false;
 
 			sheetScale = 1;
 			sheetLayout = "horizontal";
@@ -490,6 +511,20 @@
 				: imageGrayscale && exportFormatSupportsGrayscale(imageFormat)
 					? grayscalePixels(flattened, doc.width, doc.height, { bits: 8 })
 					: flattened;
+			if (sliceStretchAvailable && sliceStretchPreview && previewTarget?.slice?.nineSlice) {
+				const targetWidth = Math.max(doc.width + 1, Math.round(doc.width * 2));
+				const targetHeight = Math.max(doc.height + 1, Math.round(doc.height * 2));
+				const stretched = stretchNineSlicePixels(
+					pixels,
+					doc.width,
+					doc.height,
+					previewTarget.slice.nineSlice,
+					targetWidth,
+					targetHeight,
+				);
+				drawPixelPreview(canvas, stretched, targetWidth, targetHeight);
+				return;
+			}
 			drawPixelPreview(canvas, pixels, doc.width, doc.height);
 			return;
 		}
@@ -685,6 +720,7 @@
 		const multiple = targets.length > 1;
 		const usedStems = new Set<string>();
 		const files: { name: string; blob: Blob }[] = [];
+		const exportedSlices: { slice: Slice; image: string }[] = [];
 		try {
 			for (const target of targets) {
 				if (signal.aborted) return;
@@ -712,10 +748,14 @@
 						indexed: imageIndexed,
 						palette: paletteColors,
 					});
+					const imageName = `${stem}.${FORMAT_EXTENSION[imageFormat]}`;
 					files.push({
-						name: `${stem}.${FORMAT_EXTENSION[imageFormat]}`,
+						name: imageName,
 						blob,
 					});
+					if (areaScope === "slices" && target.slice) {
+						exportedSlices.push({ slice: target.slice, image: imageName });
+					}
 				} else if (activeTab === "spritesheet") {
 					const sheetOptions = {
 						scale: sheetScale,
@@ -777,6 +817,27 @@
 						blob,
 					});
 				}
+			}
+			if (
+				activeTab === "image" &&
+				areaScope === "slices" &&
+				sliceMetadataFormat === "json" &&
+				exportedSlices.length > 0
+			) {
+				const metadataBlob = new Blob(
+					[
+						sliceMetadata({
+							slices: exportedSlices,
+							scale: imageScale,
+							frame: imageFrame,
+						}),
+					],
+					{ type: "application/json" },
+				);
+				files.push({
+					name: exportFileName(imageFileName, "json"),
+					blob: metadataBlob,
+				});
 			}
 			scheduleDownloads(files);
 			open = false;
@@ -1029,6 +1090,13 @@
 									aria-hidden="true"
 								></span>
 								<span class="min-w-0 flex-1 truncate">{slice.name}</span>
+								{#if slice.nineSlice}
+									<span
+										class="shrink-0 rounded border px-1 py-px text-[0.5625rem] font-medium uppercase leading-none tracking-wide text-muted-foreground"
+									>
+										9-slice
+									</span>
+								{/if}
 								<span class="shrink-0 font-mono text-[0.625rem] tabular-nums text-muted-foreground">
 									{slice.width}×{slice.height}
 								</span>
@@ -1051,9 +1119,21 @@
 			>
 				<canvas bind:this={previewCanvas} class="block" aria-label="Export preview"></canvas>
 			</div>
-			<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[0.625rem] text-muted-foreground">
+			<div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[0.625rem] text-muted-foreground">
 				<span class="font-mono tabular-nums">{outputLabel}</span>
 				<span class="truncate">{formatLabel}</span>
+				{#if activeTab === "image" && sliceStretchAvailable}
+					<Button
+						variant={sliceStretchPreview ? "default" : "outline"}
+						size="sm"
+						class="h-6 px-2 text-[0.625rem]"
+						onclick={() => (sliceStretchPreview = !sliceStretchPreview)}
+						aria-pressed={sliceStretchPreview}
+						title="Preview the first selected slice stretched to 2× with nearest-neighbor sampling"
+					>
+						{sliceStretchPreview ? "Natural preview" : "2× stretch preview"}
+					</Button>
+				{/if}
 			</div>
 		</div>
 			</div>
@@ -1141,6 +1221,46 @@
 						</p>
 					{/if}
 				</div>
+
+				{#if areaScope === "slices"}
+					<div class="grid gap-1.5 rounded-lg border p-2.5">
+						<div class="flex items-start justify-between gap-3">
+							<div class="grid gap-0.5">
+								<Label for="export-slice-metadata">Slice metadata</Label>
+								<p class="text-[0.625rem] leading-snug text-muted-foreground">
+									{#if sliceMetadataFormat === "none"}
+										Image files only. Metadata adds 9-slice insets, pivots, source rects,
+										and user data.
+									{:else}
+										Also downloads
+										<span class="font-mono text-foreground/80"
+											>{exportFileName(imageFileName, "json")}</span
+										>. Nine-slice insets and pivots are scaled to the exported image.
+									{/if}
+								</p>
+							</div>
+							<select
+								id="export-slice-metadata"
+								class="h-8 w-40 shrink-0 cursor-pointer rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+								value={sliceMetadataFormat}
+								onchange={(event) =>
+									(sliceMetadataFormat = (event.currentTarget as HTMLSelectElement)
+										.value as SliceMetadataChoice)}
+							>
+								{#each SLICE_METADATA_FORMATS as option (option.id)}
+									<option value={option.id}>{option.label}</option>
+								{/each}
+							</select>
+						</div>
+						{#if selectedNineSliceCount > 0}
+							<p class="text-[0.625rem] text-muted-foreground">
+								{selectedNineSliceCount} selected
+								{selectedNineSliceCount === 1 ? "slice has" : "slices have"} 9-slice
+								borders.
+							</p>
+						{/if}
+					</div>
+				{/if}
 
 				<div class="grid gap-2 sm:grid-cols-2">
 					{#if exportFormatSupportsIndexed(imageFormat)}

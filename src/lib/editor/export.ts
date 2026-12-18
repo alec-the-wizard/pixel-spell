@@ -5,7 +5,7 @@ import { fileBase } from "./file.js";
 import { encodeGrayscalePng } from "./grayscale-png.js";
 import { encodeIndexedPng } from "./indexed-png.js";
 import { drawPixels } from "./render.js";
-import type { Layer, PixelDoc } from "./types.js";
+import type { Layer, PixelDoc, Slice } from "./types.js";
 
 export type ExportTabId = "image" | "spritesheet" | "video" | "icon";
 /** Which layers participate in an export. */
@@ -15,6 +15,7 @@ export type ExportBackground = "transparent" | "white" | "black";
 export type SheetLayout = "horizontal" | "vertical" | "grid";
 export type SheetMetadataFormat = "aseprite" | "texturepacker" | "godot";
 export type SheetMetadataChoice = "none" | SheetMetadataFormat;
+export type SliceMetadataChoice = "none" | "json";
 
 /** Animation and video formats offered by the Video export tab. */
 export type VideoFormat =
@@ -90,6 +91,21 @@ export interface SheetMetadataOptions {
 	pivotY?: number;
 }
 
+export interface SliceMetadataEntry {
+	slice: Slice;
+	/** Exported image file name that this entry describes. */
+	image: string;
+}
+
+export interface SliceMetadataOptions {
+	/** Exported slices, in the order their images were written. */
+	slices: readonly SliceMetadataEntry[];
+	/** Export scale applied to the image and to nine-slice insets and pivots. */
+	scale: number;
+	/** Frame index included in the exported images. */
+	frame?: number;
+}
+
 export interface SheetFrameInfo {
 	index: number;
 	/** Frame cell in the exported sheet, in output pixels. */
@@ -130,6 +146,20 @@ export const SHEET_METADATA_FORMATS: {
 		summary: "TexturePacker JSON",
 	},
 	{ id: "godot", label: "Godot JSON", summary: "Godot JSON" },
+];
+
+export const SLICE_METADATA_FORMATS: {
+	id: SliceMetadataChoice;
+	label: string;
+	/** Short label shown in the export summary; empty for "none". */
+	summary: string;
+}[] = [
+	{ id: "none", label: "None", summary: "" },
+	{
+		id: "json",
+		label: "JSON (9-slice + pivot)",
+		summary: "Slice JSON",
+	},
 ];
 
 export const EXPORT_TAB_LABELS: Record<ExportTabId, string> = {
@@ -1132,6 +1162,63 @@ export function sheetMetadata(
 		};
 	}
 
+	return `${JSON.stringify(payload, null, 2)}\n`;
+}
+
+/**
+ * Builds a JSON sidecar for slice exports. Each slice records its exported
+ * image file, source document rectangle, exported pixel size, optional
+ * nine-slice insets, optional pivot, and user data. Insets and pivots are
+ * scaled to match the exported image, so engines can apply them directly.
+ */
+export function sliceMetadata(options: SliceMetadataOptions): string {
+	const scale =
+		Number.isFinite(options.scale) && options.scale > 0 ? options.scale : 1;
+	const frame =
+		options.frame !== undefined && Number.isFinite(options.frame)
+			? Math.max(0, Math.round(options.frame))
+			: undefined;
+	const entries = options.slices.map(({ slice, image }) => {
+		const nineSlice = slice.nineSlice
+			? {
+					left: Math.round(slice.nineSlice.left * scale),
+					top: Math.round(slice.nineSlice.top * scale),
+					right: Math.round(slice.nineSlice.right * scale),
+					bottom: Math.round(slice.nineSlice.bottom * scale),
+				}
+			: undefined;
+		const pivot = slice.pivot
+			? {
+					x: Math.round(slice.pivot.x * scale),
+					y: Math.round(slice.pivot.y * scale),
+				}
+			: undefined;
+		return {
+			name: slice.name,
+			image,
+			source: {
+				x: slice.x,
+				y: slice.y,
+				w: slice.width,
+				h: slice.height,
+			},
+			size: {
+				w: Math.round(slice.width * scale),
+				h: Math.round(slice.height * scale),
+			},
+			...(nineSlice ? { nineSlice } : {}),
+			...(pivot ? { pivot } : {}),
+			...(slice.userData ? { userData: slice.userData } : {}),
+		};
+	});
+	const payload = {
+		generator: "Pixel Spell",
+		version: 1,
+		format: "pixel-spell-ui",
+		scale,
+		...(frame !== undefined ? { frame } : {}),
+		slices: entries,
+	};
 	return `${JSON.stringify(payload, null, 2)}\n`;
 }
 

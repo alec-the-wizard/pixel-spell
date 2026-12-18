@@ -337,6 +337,96 @@ export function scaleSlicesForCanvas(
 	return result;
 }
 
+/** Maps destination pixels to source pixels for one nine-slice axis. */
+function nineSliceAxisMap(
+	sourceSize: number,
+	startInset: number,
+	endInset: number,
+	targetSize: number,
+): Int32Array {
+	const map = new Int32Array(targetSize).fill(-1);
+	const start = Math.max(0, Math.min(Math.round(startInset) || 0, sourceSize));
+	const end = Math.max(
+		0,
+		Math.min(Math.round(endInset) || 0, sourceSize - start),
+	);
+	const sourceCenter = sourceSize - start - end;
+	const left = Math.min(start, targetSize);
+	const right = Math.min(end, Math.max(0, targetSize - left));
+	const destCenter = Math.max(0, targetSize - left - right);
+
+	for (let x = 0; x < targetSize; x++) {
+		if (x < left) {
+			map[x] = x;
+		} else if (x >= targetSize - right) {
+			const offset = x - (targetSize - right);
+			map[x] = sourceSize - right + offset;
+		} else if (sourceCenter > 0 && destCenter > 0) {
+			const offset = x - left;
+			map[x] =
+				start +
+				Math.min(
+					sourceCenter - 1,
+					Math.floor((offset * sourceCenter) / destCenter),
+				);
+		}
+	}
+	return map;
+}
+
+/**
+ * Stretches a packed RGBA buffer using nine-slice insets. Corners keep their
+ * source size, edges stretch along one axis, and the center stretches across
+ * both axes with nearest-neighbor sampling. Pixels in a stretched center with
+ * no source center column/row stay transparent.
+ */
+export function stretchNineSlicePixels(
+	pixels: Uint32Array,
+	width: number,
+	height: number,
+	nine: SliceNineSlice,
+	targetWidth: number,
+	targetHeight: number,
+): Uint32Array {
+	const sourceWidth = Math.max(0, Math.round(width) || 0);
+	const sourceHeight = Math.max(0, Math.round(height) || 0);
+	const outWidth = Math.max(1, Math.round(targetWidth) || 1);
+	const outHeight = Math.max(1, Math.round(targetHeight) || 1);
+	const output = new Uint32Array(outWidth * outHeight);
+	if (
+		sourceWidth === 0 ||
+		sourceHeight === 0 ||
+		pixels.length < sourceWidth * sourceHeight
+	) {
+		return output;
+	}
+
+	const xMap = nineSliceAxisMap(
+		sourceWidth,
+		nine.left,
+		nine.right,
+		outWidth,
+	);
+	const yMap = nineSliceAxisMap(
+		sourceHeight,
+		nine.top,
+		nine.bottom,
+		outHeight,
+	);
+	for (let y = 0; y < outHeight; y++) {
+		const sourceY = yMap[y]!;
+		if (sourceY < 0) continue;
+		const outputRow = y * outWidth;
+		const sourceRow = sourceY * sourceWidth;
+		for (let x = 0; x < outWidth; x++) {
+			const sourceX = xMap[x]!;
+			if (sourceX < 0) continue;
+			output[outputRow + x] = pixels[sourceRow + sourceX]!;
+		}
+	}
+	return output;
+}
+
 /** Shifts and clips slices after a canvas resize/crop. */
 export function offsetSlicesForCanvas(
 	slices: readonly Slice[],
