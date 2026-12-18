@@ -5,16 +5,22 @@
 
 <script lang="ts">
 	import Blend from "@lucide/svelte/icons/blend";
+	import Blocks from "@lucide/svelte/icons/blocks";
+	import Box from "@lucide/svelte/icons/box";
 	import ChevronDown from "@lucide/svelte/icons/chevron-down";
 	import ChevronRight from "@lucide/svelte/icons/chevron-right";
 	import CodeXml from "@lucide/svelte/icons/code-xml";
 	import Contrast from "@lucide/svelte/icons/contrast";
+	import DropletOff from "@lucide/svelte/icons/droplet-off";
+	import Droplets from "@lucide/svelte/icons/droplets";
 	import Ellipsis from "@lucide/svelte/icons/ellipsis";
 	import Eye from "@lucide/svelte/icons/eye";
 	import EyeOff from "@lucide/svelte/icons/eye-off";
 	import Flame from "@lucide/svelte/icons/flame";
+	import Frame from "@lucide/svelte/icons/frame";
 	import FunnelPlus from "@lucide/svelte/icons/funnel-plus";
 	import Grid2x2 from "@lucide/svelte/icons/grid-2x2";
+	import Grid3x3 from "@lucide/svelte/icons/grid-3x3";
 	import GripVertical from "@lucide/svelte/icons/grip-vertical";
 	import Layers2 from "@lucide/svelte/icons/layers-2";
 	import LetterZ from "@lucide/svelte/icons/letter-z";
@@ -22,14 +28,25 @@
 	import Link2Off from "@lucide/svelte/icons/link-2-off";
 	import Lock from "@lucide/svelte/icons/lock";
 	import LockOpen from "@lucide/svelte/icons/lock-open";
+	import Map from "@lucide/svelte/icons/map";
+	import Move from "@lucide/svelte/icons/move";
 	import Opacity from "@lucide/svelte/icons/opacity";
 	import Palette from "@lucide/svelte/icons/palette";
 	import Pencil from "@lucide/svelte/icons/pencil";
+	import Rainbow from "@lucide/svelte/icons/rainbow";
 	import Replace from "@lucide/svelte/icons/replace";
 	import Scissors from "@lucide/svelte/icons/scissors";
+	import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
 	import Sparkles from "@lucide/svelte/icons/sparkles";
+	import Spline from "@lucide/svelte/icons/spline";
 	import SquareDashed from "@lucide/svelte/icons/square-dashed";
+	import StairsArrowUpRight from "@lucide/svelte/icons/stairs-arrow-up-right";
+	import Sun from "@lucide/svelte/icons/sun";
+	import SunMedium from "@lucide/svelte/icons/sun-medium";
+	import SunMoon from "@lucide/svelte/icons/sun-moon";
+	import SwatchBook from "@lucide/svelte/icons/swatch-book";
 	import Trash2 from "@lucide/svelte/icons/trash-2";
+	import WavesHorizontal from "@lucide/svelte/icons/waves-horizontal";
 	import { Button } from "$lib/components/ui/button/index.js";
 	import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
 	import { BLEND_MODE_LABELS } from "$lib/editor/blend.js";
@@ -274,18 +291,52 @@
 		<SquareDashed class={className} />
 	{:else if kind === "drop-shadow"}
 		<Layers2 class={className} />
+	{:else if kind === "gradient"}
+		<Rainbow class={className} />
+	{:else if kind === "offset-scale"}
+		<Move class={className} />
+	{:else if kind === "corner-pin"}
+		<Frame class={className} />
+	{:else if kind === "flat-to-isometric"}
+		<Box class={className} />
+	{:else if kind === "convolution-matrix"}
+		<Grid3x3 class={className} />
+	{:else if kind === "invert-colors"}
+		<SunMoon class={className} />
+	{:else if kind === "desaturate"}
+		<DropletOff class={className} />
+	{:else if kind === "hsv"}
+		<SlidersHorizontal class={className} />
+	{:else if kind === "brightness-contrast"}
+		<SunMedium class={className} />
+	{:else if kind === "color-curves"}
+		<Spline class={className} />
+	{:else if kind === "luma"}
+		<Sun class={className} />
+	{:else if kind === "palettize"}
+		<SwatchBook class={className} />
+	{:else if kind === "posterize"}
+		<StairsArrowUpRight class={className} />
+	{:else if kind === "gradient-map"}
+		<Blend class={className} />
 	{:else if kind === "color-replace"}
 		<Replace class={className} />
 	{:else if kind === "dither"}
 		<Grid2x2 class={className} />
-	{:else if kind === "gradient-map"}
-		<Blend class={className} />
-	{:else if kind === "custom-shader"}
-		<CodeXml class={className} />
+	{:else if kind === "grayscale"}
+		<Contrast class={className} />
 	{:else if kind === "color-blindness"}
 		<Eye class={className} />
+	{:else if kind === "index-map"}
+		<Map class={className} />
+	{:else if kind === "gaussian-blur"}
+		<WavesHorizontal class={className} />
+	{:else if kind === "pixelize"}
+		<Blocks class={className} />
+	{:else if kind === "custom-shader"}
+		<CodeXml class={className} />
 	{:else}
-		<Contrast class={className} />
+		<Sparkles class={className} />
 	{/if}
 {/snippet}
 
@@ -389,6 +440,10 @@
 						<DropdownMenu.SubTrigger>
 							{#if category.id === "procedural"}
 								<Sparkles class="size-3.5 text-muted-foreground" />
+							{:else if category.id === "transform"}
+								<Move class="size-3.5 text-muted-foreground" />
+							{:else if category.id === "blur"}
+								<Droplets class="size-3.5 text-muted-foreground" />
 							{:else}
 								<Palette class="size-3.5 text-muted-foreground" />
 							{/if}

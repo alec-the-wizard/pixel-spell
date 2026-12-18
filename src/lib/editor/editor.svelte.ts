@@ -37,6 +37,7 @@ import { normalizeBlendMode } from "./blend.js";
 import {
 	MAX_GROUP_EFFECTS,
 	applyGroupEffect,
+	cloneGroupEffectOptions,
 	createGroupEffect,
 } from "./group-effects.js";
 import {
@@ -6320,13 +6321,7 @@ export class EditorState {
 	): boolean {
 		const target = this.#groupEffectTarget(layerId, effectId);
 		if (!target) return false;
-		const next: GroupEffectOptions = {
-			...options,
-			...(options.palette ? { palette: [...options.palette] } : {}),
-			...(options.gradient
-				? { gradient: options.gradient.map((stop) => ({ ...stop })) }
-				: {}),
-		};
+		const next: GroupEffectOptions = cloneGroupEffectOptions(options);
 		if (JSON.stringify(target.effect.options) === JSON.stringify(next)) {
 			return false;
 		}
@@ -6395,19 +6390,7 @@ export class EditorState {
 				effect.id === effectId
 					? {
 							...draft,
-							options: {
-								...draft.options,
-								...(draft.options.palette
-									? { palette: [...draft.options.palette] }
-									: {}),
-								...(draft.options.gradient
-									? {
-											gradient: draft.options.gradient.map((stop) => ({
-												...stop,
-											})),
-										}
-									: {}),
-							},
+							options: cloneGroupEffectOptions(draft.options),
 						}
 					: effect,
 			);
@@ -6452,14 +6435,10 @@ export class EditorState {
 		const bakeEffect: GroupEffect = {
 			...effect,
 			enabled: true,
-			options: {
+			options: cloneGroupEffectOptions({
 				...effect.options,
 				...options,
-				...(options?.palette ? { palette: [...options.palette] } : {}),
-				...(options?.gradient
-					? { gradient: options.gradient.map((stop) => ({ ...stop })) }
-					: {}),
-			},
+			}),
 		};
 
 		this.pushHistory("Bake group effect");

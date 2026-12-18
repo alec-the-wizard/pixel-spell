@@ -125,11 +125,27 @@ export interface Slice {
 export type GroupEffectKind =
 	| "outline"
 	| "drop-shadow"
+	| "offset-scale"
+	| "corner-pin"
+	| "flat-to-isometric"
+	| "convolution-matrix"
+	| "gaussian-blur"
+	| "pixelize"
+	| "gradient"
+	| "invert-colors"
+	| "desaturate"
+	| "hsv"
+	| "brightness-contrast"
+	| "color-curves"
+	| "luma"
+	| "palettize"
+	| "posterize"
 	| "color-replace"
 	| "dither"
 	| "gradient-map"
 	| "grayscale"
 	| "color-blindness"
+	| "index-map"
 	| "custom-shader";
 
 /** One color stop in a gradient map; position is 0..1. */
@@ -137,6 +153,30 @@ export interface GradientStop {
 	position: number;
 	color: string;
 }
+
+/** One control point of a color-curves channel; x and y are 0..1. */
+export interface CurvePoint {
+	x: number;
+	y: number;
+}
+
+export type ColorCurveKey =
+	| "rgb"
+	| "red"
+	| "green"
+	| "blue"
+	| "alpha"
+	| "hue"
+	| "sat"
+	| "value";
+
+export type ColorCurves = Record<ColorCurveKey, CurvePoint[]>;
+
+export type GaussianBlurType =
+	| "xor"
+	| "monk"
+	| "nodev-single"
+	| "nodev-multi";
 
 /**
  * Options for one group effect. Fields are only meaningful for the matching
@@ -148,11 +188,101 @@ export interface GroupEffectOptions {
 	color?: string;
 	placement?: "outside" | "inside";
 	diagonals?: boolean;
-	// Drop shadow
+	// Drop shadow / offset & scale
 	offsetX?: number;
 	offsetY?: number;
 	spread?: number;
 	opacity?: number;
+	scale?: number;
+	wrapAround?: boolean;
+	// Corner pin (normalized 0..1 corners)
+	cornerTopLeftX?: number;
+	cornerTopLeftY?: number;
+	cornerTopRightX?: number;
+	cornerTopRightY?: number;
+	cornerBottomLeftX?: number;
+	cornerBottomLeftY?: number;
+	cornerBottomRightX?: number;
+	cornerBottomRightY?: number;
+	// Flat to isometric
+	isoOrigin?: number;
+	isoStep?: number;
+	isoDeadzone?: number;
+	// Convolution matrix
+	/** Row-major 3×3 kernel. */
+	kernel?: number[];
+	kernelNormalization?: number;
+	// Invert colors
+	invertRed?: boolean;
+	invertGreen?: boolean;
+	invertBlue?: boolean;
+	invertAlpha?: boolean;
+	// Desaturate
+	desatRed?: boolean;
+	desatGreen?: boolean;
+	desatBlue?: boolean;
+	desatAlpha?: boolean;
+	// Hue / saturation / value
+	hueShift?: number;
+	saturationShift?: number;
+	valueShift?: number;
+	hsvWrap?: boolean;
+	// Brightness / contrast
+	bcBrightness?: number;
+	bcContrast?: number;
+	bcSaturation?: number;
+	bcRedValue?: number;
+	bcGreenValue?: number;
+	bcBlueValue?: number;
+	bcRedShift?: number;
+	bcGreenShift?: number;
+	bcBlueShift?: number;
+	bcTintColor?: string;
+	bcTintFactor?: number;
+	bcWrap?: boolean;
+	// Color curves
+	curves?: ColorCurves;
+	// Posterize
+	posterizeColors?: number;
+	posterizeDither?: number;
+	// Gaussian blur
+	blurType?: GaussianBlurType;
+	blurAmount?: number;
+	blurRadius?: number;
+	blurDirectionX?: number;
+	blurDirectionY?: number;
+	// Pixelize
+	pixelSizeX?: number;
+	pixelSizeY?: number;
+	// Gradient
+	gradientShape?: "linear" | "radial";
+	gradientRepeat?: "none" | "repeat" | "mirrored" | "truncate";
+	gradientDither?: boolean;
+	gradientPosition?: number;
+	gradientSize?: number;
+	gradientAngle?: number;
+	gradientPivotX?: number;
+	gradientPivotY?: number;
+	gradientCenterX?: number;
+	gradientCenterY?: number;
+	gradientRadiusX?: number;
+	gradientRadiusY?: number;
+	gradientMaskEnabled?: boolean;
+	gradientMaskColor?: string;
+	gradientMaskTolerance?: number;
+	// Index map
+	/** Base64-encoded RGBA pixels of the lookup texture. */
+	indexMapPixels?: string;
+	indexMapWidth?: number;
+	indexMapHeight?: number;
+	indexMapWrap?: boolean;
+	indexMapIncludeAlpha?: boolean;
+	indexMapPixelDefault?: boolean;
+	indexMapIntermediate?: boolean;
+	indexMapOffsetX?: number;
+	indexMapOffsetY?: number;
+	indexMapScaleX?: number;
+	indexMapScaleY?: number;
 	// Color replace
 	from?: string;
 	to?: string;
@@ -165,9 +295,9 @@ export interface GroupEffectOptions {
 	target?: "two-color" | "palette";
 	lightColor?: string;
 	darkColor?: string;
-	/** Palette snapshot used by palette-target dithering. */
+	/** Palette snapshot used by palette-target dithering and palettize. */
 	palette?: string[];
-	// Gradient map
+	// Gradient / Gradient map
 	/** Multi-stop gradient, sorted from the darkest to the brightest input. */
 	gradient?: GradientStop[];
 	gradientSpace?: "rgb" | "oklab";
