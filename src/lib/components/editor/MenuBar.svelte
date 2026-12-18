@@ -498,11 +498,11 @@
 				</DropdownMenu.Sub>
 				<DropdownMenu.Separator />
 				<DropdownMenu.CheckboxItem bind:checked={editor.showGrid}>
-					<Grid3x3 class="size-4" />
+					<Grid2x2 class="size-4" />
 					Show grid
 				</DropdownMenu.CheckboxItem>
 				<DropdownMenu.CheckboxItem bind:checked={editor.showPixelGrid}>
-					<Grid2x2 class="size-4" />
+					<Grid3x3 class="size-4" />
 					Show pixel grid
 				</DropdownMenu.CheckboxItem>
 				<DropdownMenu.CheckboxItem bind:checked={editor.showRulers}>

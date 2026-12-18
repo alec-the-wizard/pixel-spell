@@ -6030,7 +6030,7 @@
 			aria-label="Toggle grid"
 			aria-pressed={editor.showGrid}
 		>
-			<Grid3x3 class="size-3.5" />
+			<Grid2x2 class="size-3.5" />
 		</Button>
 		<Button
 			variant={editor.showPixelGrid ? "secondary" : "ghost"}
@@ -6041,7 +6041,7 @@
 			aria-label="Toggle pixel grid"
 			aria-pressed={editor.showPixelGrid}
 		>
-			<Grid2x2 class="size-3.5" />
+			<Grid3x3 class="size-3.5" />
 		</Button>
 		<Separator orientation="vertical" class="mx-0.5 h-5 self-center" />
 		<Button

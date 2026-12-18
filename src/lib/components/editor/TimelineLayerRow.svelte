@@ -282,6 +282,8 @@
 		<Blend class={className} />
 	{:else if kind === "custom-shader"}
 		<CodeXml class={className} />
+	{:else if kind === "color-blindness"}
+		<Eye class={className} />
 	{:else}
 		<Contrast class={className} />
 	{/if}
