@@ -255,7 +255,8 @@
 		| "skew-x-n"
 		| "skew-x-s"
 		| "skew-y-w"
-		| "skew-y-e";
+		| "skew-y-e"
+		| "pivot";
 
 	/** Captured selection content plus its document-space bounds. */
 	interface TransformSource {
@@ -289,6 +290,13 @@
 	let transformStartSkewX = 0;
 	let transformStartSkewY = 0;
 	let transformDragStart: Point | null = null;
+	/** Rotation pivot marker shown after rotation starts; null means hidden. */
+	let rotationPivot = $state<{ x: number; y: number } | null>(null);
+	/** True after the user manually drags the rotation pivot. */
+	let rotationPivotMoved = false;
+	let draggingRotationPivot = $state(false);
+	let rotationPivotDragOffsetX = 0;
+	let rotationPivotDragOffsetY = 0;
 
 	let hoveringMirror = $state<MirrorKind | null>(null);
 	let draggingMirror = $state<MirrorKind | null>(null);
@@ -549,7 +557,9 @@
 	);
 
 	let canvasCursor = $derived(
-		transformActive
+		draggingRotationPivot
+			? "cursor-grabbing"
+			: transformActive
 			? transformHandle
 				? handleCursor(transformHandle)
 				: "cursor-move"
@@ -589,7 +599,9 @@
 	);
 
 	let stageCursor = $derived(
-		transformActive
+		draggingRotationPivot
+			? "cursor-grabbing"
+			: transformActive
 			? transformHandle
 				? handleCursor(transformHandle)
 				: "cursor-move"
@@ -907,6 +919,8 @@
 		const hover = lassoHover;
 		transformActive;
 		hoveredHandle;
+		rotationPivot;
+		draggingRotationPivot;
 		const isoPreview = isoOverlayPreview;
 		// Handles depend on the active tool and whether the layer is editable.
 		editor.tool;
@@ -1185,6 +1199,14 @@
 		if (!isSelectionTool(tool)) {
 			hoveredHandle = null;
 			hoveringSelection = false;
+		}
+	});
+
+	$effect(() => {
+		if (!editor.selection) {
+			rotationPivot = null;
+			rotationPivotMoved = false;
+			draggingRotationPivot = false;
 		}
 	});
 
@@ -2729,6 +2751,7 @@
 	}
 
 	function updateShapeSelection(point: Point): void {
+		clearRotationPivot();
 		if (!selectStart) return;
 		const width = editor.doc.width;
 		const height = editor.doc.height;
@@ -2751,6 +2774,7 @@
 		additive: boolean,
 		subtractive: boolean,
 	): void {
+		clearRotationPivot();
 		const cel = editor.activeLayer.cels[editor.activeFrame];
 		if (!cel) return;
 		const mask = magicWandMask(
@@ -2771,6 +2795,7 @@
 		additive: boolean,
 		subtractive: boolean,
 	): void {
+		clearRotationPivot();
 		const cel = editor.activeLayer.cels[editor.activeFrame];
 		if (!cel) return;
 		const color = cel[point.y * editor.doc.width + point.x] ?? 0;
@@ -2799,6 +2824,7 @@
 	}
 
 	function finishLasso(): void {
+		clearRotationPivot();
 		const points = [...lassoPoints];
 		const hover = lassoHover;
 		const lastPoint = points[points.length - 1];
@@ -2831,6 +2857,7 @@
 	 * without creating a visible selection first.
 	 */
 	function beginMoveAll(point: Point): void {
+		clearRotationPivot();
 		const content = editor.createFloatingCanvas();
 		if (!content) return;
 
@@ -2846,6 +2873,7 @@
 
 	function beginSelectionMove(point: Point): void {
 		if (!editor.selection) return;
+		clearRotationPivot();
 
 		const existing = editor.floating;
 		if (existing) {
@@ -3004,6 +3032,62 @@
 		};
 	}
 
+	interface TransformHandlePoint {
+		id: TransformHandle;
+		x: number;
+		y: number;
+	}
+
+	/**
+	 * Shrinks or drops crowded handles so dashed square controls never overlap
+	 * at small selection sizes or low zoom levels. Values are in CSS pixels.
+	 */
+	function layoutTransformHandles(
+		info: { corners: TransformHandlePoint[]; edges: TransformHandlePoint[] },
+		cssZoom: number,
+	): { handles: TransformHandlePoint[]; half: number } {
+		const BASE_HALF = 4.25;
+		const MIN_HALF = 1.25;
+		const GAP = 1;
+		const safeZoom = Math.max(cssZoom, 0.0001);
+		const all = [...info.corners, ...info.edges];
+		if (all.length === 0) return { handles: [], half: BASE_HALF };
+
+		const fitHalf = (handles: TransformHandlePoint[], gap: number): number => {
+			if (handles.length < 2) return BASE_HALF;
+			let minSeparation = Infinity;
+			for (let i = 0; i < handles.length; i++) {
+				for (let j = i + 1; j < handles.length; j++) {
+					const a = handles[i]!;
+					const b = handles[j]!;
+					const separation =
+						Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) * safeZoom;
+					if (separation < minSeparation) minSeparation = separation;
+				}
+			}
+			return Math.min(BASE_HALF, (minSeparation - gap) / 2);
+		};
+
+		const allFit = fitHalf(all, GAP);
+		if (allFit >= MIN_HALF) return { handles: all, half: allFit };
+
+		const cornerFit = fitHalf(info.corners, GAP);
+		if (cornerFit >= MIN_HALF) return { handles: info.corners, half: cornerFit };
+
+		const chosen: TransformHandlePoint[] = [];
+		for (const corner of info.corners) {
+			const fits = chosen.every((other) => {
+				const separation =
+					Math.max(Math.abs(corner.x - other.x), Math.abs(corner.y - other.y)) *
+					safeZoom;
+				return separation >= MIN_HALF * 2 + GAP;
+			});
+			if (fits) chosen.push(corner);
+		}
+		if (chosen.length === 0) chosen.push(info.corners[0]!);
+		return { handles: chosen, half: fitHalf(chosen, GAP) };
+	}
+
 	/**
 	 * Handle hit-testing follows Aseprite/Pixelorama: the square handles scale,
 	 * while the area just outside each handle shears edge handles or rotates
@@ -3012,10 +3096,17 @@
 	function handleAtPoint(point: Point): TransformHandle | null {
 		const info = transformBoxInfo();
 		if (!info) return null;
+		if (
+			rotationPivot &&
+			Math.hypot(point.x - rotationPivot.x, point.y - rotationPivot.y) * zoom <= 10
+		) {
+			return "pivot";
+		}
+		const layout = layoutTransformHandles(info, zoom);
 		const innerRadius = 9 / zoom;
 		const outerRadius = 24 / zoom;
 		let closest: { id: TransformHandle; distance: number } | null = null;
-		for (const handle of [...info.corners, ...info.edges]) {
+		for (const handle of layout.handles) {
 			const distance = Math.hypot(handle.x - point.x, handle.y - point.y);
 			if (!closest || distance < closest.distance) {
 				closest = { id: handle.id, distance };
@@ -3106,6 +3197,8 @@
 			case "skew-y-w":
 			case "skew-y-e":
 				return "selection-cursor-skew-y";
+			case "pivot":
+				return "cursor-grab";
 			default:
 				return "cursor-move";
 		}
@@ -3181,6 +3274,16 @@
 		transformSource = source;
 		transformPivotX = source.x + source.width / 2;
 		transformPivotY = source.y + source.height / 2;
+		if (handle === "rotate") {
+			if (!rotationPivot || !rotationPivotMoved) {
+				rotationPivot = {
+					x: source.x + source.width / 2,
+					y: source.y + source.height / 2,
+				};
+			}
+		} else {
+			clearRotationPivot();
+		}
 		transformScaleX = 1;
 		transformScaleY = 1;
 		transformAngle = 0;
@@ -3194,6 +3297,7 @@
 		transformHandle = handle;
 		transformDragStart = point;
 		transformActive = true;
+		editor.selectionTransformActive = true;
 		hoveredHandle = handle;
 	}
 
@@ -3220,19 +3324,29 @@
 
 		const ctrl = event.ctrlKey || event.metaKey;
 		const shift = event.shiftKey;
+		const centered = event.altKey;
 
 		if (transformHandle === "rotate") {
+			const pivot = rotationPivot ?? {
+				x: source.x + halfWidth,
+				y: source.y + halfHeight,
+			};
 			const startAngle = Math.atan2(
-				transformDragStart.y - transformPivotY,
-				transformDragStart.x - transformPivotX,
+				transformDragStart.y - pivot.y,
+				transformDragStart.x - pivot.x,
 			);
-			const currentAngle = Math.atan2(
-				point.y - transformPivotY,
-				point.x - transformPivotX,
-			);
+			const currentAngle = Math.atan2(point.y - pivot.y, point.x - pivot.x);
 			let next = transformStartAngle + (currentAngle - startAngle);
 			if (shift) next = Math.round(next / (Math.PI / 12)) * (Math.PI / 12);
 			transformAngle = next;
+			const centerX = source.x + halfWidth;
+			const centerY = source.y + halfHeight;
+			const dx = centerX - pivot.x;
+			const dy = centerY - pivot.y;
+			const nextCos = Math.cos(next);
+			const nextSin = Math.sin(next);
+			transformPivotX = pivot.x + dx * nextCos - dy * nextSin;
+			transformPivotY = pivot.y + dx * nextSin + dy * nextCos;
 			recomputeTransform();
 			return;
 		}
@@ -3276,8 +3390,10 @@
 
 		let scaleX = transformStartScaleX;
 		let scaleY = transformStartScaleY;
-		if (dir.x !== 0) scaleX = transformStartScaleX + deltaX / (dir.x * halfWidth);
-		if (dir.y !== 0) scaleY = transformStartScaleY + deltaY / (dir.y * halfHeight);
+		const xExtent = centered ? halfWidth : source.width;
+		const yExtent = centered ? halfHeight : source.height;
+		if (dir.x !== 0) scaleX = transformStartScaleX + deltaX / (dir.x * xExtent);
+		if (dir.y !== 0) scaleY = transformStartScaleY + deltaY / (dir.y * yExtent);
 		if (shift && dir.x !== 0 && dir.y !== 0) {
 			const factor = (Math.abs(scaleX) + Math.abs(scaleY)) / 2;
 			scaleX = Math.sign(scaleX) * factor;
@@ -3285,12 +3401,25 @@
 		}
 		transformScaleX = clampTransformScale(scaleX, halfWidth);
 		transformScaleY = clampTransformScale(scaleY, halfHeight);
+		const centerX = source.x + halfWidth;
+		const centerY = source.y + halfHeight;
+		// Default scaling keeps the opposite edge/corner fixed and moves the
+		// center; Alt scales symmetrically around the center like before.
+		transformPivotX =
+			!centered && dir.x !== 0
+				? centerX + dir.x * halfWidth * (transformScaleX - 1)
+				: centerX;
+		transformPivotY =
+			!centered && dir.y !== 0
+				? centerY + dir.y * halfHeight * (transformScaleY - 1)
+				: centerY;
 		recomputeTransform();
 	}
 
 	function finishSelectionTransform(): void {
 		if (!transformActive) return;
 		transformActive = false;
+		editor.selectionTransformActive = false;
 		transformHandle = null;
 		transformDragStart = null;
 		transformSource = null;
@@ -3298,14 +3427,55 @@
 		editor.commitFloatingSelection();
 	}
 
+	function beginRotationPivotDrag(point: Point): void {
+		if (!rotationPivot) return;
+		draggingRotationPivot = true;
+		rotationPivotMoved = true;
+		rotationPivotDragOffsetX = point.x - rotationPivot.x;
+		rotationPivotDragOffsetY = point.y - rotationPivot.y;
+		hoveredHandle = "pivot";
+	}
+
+	function updateRotationPivotDrag(event: PointerEvent): void {
+		if (!draggingRotationPivot || !rotationPivot) return;
+		const point = documentPointFromEvent(event);
+		if (!point) return;
+		const x = Math.max(
+			0,
+			Math.min(editor.doc.width, point.x - rotationPivotDragOffsetX),
+		);
+		const y = Math.max(
+			0,
+			Math.min(editor.doc.height, point.y - rotationPivotDragOffsetY),
+		);
+		rotationPivot = { x, y };
+	}
+
+	function finishRotationPivotDrag(
+		event: PointerEvent,
+		target: HTMLElement | undefined = canvas,
+	): void {
+		if (!draggingRotationPivot) return;
+		draggingRotationPivot = false;
+		releasePointer(event, target);
+	}
+
+	function clearRotationPivot(): void {
+		rotationPivot = null;
+		rotationPivotMoved = false;
+		draggingRotationPivot = false;
+	}
+
 	/** Clears the transform bookkeeping without committing the floating content. */
 	function resetTransformState(): void {
 		transformActive = false;
+		editor.selectionTransformActive = false;
 		transformHandle = null;
 		transformDragStart = null;
 		transformSource = null;
 		hoveredHandle = null;
 		hoveringSelection = false;
+		clearRotationPivot();
 	}
 
 	function capturePointer(
@@ -3385,7 +3555,8 @@
 		dpr: number,
 	): void {
 		const lineWidth = Math.max(1, dpr);
-		const handleHalf = Math.max(3, dpr * 4.25);
+		const layout = layoutTransformHandles(info, scaleX / dpr);
+		const handleHalf = layout.half * dpr;
 
 		// While dragging a transform, show the box outline because the pixel
 		// selection outline is hidden. Otherwise the marching-ants selection
@@ -3402,10 +3573,7 @@
 			strokeMarchingAnts(context, lineWidth, dpr);
 		}
 
-		const drawSquare = (
-			point: { x: number; y: number },
-			id: TransformHandle,
-		): void => {
+		const drawSquare = (point: TransformHandlePoint, id: TransformHandle): void => {
 			const x = point.x * scaleX;
 			const y = point.y * scaleY;
 			const active = hovered === id;
@@ -3418,8 +3586,35 @@
 			context.stroke();
 		};
 
-		for (const corner of info.corners) drawSquare(corner, corner.id);
-		for (const edge of info.edges) drawSquare(edge, edge.id);
+		for (const handle of layout.handles) drawSquare(handle, handle.id);
+
+		if (rotationPivot) {
+			const px = rotationPivot.x * scaleX;
+			const py = rotationPivot.y * scaleY;
+			const active = hovered === "pivot" || draggingRotationPivot;
+			const arm = 10 * dpr;
+			context.save();
+			context.setLineDash([]);
+			context.beginPath();
+			context.moveTo(px - arm, py);
+			context.lineTo(px + arm, py);
+			context.moveTo(px, py - arm);
+			context.lineTo(px, py + arm);
+			context.lineWidth = Math.max(2, 2 * dpr);
+			context.strokeStyle = "rgba(0, 0, 0, 0.8)";
+			context.stroke();
+			context.lineWidth = Math.max(1, dpr);
+			context.strokeStyle = "rgba(255, 255, 255, 0.95)";
+			context.stroke();
+			context.beginPath();
+			context.arc(px, py, 4.5 * dpr, 0, Math.PI * 2);
+			context.fillStyle = active ? "#3b82f6" : "rgba(255, 255, 255, 0.95)";
+			context.fill();
+			context.lineWidth = Math.max(1, dpr);
+			context.strokeStyle = "rgba(0, 0, 0, 0.85)";
+			context.stroke();
+			context.restore();
+		}
 	}
 
 	function withHexAlpha(hex: string, alpha: number): string {
@@ -4868,6 +5063,10 @@
 				const docPoint = documentPointFromEvent(event);
 				if (docPoint) {
 					const handle = handleAtPoint(docPoint);
+					if (handle === "pivot") {
+						beginRotationPivotDrag(docPoint);
+						return;
+					}
 					if (handle) {
 						beginSelectionTransform(handle, docPoint);
 						return;
@@ -4907,6 +5106,7 @@
 				return;
 			}
 			if (tool === "lasso") {
+				clearRotationPivot();
 				lassoPoints = [point];
 				lassoHover = point;
 				lassoAdditive = additive;
@@ -5118,6 +5318,11 @@
 			return;
 		}
 
+		if (draggingRotationPivot) {
+			updateRotationPivotDrag(event);
+			return;
+		}
+
 		if (transformActive) {
 			const docPoint = documentPointFromEvent(event);
 			if (docPoint) updateTransform(docPoint, event);
@@ -5319,6 +5524,12 @@
 			return;
 		}
 
+		if (draggingRotationPivot) {
+			finishRotationPivotDrag(event);
+			setCursor(pixelFromEvent(event));
+			return;
+		}
+
 		if (transformActive) {
 			finishSelectionTransform();
 			releasePointer(event);
@@ -5409,6 +5620,7 @@
 			movingSelection ||
 			panning ||
 			transformActive ||
+			draggingRotationPivot ||
 			guideDrag ||
 			sliceDrag ||
 			cropDrag
@@ -5471,6 +5683,12 @@
 		) {
 			const docPoint = documentPointFromEvent(event);
 			const handle = docPoint ? handleAtPoint(docPoint) : null;
+			if (handle === "pivot") {
+				event.preventDefault();
+				beginRotationPivotDrag(docPoint!);
+				capturePointer(event, stage);
+				return;
+			}
 			if (handle) {
 				event.preventDefault();
 				beginSelectionTransform(handle, docPoint!);
@@ -5479,7 +5697,10 @@
 			}
 		}
 
-		if (isSelectionTool(selectionTool)) editor.clearSelection();
+		if (isSelectionTool(selectionTool)) {
+			clearRotationPivot();
+			editor.clearSelection();
+		}
 		if (editor.tool === "slice") editor.selectSlice(null);
 	}
 
@@ -5487,6 +5708,11 @@
 		if (event.target === canvas) return;
 
 		updateMouseGuidePointer(event);
+
+		if (draggingRotationPivot) {
+			updateRotationPivotDrag(event);
+			return;
+		}
 
 		if (transformActive) {
 			const docPoint = documentPointFromEvent(event);
@@ -5530,6 +5756,10 @@
 
 	function handleStagePointerUp(event: PointerEvent): void {
 		if (event.target === canvas) return;
+		if (draggingRotationPivot) {
+			finishRotationPivotDrag(event, stage);
+			return;
+		}
 		if (transformActive) {
 			finishSelectionTransform();
 			releasePointer(event, stage);
@@ -5561,7 +5791,8 @@
 			guideDrag ||
 			sliceDrag ||
 			cropDrag ||
-			transformActive
+			transformActive ||
+			draggingRotationPivot
 		) {
 			return;
 		}

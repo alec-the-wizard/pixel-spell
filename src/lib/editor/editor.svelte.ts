@@ -125,7 +125,7 @@ import {
 import { DEFAULT_TEXT_FONT_ID } from "./font-library.svelte.js";
 import type { ColorVisionType } from "./colorblind.js";
 import type { BrushPreset } from "./brush.js";
-import { usesDither, usesPixelPerfect } from "./tools.js";
+import { isSelectionTool, usesDither, usesPixelPerfect } from "./tools.js";
 import { toolLayout } from "./tool-layout.svelte.js";
 import {
 	DEFAULT_PALETTE_ID,
@@ -503,6 +503,8 @@ export class EditorState {
 	 * Restored to the previous tool as soon as the modifier is released.
 	 */
 	temporaryTool = $state<ToolId | null>(null);
+	/** True while a selection transform handle is being dragged. */
+	selectionTransformActive = $state(false);
 	/**
 	 * When enabled, the left and right mouse buttons run separate tools.
 	 * Workspace-wide preference, disabled by default.
@@ -1665,7 +1667,15 @@ export class EditorState {
 	 * Returns false when another temporary tool already owns the modifier.
 	 */
 	beginTemporaryTool(tool: ToolId): boolean {
-		if (this.#temporaryToolRestore) return false;
+		if (this.#temporaryToolRestore || this.selectionTransformActive) return false;
+		if (
+			tool === "move" &&
+			(isSelectionTool(this.tool) ||
+				(this.doubleToolEnabled &&
+					(isSelectionTool(this.leftTool) || isSelectionTool(this.rightTool))))
+		) {
+			return false;
+		}
 		this.#temporaryToolRestore = {
 			tool: this.tool,
 			leftTool: this.leftTool,

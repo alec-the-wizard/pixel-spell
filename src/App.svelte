@@ -59,6 +59,7 @@
 	import { parseProject, readProjectFile } from "$lib/editor/file.js";
 	import { IMPORT_ACCEPT } from "$lib/editor/import.js";
 	import { comboFromEvent, keybindings } from "$lib/editor/keybindings.svelte.js";
+	import { isSelectionTool } from "$lib/editor/tools.js";
 	import type { ToolId } from "$lib/editor/types.js";
 
 	let newDialogOpen = $state(false);
@@ -571,6 +572,18 @@
 		// The Isometric Box tool owns Alt (move shape) and Ctrl (remove the last
 		// point) while a multi-click box is in progress.
 		if (editor.tool === "isometric-box" && editor.isometricBoxActive) return;
+		// Alt/Ctrl modifiers superpose on an active selection-handle drag (Alt
+		// switches scaling to center-anchored) without swapping tools.
+		if (editor.selectionTransformActive) return;
+		if (
+			entry.key === "Control" &&
+			(isSelectionTool(editor.tool) ||
+				(editor.doubleToolEnabled &&
+					(isSelectionTool(editor.leftTool) ||
+						isSelectionTool(editor.rightTool))))
+		) {
+			return;
+		}
 		const element = event.target as HTMLElement | null;
 		if (
 			element instanceof Element &&
