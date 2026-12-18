@@ -94,6 +94,29 @@ function packRgba(r: number, g: number, b: number, a: number): number {
 	);
 }
 
+/**
+ * Restricts a filter result to an optional selection mask. Pixels outside the
+ * mask are restored from the original buffer. Returns the result unchanged
+ * when no mask is active or nothing needed restoring.
+ */
+export function maskEffectResult(
+	original: Uint32Array,
+	result: Uint32Array,
+	mask: Uint8Array | null | undefined,
+): Uint32Array {
+	if (!mask || mask.length < original.length) return result;
+	if (result === original) return result;
+	let output: Uint32Array | null = null;
+	const count = Math.min(original.length, result.length);
+	for (let index = 0; index < count; index++) {
+		if (!mask[index] && result[index] !== original[index]) {
+			if (!output) output = new Uint32Array(result);
+			output[index] = original[index]!;
+		}
+	}
+	return output ?? result;
+}
+
 function positiveMod(value: number, modulus: number): number {
 	const result = value % modulus;
 	return result < 0 ? result + modulus : result;

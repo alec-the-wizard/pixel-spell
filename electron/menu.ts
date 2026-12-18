@@ -220,15 +220,48 @@ function template(): MenuItemConstructorOptions[] {
 					submenu: [
 						command("effects.outline", "Outline…"),
 						command("effects.drop-shadow", "Drop Shadow…"),
+						command("effects.gradient", "Gradient…"),
+					],
+				},
+				{
+					label: "Transform",
+					submenu: [
+						command("effects.offset-scale", "Offset & Scale…"),
+						command("effects.corner-pin", "Corner Pin…"),
+						command("effects.flat-to-isometric", "Flat to Isometric…"),
 					],
 				},
 				{
 					label: "Color",
 					submenu: [
+						command("effects.convolution-matrix", "Convolution Matrix…"),
+						command("effects.invert-colors", "Invert Colors…"),
+						command("effects.desaturate", "Desaturation…"),
+						command(
+							"effects.hsv",
+							"Adjust Hue/Saturation/Value…",
+						),
+						command(
+							"effects.brightness-contrast",
+							"Adjust Brightness/Contrast…",
+						),
+						command("effects.color-curves", "Color Curves…"),
+						command("effects.luma", "Luma…"),
+						command("effects.palettize", "Palettize…"),
+						command("effects.posterize", "Posterize…"),
 						command("effects.color-replace", "Color Replace…"),
 						command("effects.dither", "Dither…"),
 						command("effects.gradient-map", "Gradient Map…"),
 						command("effects.grayscale", "Grayscale…"),
+						command("effects.color-blindness", "Color-Blindness…"),
+						command("effects.index-map", "Index Map…"),
+					],
+				},
+				{
+					label: "Blur",
+					submenu: [
+						command("effects.gaussian-blur", "Gaussian Blur…"),
+						command("effects.pixelize", "Pixelize…"),
 					],
 				},
 				{ type: "separator" },

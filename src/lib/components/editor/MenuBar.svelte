@@ -2,6 +2,8 @@
 	import ArrowLeftRight from "@lucide/svelte/icons/arrow-left-right";
 	import Asterisk from "@lucide/svelte/icons/asterisk";
 	import Blend from "@lucide/svelte/icons/blend";
+	import Blocks from "@lucide/svelte/icons/blocks";
+	import Box from "@lucide/svelte/icons/box";
 	import Brush from "@lucide/svelte/icons/brush";
 	import Check from "@lucide/svelte/icons/check";
 	import ChevronDown from "@lucide/svelte/icons/chevron-down";
@@ -12,6 +14,8 @@
 	import Copy from "@lucide/svelte/icons/copy";
 	import Crop from "@lucide/svelte/icons/crop";
 	import Crosshair from "@lucide/svelte/icons/crosshair";
+	import DropletOff from "@lucide/svelte/icons/droplet-off";
+	import Droplets from "@lucide/svelte/icons/droplets";
 	import Eraser from "@lucide/svelte/icons/eraser";
 	import Expand from "@lucide/svelte/icons/expand";
 	import Eye from "@lucide/svelte/icons/eye";
@@ -22,6 +26,7 @@
 	import FlipHorizontal2 from "@lucide/svelte/icons/flip-horizontal-2";
 	import FlipVertical2 from "@lucide/svelte/icons/flip-vertical-2";
 	import FolderOpen from "@lucide/svelte/icons/folder-open";
+	import Frame from "@lucide/svelte/icons/frame";
 	import Grid2x2 from "@lucide/svelte/icons/grid-2x2";
 	import Grid3x3 from "@lucide/svelte/icons/grid-3x3";
 	import History from "@lucide/svelte/icons/history";
@@ -34,10 +39,13 @@
 	import Slice from "@lucide/svelte/icons/slice";
 	import Link2 from "@lucide/svelte/icons/link-2";
 	import Lock from "@lucide/svelte/icons/lock";
+	import MapIcon from "@lucide/svelte/icons/map";
 	import Maximize2 from "@lucide/svelte/icons/maximize-2";
 	import Moon from "@lucide/svelte/icons/moon";
+	import Move from "@lucide/svelte/icons/move";
 	import Palette from "@lucide/svelte/icons/palette";
 	import PanelsTopLeft from "@lucide/svelte/icons/panels-top-left";
+	import Rainbow from "@lucide/svelte/icons/rainbow";
 	import Redo2 from "@lucide/svelte/icons/redo-2";
 	import Replace from "@lucide/svelte/icons/replace";
 	import Ruler from "@lucide/svelte/icons/ruler";
@@ -47,12 +55,19 @@
 	import ScanEye from "@lucide/svelte/icons/scan-eye";
 	import Search from "@lucide/svelte/icons/search";
 	import Settings2 from "@lucide/svelte/icons/settings-2";
+	import SlidersHorizontal from "@lucide/svelte/icons/sliders-horizontal";
 	import Sparkles from "@lucide/svelte/icons/sparkles";
+	import Spline from "@lucide/svelte/icons/spline";
 	import SquareDashed from "@lucide/svelte/icons/square-dashed";
+	import StairsArrowUpRight from "@lucide/svelte/icons/stairs-arrow-up-right";
 	import Sun from "@lucide/svelte/icons/sun";
+	import SunMedium from "@lucide/svelte/icons/sun-medium";
+	import SunMoon from "@lucide/svelte/icons/sun-moon";
+	import SwatchBook from "@lucide/svelte/icons/swatch-book";
 	import Trash2 from "@lucide/svelte/icons/trash-2";
 	import Undo2 from "@lucide/svelte/icons/undo-2";
 	import WandSparkles from "@lucide/svelte/icons/wand-sparkles";
+	import WavesHorizontal from "@lucide/svelte/icons/waves-horizontal";
 	import ZoomIn from "@lucide/svelte/icons/zoom-in";
 	import ZoomOut from "@lucide/svelte/icons/zoom-out";
 	import { Button } from "$lib/components/ui/button/index.js";
@@ -68,7 +83,7 @@
 	} from "$lib/editor/editor.svelte.js";
 	import { LAYOUT_PRESETS, layout } from "$lib/editor/layout.svelte.js";
 	import { layerColorName } from "$lib/editor/layer-color.js";
-	import type { ColorMode } from "$lib/editor/types.js";
+	import type { ColorMode, GroupEffectKind } from "$lib/editor/types.js";
 
 	let {
 		onNew,
@@ -93,6 +108,7 @@
 		onGrayscale,
 		onColorBlindness,
 		onCustomShader,
+		onEffectFx,
 		onHistory,
 	}: {
 		onNew: () => void;
@@ -117,6 +133,7 @@
 		onGrayscale: () => void;
 		onColorBlindness: () => void;
 		onCustomShader: () => void;
+		onEffectFx: (kind: GroupEffectKind) => void;
 		onHistory: () => void;
 	} = $props();
 
@@ -407,7 +424,7 @@
 						<Sparkles class="size-4" />
 						Procedural
 					</DropdownMenu.SubTrigger>
-					<DropdownMenu.SubContent class="w-52">
+					<DropdownMenu.SubContent class="w-56">
 						<DropdownMenu.Item onSelect={onOutline}>
 							<SquareDashed class="size-4" />
 							Outline…
@@ -416,6 +433,30 @@
 							<Layers2 class="size-4" />
 							Drop shadow…
 						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => onEffectFx("gradient")}>
+							<Rainbow class="size-4" />
+							Gradient…
+						</DropdownMenu.Item>
+					</DropdownMenu.SubContent>
+				</DropdownMenu.Sub>
+				<DropdownMenu.Sub>
+					<DropdownMenu.SubTrigger title="Effects that move, scale, pin, or project pixels.">
+						<Scaling class="size-4" />
+						Transform
+					</DropdownMenu.SubTrigger>
+					<DropdownMenu.SubContent class="w-56">
+						<DropdownMenu.Item onSelect={() => onEffectFx("offset-scale")}>
+							<Move class="size-4" />
+							Offset &amp; Scale…
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => onEffectFx("corner-pin")}>
+							<Frame class="size-4" />
+							Corner Pin…
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => onEffectFx("flat-to-isometric")}>
+							<Box class="size-4" />
+							Flat to Isometric…
+						</DropdownMenu.Item>
 					</DropdownMenu.SubContent>
 				</DropdownMenu.Sub>
 				<DropdownMenu.Sub>
@@ -423,7 +464,43 @@
 						<Palette class="size-4" />
 						Color
 					</DropdownMenu.SubTrigger>
-					<DropdownMenu.SubContent class="w-52">
+					<DropdownMenu.SubContent class="w-60">
+						<DropdownMenu.Item onSelect={() => onEffectFx("convolution-matrix")}>
+							<Grid3x3 class="size-4" />
+							Convolution Matrix…
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => onEffectFx("invert-colors")}>
+							<SunMoon class="size-4" />
+							Invert Colors…
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => onEffectFx("desaturate")}>
+							<DropletOff class="size-4" />
+							Desaturation…
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => onEffectFx("hsv")}>
+							<SlidersHorizontal class="size-4" />
+							Adjust Hue/Saturation/Value…
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => onEffectFx("brightness-contrast")}>
+							<SunMedium class="size-4" />
+							Adjust Brightness/Contrast…
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => onEffectFx("color-curves")}>
+							<Spline class="size-4" />
+							Color Curves…
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => onEffectFx("luma")}>
+							<Sun class="size-4" />
+							Luma…
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => onEffectFx("palettize")}>
+							<SwatchBook class="size-4" />
+							Palettize…
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => onEffectFx("posterize")}>
+							<StairsArrowUpRight class="size-4" />
+							Posterize…
+						</DropdownMenu.Item>
 						<DropdownMenu.Item onSelect={onColorReplace}>
 							<Replace class="size-4" />
 							Color replace…
@@ -443,6 +520,26 @@
 						<DropdownMenu.Item onSelect={onColorBlindness}>
 							<Eye class="size-4" />
 							Color-blindness…
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => onEffectFx("index-map")}>
+							<MapIcon class="size-4" />
+							Index Map…
+						</DropdownMenu.Item>
+					</DropdownMenu.SubContent>
+				</DropdownMenu.Sub>
+				<DropdownMenu.Sub>
+					<DropdownMenu.SubTrigger title="Effects that soften or block pixels.">
+						<Droplets class="size-4" />
+						Blur
+					</DropdownMenu.SubTrigger>
+					<DropdownMenu.SubContent class="w-56">
+						<DropdownMenu.Item onSelect={() => onEffectFx("gaussian-blur")}>
+							<WavesHorizontal class="size-4" />
+							Gaussian Blur…
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => onEffectFx("pixelize")}>
+							<Blocks class="size-4" />
+							Pixelize…
 						</DropdownMenu.Item>
 					</DropdownMenu.SubContent>
 				</DropdownMenu.Sub>

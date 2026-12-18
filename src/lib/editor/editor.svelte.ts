@@ -543,6 +543,9 @@ export class EditorState {
 	effectGrayscaleOpen = $state(false);
 	effectColorBlindnessOpen = $state(false);
 	effectCustomShaderOpen = $state(false);
+	/** Shared destructive dialog for the Pixelorama-style effect kinds. */
+	effectFxOpen = $state(false);
+	effectFxKind = $state<GroupEffectKind>("gradient");
 	/** Shared brush/pattern library dialog. */
 	maskLibraryOpen = $state(false);
 	maskLibraryTab = $state<"brush" | "pattern">("brush");
@@ -6569,6 +6572,12 @@ export class EditorState {
 		for (let i = 0; i < cel.length; i++) {
 			if (mask[i]) cel[i] = 0;
 		}
+	}
+
+	/** Opens the shared destructive dialog for one effect kind. */
+	openEffectFx(kind: GroupEffectKind): void {
+		this.effectFxKind = kind;
+		this.effectFxOpen = true;
 	}
 
 	/**

@@ -9,6 +9,7 @@
 	import CustomShaderDialog from "$lib/components/editor/CustomShaderDialog.svelte";
 	import DropShadowDialog from "$lib/components/editor/DropShadowDialog.svelte";
 	import DitherDialog from "$lib/components/editor/DitherDialog.svelte";
+	import EffectFxDialog from "$lib/components/editor/EffectFxDialog.svelte";
 	import GradientMapDialog from "$lib/components/editor/GradientMapDialog.svelte";
 	import GrayscaleDialog from "$lib/components/editor/GrayscaleDialog.svelte";
 	import GridSettingsDialog from "$lib/components/editor/GridSettingsDialog.svelte";
@@ -553,6 +554,7 @@
 		openGrayscale: () => (editor.effectGrayscaleOpen = true),
 		openColorBlindness: () => (editor.effectColorBlindnessOpen = true),
 		openCustomShader: () => (editor.effectCustomShaderOpen = true),
+		openEffectFx: (kind) => editor.openEffectFx(kind),
 		openShortcuts: () => (shortcutsOpen = true),
 		openPreferences: () => (preferencesOpen = true),
 		openAbout: () => (aboutOpen = true),
@@ -724,6 +726,7 @@
 			onGrayscale={() => (editor.effectGrayscaleOpen = true)}
 			onColorBlindness={() => (editor.effectColorBlindnessOpen = true)}
 			onCustomShader={() => (editor.effectCustomShaderOpen = true)}
+			onEffectFx={(kind) => editor.openEffectFx(kind)}
 			onHistory={() => (editor.historyOpen = true)}
 		/>
 
@@ -784,6 +787,7 @@
 	<GrayscaleDialog bind:open={editor.effectGrayscaleOpen} />
 	<ColorBlindnessDialog bind:open={editor.effectColorBlindnessOpen} />
 	<CustomShaderDialog bind:open={editor.effectCustomShaderOpen} />
+	<EffectFxDialog bind:open={editor.effectFxOpen} kind={editor.effectFxKind} />
 	<HistoryDialog bind:open={editor.historyOpen} />
 	<ProjectPropertiesDialog bind:open={editor.projectPropertiesOpen} />
 	<SlicePropertiesDialog bind:open={editor.slicePropertiesOpen} />

@@ -1,6 +1,7 @@
 import { desktopApi, isDesktop } from "../desktop/desktop.js";
 import { editor } from "./editor.svelte.js";
 import { TOOLS, usesDither } from "./tools.js";
+import type { GroupEffectKind } from "./types.js";
 
 export type CommandGroup =
 	| "File"
@@ -33,6 +34,7 @@ export interface CommandHost {
 	openGrayscale: () => void;
 	openColorBlindness: () => void;
 	openCustomShader: () => void;
+	openEffectFx: (kind: GroupEffectKind) => void;
 	openShortcuts: () => void;
 	openPreferences: () => void;
 	openAbout: () => void;
@@ -57,6 +59,7 @@ const NOOP_HOST: CommandHost = {
 	openGrayscale: () => {},
 	openColorBlindness: () => {},
 	openCustomShader: () => {},
+	openEffectFx: () => {},
 	openShortcuts: () => {},
 	openPreferences: () => {},
 	openAbout: () => {},
@@ -591,6 +594,121 @@ const ACTION_COMMANDS: CommandDef[] = [
 		group: "Effects",
 		keywords: "shadow offset spread silhouette",
 		run: () => host.openDropShadow(),
+	},
+	{
+		id: "effects.gradient",
+		label: "Gradient…",
+		group: "Effects",
+		keywords: "procedural linear radial ramp dither repeat fill color mask",
+		run: () => host.openEffectFx("gradient"),
+	},
+	{
+		id: "effects.offset-scale",
+		label: "Offset & Scale…",
+		group: "Effects",
+		keywords: "transform move shift zoom wrap translate",
+		run: () => host.openEffectFx("offset-scale"),
+	},
+	{
+		id: "effects.corner-pin",
+		label: "Corner Pin…",
+		group: "Effects",
+		keywords: "transform perspective warp distort quad corners",
+		run: () => host.openEffectFx("corner-pin"),
+	},
+	{
+		id: "effects.flat-to-isometric",
+		label: "Flat to Isometric…",
+		group: "Effects",
+		keywords: "transform projection iso isometric skew depth origin deadzone",
+		run: () => host.openEffectFx("flat-to-isometric"),
+	},
+	{
+		id: "effects.convolution-matrix",
+		label: "Convolution Matrix…",
+		group: "Effects",
+		keywords: "kernel sharpen blur emboss edge matrix 3x3",
+		run: () => host.openEffectFx("convolution-matrix"),
+	},
+	{
+		id: "effects.invert-colors",
+		label: "Invert Colors…",
+		group: "Effects",
+		keywords: "negative invert rgb alpha channels complement",
+		run: () => host.openEffectFx("invert-colors"),
+	},
+	{
+		id: "effects.desaturate",
+		label: "Desaturation…",
+		group: "Effects",
+		keywords: "desaturate grayscale linear luminance channels rgb alpha",
+		run: () => host.openEffectFx("desaturate"),
+	},
+	{
+		id: "effects.hsv",
+		label: "Adjust Hue/Saturation/Value…",
+		group: "Effects",
+		keywords: "hsv hue saturation value brightness color shift wrap",
+		run: () => host.openEffectFx("hsv"),
+	},
+	{
+		id: "effects.brightness-contrast",
+		label: "Adjust Brightness/Contrast…",
+		group: "Effects",
+		keywords:
+			"brightness contrast saturation tint color shift channel weights wrap",
+		run: () => host.openEffectFx("brightness-contrast"),
+	},
+	{
+		id: "effects.color-curves",
+		label: "Color Curves…",
+		group: "Effects",
+		keywords:
+			"curves rgb red green blue alpha hue saturation value master tonal",
+		run: () => host.openEffectFx("color-curves"),
+	},
+	{
+		id: "effects.luma",
+		label: "Luma…",
+		group: "Effects",
+		keywords: "luminance grayscale monochrome rec 709 brightness",
+		run: () => host.openEffectFx("luma"),
+	},
+	{
+		id: "effects.palettize",
+		label: "Palettize…",
+		group: "Effects",
+		keywords: "palette snap nearest oklab quantize colors indexed",
+		run: () => host.openEffectFx("palettize"),
+	},
+	{
+		id: "effects.posterize",
+		label: "Posterize…",
+		group: "Effects",
+		keywords: "quantize color levels banding dither checkerboard",
+		run: () => host.openEffectFx("posterize"),
+	},
+	{
+		id: "effects.gaussian-blur",
+		label: "Gaussian Blur…",
+		group: "Effects",
+		keywords: "blur gaussian smooth soft xors monk nodev directional radius",
+		run: () => host.openEffectFx("gaussian-blur"),
+	},
+	{
+		id: "effects.pixelize",
+		label: "Pixelize…",
+		group: "Effects",
+		keywords: "pixelate mosaic blocks chunky low resolution block size",
+		run: () => host.openEffectFx("pixelize"),
+	},
+	{
+		id: "effects.index-map",
+		label: "Index Map…",
+		group: "Effects",
+		keywords:
+			"index map lookup texture remap channels red green wrap alpha pixel position",
+		run: () => host.openEffectFx("index-map"),
 	},
 	{
 		id: "effects.color-replace",
