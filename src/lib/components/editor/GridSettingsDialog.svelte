@@ -3,7 +3,9 @@
 	import * as Dialog from "$lib/components/ui/dialog/index.js";
 	import { Input } from "$lib/components/ui/input/index.js";
 	import { Label } from "$lib/components/ui/label/index.js";
+	import { Slider } from "$lib/components/ui/slider/index.js";
 	import { Switch } from "$lib/components/ui/switch/index.js";
+	import PreferenceColorInput from "$lib/components/editor/PreferenceColorInput.svelte";
 	import { editor } from "$lib/editor/editor.svelte.js";
 	import {
 		GRID_MAX_OFFSET,
@@ -93,10 +95,19 @@
 		editor.resetGridSettings();
 		syncFromEditor();
 	}
+
+	function changeAlpha(
+		value: number | number[],
+		setter: (alpha: number) => void,
+	): void {
+		const next = Array.isArray(value) ? value[0] : value;
+		if (next === undefined || !Number.isFinite(next)) return;
+		setter(Math.max(0, Math.min(100, Math.round(next))) / 100);
+	}
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg">
+	<Dialog.Content class="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-3xl">
 		<Dialog.Header>
 			<Dialog.Title>Grid settings</Dialog.Title>
 			<Dialog.Description>
@@ -105,7 +116,7 @@
 			</Dialog.Description>
 		</Dialog.Header>
 
-		<div class="grid gap-3">
+		<div class="grid items-start gap-3 sm:grid-cols-2">
 			<section class="rounded-lg border">
 				<div class="flex items-start justify-between gap-4 border-b px-3 py-2.5">
 					<div class="grid gap-0.5">
@@ -149,6 +160,37 @@
 						</div>
 						<span class="text-[0.625rem] text-muted-foreground">
 							{MODE_HINTS[editor.gridMode]}
+						</span>
+					</div>
+
+					<PreferenceColorInput
+						id="grid-color"
+						label="Grid color"
+						description="Line color for the main grid."
+						value={editor.gridColor}
+						onchange={(value) => editor.setGridColor(value)}
+					/>
+
+					<div class="grid gap-1.5">
+						<div class="flex items-center justify-between gap-2">
+							<Label for="grid-alpha">Opacity</Label>
+							<span class="text-[0.625rem] tabular-nums text-muted-foreground">
+								{Math.round(editor.gridAlpha * 100)}%
+							</span>
+						</div>
+						<Slider
+							id="grid-alpha"
+							type="single"
+							min={0}
+							max={100}
+							step={1}
+							value={Math.round(editor.gridAlpha * 100)}
+							onValueChange={(value) =>
+								changeAlpha(value, (alpha) => editor.setGridAlpha(alpha))}
+							aria-label="Grid opacity"
+						/>
+						<span class="text-[0.625rem] text-muted-foreground">
+							0% hides the lines; 100% is fully opaque.
 						</span>
 					</div>
 
@@ -262,7 +304,7 @@
 			</section>
 
 			<section class="rounded-lg border">
-				<div class="flex items-start justify-between gap-4 px-3 py-2.5">
+				<div class="flex items-start justify-between gap-4 border-b px-3 py-2.5">
 					<div class="grid gap-0.5">
 						<span class="text-sm font-medium">Pixel grid</span>
 						<span class="text-[0.625rem] text-muted-foreground">
@@ -276,6 +318,43 @@
 						aria-label="Show pixel grid"
 						class="mt-0.5"
 					/>
+				</div>
+				<div
+					class={cn(
+						"grid gap-3 p-3 transition-opacity",
+						!editor.showPixelGrid && "opacity-60",
+					)}
+				>
+					<PreferenceColorInput
+						id="pixel-grid-color"
+						label="Pixel grid color"
+						description="Line color for the pixel grid."
+						value={editor.pixelGridColor}
+						onchange={(value) => editor.setPixelGridColor(value)}
+					/>
+
+					<div class="grid gap-1.5">
+						<div class="flex items-center justify-between gap-2">
+							<Label for="pixel-grid-alpha">Opacity</Label>
+							<span class="text-[0.625rem] tabular-nums text-muted-foreground">
+								{Math.round(editor.pixelGridAlpha * 100)}%
+							</span>
+						</div>
+						<Slider
+							id="pixel-grid-alpha"
+							type="single"
+							min={0}
+							max={100}
+							step={1}
+							value={Math.round(editor.pixelGridAlpha * 100)}
+							onValueChange={(value) =>
+								changeAlpha(value, (alpha) => editor.setPixelGridAlpha(alpha))}
+							aria-label="Pixel grid opacity"
+						/>
+						<span class="text-[0.625rem] text-muted-foreground">
+							0% hides the lines; 100% is fully opaque.
+						</span>
+					</div>
 				</div>
 			</section>
 		</div>

@@ -393,6 +393,10 @@
 		// also catches direct bindings from the View menu and the canvas pill.
 		editor.showGrid;
 		editor.showPixelGrid;
+		editor.gridColor;
+		editor.gridAlpha;
+		editor.pixelGridColor;
+		editor.pixelGridAlpha;
 		editor.gridMode;
 		editor.gridWidth;
 		editor.gridHeight;

@@ -51,6 +51,8 @@ import { desktopApi } from "../desktop/desktop.js";
 import {
 	DEFAULT_GRID_SETTINGS,
 	loadGridSettings,
+	normalizeGridAlpha,
+	normalizeGridColor,
 	normalizeGridOffset,
 	normalizeGridSize,
 	saveGridSettings,
@@ -647,6 +649,10 @@ export class EditorState {
 
 	showGrid = $state(initialGrid.enabled);
 	showPixelGrid = $state(initialGrid.pixelEnabled);
+	gridColor = $state(initialGrid.gridColor);
+	gridAlpha = $state(initialGrid.gridAlpha);
+	pixelGridColor = $state(initialGrid.pixelGridColor);
+	pixelGridAlpha = $state(initialGrid.pixelGridAlpha);
 	gridMode = $state<GridMode>(initialGrid.mode);
 	gridWidth = $state(initialGrid.width);
 	gridHeight = $state(initialGrid.height);
@@ -2890,10 +2896,30 @@ export class EditorState {
 		this.gridOffsetY = normalizeGridOffset(offset, this.gridOffsetY);
 	}
 
+	setGridColor(color: string): void {
+		this.gridColor = normalizeGridColor(color, this.gridColor);
+	}
+
+	setGridAlpha(alpha: number): void {
+		this.gridAlpha = normalizeGridAlpha(alpha, this.gridAlpha);
+	}
+
+	setPixelGridColor(color: string): void {
+		this.pixelGridColor = normalizeGridColor(color, this.pixelGridColor);
+	}
+
+	setPixelGridAlpha(alpha: number): void {
+		this.pixelGridAlpha = normalizeGridAlpha(alpha, this.pixelGridAlpha);
+	}
+
 	gridSnapshot(): GridSettings {
 		return {
 			enabled: this.showGrid,
 			pixelEnabled: this.showPixelGrid,
+			gridColor: this.gridColor,
+			gridAlpha: this.gridAlpha,
+			pixelGridColor: this.pixelGridColor,
+			pixelGridAlpha: this.pixelGridAlpha,
 			mode: this.gridMode,
 			width: this.gridWidth,
 			height: this.gridHeight,
@@ -2910,6 +2936,10 @@ export class EditorState {
 	resetGridSettings(): void {
 		this.showGrid = DEFAULT_GRID_SETTINGS.enabled;
 		this.showPixelGrid = DEFAULT_GRID_SETTINGS.pixelEnabled;
+		this.gridColor = DEFAULT_GRID_SETTINGS.gridColor;
+		this.gridAlpha = DEFAULT_GRID_SETTINGS.gridAlpha;
+		this.pixelGridColor = DEFAULT_GRID_SETTINGS.pixelGridColor;
+		this.pixelGridAlpha = DEFAULT_GRID_SETTINGS.pixelGridAlpha;
 		this.gridMode = DEFAULT_GRID_SETTINGS.mode;
 		this.gridWidth = DEFAULT_GRID_SETTINGS.width;
 		this.gridHeight = DEFAULT_GRID_SETTINGS.height;

@@ -802,22 +802,12 @@
 		const context = gridCanvas.getContext("2d");
 		if (!context) return;
 		const styles = getComputedStyle(gridCanvas);
-		const gridFallback = dark
-			? "rgba(255, 255, 255, 0.13)"
-			: "rgba(0, 0, 0, 0.16)";
-		const pixelFallback = dark
-			? "rgba(255, 255, 255, 0.06)"
-			: "rgba(0, 0, 0, 0.07)";
 		drawGridOverlay(context, {
 			width,
 			height,
 			zoom: currentZoom,
 			devicePixelRatio: dpr,
 			settings,
-			gridColor:
-				styles.getPropertyValue("--grid-line").trim() || gridFallback,
-			pixelColor:
-				styles.getPropertyValue("--pixel-grid-line").trim() || pixelFallback,
 		});
 
 		// Tilemap layers get a cell grid in the layer's own tileset geometry. It
@@ -886,6 +876,10 @@
 		const settings: GridSettings = {
 			enabled: editor.showGrid,
 			pixelEnabled: editor.showPixelGrid,
+			gridColor: editor.gridColor,
+			gridAlpha: editor.gridAlpha,
+			pixelGridColor: editor.pixelGridColor,
+			pixelGridAlpha: editor.pixelGridAlpha,
 			mode: editor.gridMode,
 			width: editor.gridWidth,
 			height: editor.gridHeight,

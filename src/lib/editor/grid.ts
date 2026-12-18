@@ -4,8 +4,11 @@
  *
  * The main grid is independent of the pixel grid: the pixel grid always
  * separates individual document pixels, while the main grid can be square,
- * isometric, or hexagonal and carries its own size and offset.
+ * isometric, or hexagonal and carries its own size and offset. Each grid has
+ * its own explicit line color; the canvas theme does not tint grid lines.
  */
+
+import { colorWithAlpha, normalizeHex } from "./color.js";
 
 export type GridMode = "square" | "isometric" | "hexagonal";
 export type HexGridOrientation = "pointy" | "flat";
@@ -15,6 +18,14 @@ export interface GridSettings {
 	enabled: boolean;
 	/** Pixel grid visibility, independent of the main grid. */
 	pixelEnabled: boolean;
+	/** Line color for the main grid. */
+	gridColor: string;
+	/** Line alpha for the main grid (0–1). */
+	gridAlpha: number;
+	/** Line color for the pixel grid. */
+	pixelGridColor: string;
+	/** Line alpha for the pixel grid (0–1). */
+	pixelGridAlpha: number;
 	mode: GridMode;
 	/** Cell width (horizontal size) in document pixels. */
 	width: number;
@@ -41,6 +52,10 @@ export const GRID_STORAGE_KEY = "pixel-spell-grid";
 export const DEFAULT_GRID_SETTINGS: GridSettings = {
 	enabled: false,
 	pixelEnabled: true,
+	gridColor: "#000000",
+	gridAlpha: 0.5,
+	pixelGridColor: "#000000",
+	pixelGridAlpha: 0.5,
 	mode: "square",
 	width: 8,
 	height: 8,
@@ -67,6 +82,16 @@ export function normalizeGridMode(value: unknown): GridMode {
 	return value === "isometric" || value === "hexagonal" ? value : "square";
 }
 
+export function normalizeGridColor(value: unknown, fallback: string): string {
+	return typeof value === "string" ? (normalizeHex(value) ?? fallback) : fallback;
+}
+
+export function normalizeGridAlpha(value: unknown, fallback = 1): number {
+	const number = typeof value === "number" ? value : Number(value);
+	if (!Number.isFinite(number)) return fallback;
+	return Math.max(0, Math.min(1, number));
+}
+
 export function normalizeHexOrientation(value: unknown): HexGridOrientation {
 	return value === "flat" ? "flat" : "pointy";
 }
@@ -85,6 +110,22 @@ export function normalizeGridSettings(value: unknown): GridSettings {
 			typeof source.pixelEnabled === "boolean"
 				? source.pixelEnabled
 				: DEFAULT_GRID_SETTINGS.pixelEnabled,
+		gridColor: normalizeGridColor(
+			source.gridColor,
+			DEFAULT_GRID_SETTINGS.gridColor,
+		),
+		gridAlpha: normalizeGridAlpha(
+			source.gridAlpha,
+			DEFAULT_GRID_SETTINGS.gridAlpha,
+		),
+		pixelGridColor: normalizeGridColor(
+			source.pixelGridColor,
+			DEFAULT_GRID_SETTINGS.pixelGridColor,
+		),
+		pixelGridAlpha: normalizeGridAlpha(
+			source.pixelGridAlpha,
+			DEFAULT_GRID_SETTINGS.pixelGridAlpha,
+		),
 		mode: normalizeGridMode(source.mode),
 		width: normalizeGridSize(source.width, DEFAULT_GRID_SETTINGS.width),
 		height: normalizeGridSize(source.height, DEFAULT_GRID_SETTINGS.height),
@@ -123,8 +164,6 @@ export interface GridDrawOptions {
 	zoom: number;
 	devicePixelRatio: number;
 	settings: GridSettings;
-	gridColor: string;
-	pixelColor: string;
 }
 
 /**
@@ -159,7 +198,10 @@ export function drawGridOverlay(
 			context.moveTo(0, y);
 			context.lineTo(width, y);
 		}
-		context.strokeStyle = options.pixelColor;
+		context.strokeStyle = colorWithAlpha(
+			settings.pixelGridColor,
+			settings.pixelGridAlpha,
+		);
 		context.stroke();
 	}
 
@@ -168,7 +210,7 @@ export function drawGridOverlay(
 		return;
 	}
 
-	context.strokeStyle = options.gridColor;
+	context.strokeStyle = colorWithAlpha(settings.gridColor, settings.gridAlpha);
 	context.beginPath();
 	if (settings.mode === "square") {
 		strokeSquareGrid(context, width, height, settings);
