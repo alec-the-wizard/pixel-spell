@@ -233,7 +233,7 @@
 	let videoWidth = $derived(previewDoc.width * videoScale);
 	let videoHeight = $derived(previewDoc.height * videoScale);
 	let videoFrames = $derived(
-		animationFrameIndices(previewDoc, editor.animationFrameIndices),
+		animationFrameIndices(previewDoc, editor.exportFrameIndices),
 	);
 	let videoFrameCount = $derived(videoFrames.length);
 	let videoSizeError = $derived(
@@ -306,9 +306,13 @@
 			return `${format(sheetFormat)} · ${sheetBackground}${indexed}${grayscale}${metadata ? ` · ${metadata}` : ""}`;
 		}
 		if (activeTab === "video") {
-			const selectedCount = editor.selectedFrameIndices.length;
+			const frameCount = editor.exportFrameIndices.length;
 			const rangeLabel =
-				selectedCount >= 2 ? ` · ${selectedCount} selected frames` : "";
+				editor.activeTag
+					? ` · ${frameCount} ${frameCount === 1 ? "frame" : "frames"}`
+					: editor.selectedFrameIndices.length >= 2
+						? ` · ${frameCount} selected frames`
+						: "";
 			if (videoFormat === "gif") {
 				return `GIF · ${Math.round(videoFps)} fps fallback${videoLoop ? " · loop" : ""}${rangeLabel}`;
 			}
@@ -555,7 +559,7 @@
 			return;
 		}
 
-		const frames = animationFrameIndices(doc, editor.animationFrameIndices);
+		const frames = animationFrameIndices(doc, editor.exportFrameIndices);
 		// Track per-frame timing changes so the preview restarts.
 		doc.frames.map((frame) => frame.duration ?? 0).join(",");
 

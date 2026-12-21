@@ -1,5 +1,43 @@
 import type { ColorBlindnessType } from "./colorblind.js";
 
+/** How the color list is ordered. `original` is the add/import order. */
+export type PaletteSortMode = "original" | "hue" | "saturation" | "lightness";
+
+export interface Palette {
+	id: string;
+	name: string;
+	colors: string[];
+	/** Original add/import order, used by the "Original order" sort option. */
+	originalColors?: string[];
+	/** Last applied sort mode; missing means original order. */
+	sortMode?: PaletteSortMode;
+}
+
+/** Playback direction stored on an animation tag. */
+export type TagDirection =
+	| "forward"
+	| "reverse"
+	| "ping-pong"
+	| "ping-pong-reverse";
+
+/** A named animation range above the timeline. */
+export interface AnimationTag {
+	id: string;
+	name: string;
+	/** Inclusive zero-based first frame. */
+	from: number;
+	/** Inclusive zero-based last frame. */
+	to: number;
+	/** Optional `#rrggbb` tag tint. */
+	color?: string;
+	/** Playback direction; missing uses the document animation mode. */
+	direction?: TagDirection;
+	/** 0 or missing means unspecified/default; N plays the range N times. */
+	repeat?: number;
+	/** Optional single-line user metadata. */
+	userData?: string;
+}
+
 export type ToolId =
 	| "pan"
 	| "zoom"
@@ -83,8 +121,6 @@ export interface Frame {
 	id: string;
 	/** Custom display duration in milliseconds; missing uses the document fps. */
 	duration?: number;
-	/** Optional tag. Contiguous frames with the same tag form a tag range. */
-	tag?: string;
 	/** Optional single-line user metadata. */
 	userData?: string;
 }
@@ -341,7 +377,17 @@ export type BlendMode =
 	| "difference"
 	| "exclusion"
 	| "add"
-	| "subtract";
+	| "subtract"
+	| "divide"
+	| "linear-burn"
+	| "hue"
+	| "saturation"
+	| "color"
+	| "luminosity"
+	| "erase"
+	| "intersection"
+	| "match-colors"
+	| "pass-through";
 
 /** Shape of a tileset's cells. */
 export type TileShape = "square" | "isometric" | "hexagonal";
@@ -481,6 +527,14 @@ export interface PixelDoc {
 	height: number;
 	fps: number;
 	frames: Frame[];
+	/** Named animation ranges. Ranges may overlap. */
+	tags?: AnimationTag[];
+	/** Project palettes saved with the document. */
+	palettes?: Palette[];
+	/** Active palette id; missing or invalid falls back to the first palette. */
+	activePaletteId?: string;
+	/** Locks color picking to the active palette and blocks palette edits. */
+	paletteLocked?: boolean;
 	/** Ordered bottom-to-top. */
 	layers: Layer[];
 	/** Project-level reference board images. */

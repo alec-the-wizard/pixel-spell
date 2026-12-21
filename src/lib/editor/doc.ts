@@ -1,6 +1,8 @@
 import { blendPixelPacked, normalizeBlendMode } from "./blend.js";
 import { packColor } from "./color.js";
+import { uid } from "./ids.js";
 import { applyGroupEffectChain, cloneGroupEffects } from "./group-effects.js";
+import { createDefaultPalette, DEFAULT_PALETTE_ID } from "./palette.js";
 import { cloneSlice } from "./slice.js";
 import {
 	cloneTilemapCel,
@@ -16,12 +18,7 @@ import type {
 	PixelDoc,
 } from "./types.js";
 
-let idCounter = 0;
-
-export function uid(prefix: string): string {
-	idCounter = (idCounter + 1) % 1_000_000;
-	return `${prefix}-${Date.now().toString(36)}-${idCounter.toString(36)}`;
-}
+export { uid } from "./ids.js";
 
 export function createLayer(
 	name: string,
@@ -180,11 +177,16 @@ export function createDoc(
 		);
 	}
 
+	const defaultPalette = createDefaultPalette();
 	return {
 		width,
 		height,
 		fps: 12,
 		frames: [{ id: uid("frame") }],
+		tags: [],
+		palettes: [defaultPalette],
+		activePaletteId: DEFAULT_PALETTE_ID,
+		paletteLocked: false,
 		layers: [layer],
 		references: [],
 		guides: [],
@@ -247,7 +249,6 @@ export function cloneDoc(doc: PixelDoc): PixelDoc {
 	const frames = doc.frames.map((frame) => ({
 		id: frame.id,
 		...(frame.duration !== undefined ? { duration: frame.duration } : {}),
-		...(frame.tag ? { tag: frame.tag } : {}),
 		...(frame.userData ? { userData: frame.userData } : {}),
 	}));
 
@@ -318,6 +319,26 @@ export function cloneDoc(doc: PixelDoc): PixelDoc {
 		height: doc.height,
 		fps: doc.fps,
 		frames,
+		...(doc.tags?.length
+			? {
+					tags: doc.tags.map((tag) => ({
+						...tag,
+					})),
+				}
+			: {}),
+		...(doc.palettes?.length
+			? {
+					palettes: doc.palettes.map((palette) => ({
+						...palette,
+						colors: [...palette.colors],
+						...(palette.originalColors
+							? { originalColors: [...palette.originalColors] }
+							: {}),
+					})),
+				}
+			: {}),
+		...(doc.activePaletteId ? { activePaletteId: doc.activePaletteId } : {}),
+		...(doc.paletteLocked ? { paletteLocked: true } : {}),
 		layers,
 		// Reference bytes are immutable, so history and project snapshots can
 		// share them while cloning the small transform metadata.
@@ -530,6 +551,17 @@ function compositeNodeInto(
 
 	if (isGroupLayer(layer)) {
 		if (!layer.visible || layer.opacity <= 0) return;
+		if (
+			layer.blendMode === "pass-through" &&
+			!layer.effects?.some((effect) => effect.enabled)
+		) {
+			// Pass-through groups ignore their own blend/opacity and let children
+			// blend directly against the parent backdrop.
+			for (const child of node.children) {
+				compositeNodeInto(child, doc, frameIndex, output, count);
+			}
+			return;
+		}
 		const groupBuffer = new Uint32Array(count);
 		for (const child of node.children) {
 			compositeNodeInto(child, doc, frameIndex, groupBuffer, count);
@@ -615,6 +647,13 @@ function blendNodePixelInto(
 
 	if (isGroupLayer(layer)) {
 		if (!layer.visible || layer.opacity <= 0) return output;
+		if (layer.blendMode === "pass-through") {
+			let acc = output;
+			for (const child of node.children) {
+				acc = blendNodePixelInto(child, doc, frameIndex, index, acc);
+			}
+			return acc;
+		}
 		let acc = 0;
 		for (const child of node.children) {
 			acc = blendNodePixelInto(child, doc, frameIndex, index, acc);

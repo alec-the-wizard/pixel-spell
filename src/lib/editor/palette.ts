@@ -1,5 +1,8 @@
 import { hexToRgb, normalizeHex, rgbToHsv, rgbToOklab } from "./color.js";
-import { uid } from "./doc.js";
+import { uid } from "./ids.js";
+import type { Palette, PaletteSortMode } from "./types.js";
+
+export type { Palette, PaletteSortMode } from "./types.js";
 
 /**
  * A compact 32-color palette based on PICO-8 plus a handful of useful
@@ -42,8 +45,6 @@ export const DEFAULT_PALETTE = [
 
 export const MAX_PALETTE_COLORS = 256;
 export const DEFAULT_PALETTE_ID = "default";
-const STORAGE_KEY = "pixel-spell-palettes";
-const STORAGE_VERSION = 2;
 
 /**
  * Finds the perceptually closest palette entry. Used when the palette is
@@ -71,19 +72,6 @@ export function nearestPaletteColor(
 		}
 	}
 	return best;
-}
-
-/** How the color list is ordered. `original` is the add/import order. */
-export type PaletteSortMode = "original" | "hue" | "saturation" | "lightness";
-
-export interface Palette {
-	id: string;
-	name: string;
-	colors: string[];
-	/** Original add/import order, used by the "Original order" sort option. */
-	originalColors?: string[];
-	/** Last applied sort mode; missing means original order. */
-	sortMode?: PaletteSortMode;
 }
 
 export function createDefaultPalette(): Palette {
@@ -193,7 +181,7 @@ function sameColorSet(a: string[], b: string[]): boolean {
 	return true;
 }
 
-function normalizePaletteColors(value: unknown): string[] {
+export function normalizePaletteColors(value: unknown): string[] {
 	if (!Array.isArray(value)) return [];
 	const colors: string[] = [];
 	for (const entry of value) {
@@ -206,129 +194,72 @@ function normalizePaletteColors(value: unknown): string[] {
 	return colors;
 }
 
-function fallbackPaletteState(): {
-	palettes: Palette[];
-	activeId: string;
-	locked: boolean;
-} {
-	const defaultPalette = createDefaultPalette();
+export function clonePalette(palette: Palette): Palette {
 	return {
-		palettes: [defaultPalette],
-		activeId: defaultPalette.id,
-		locked: false,
+		id: palette.id,
+		name: palette.name,
+		colors: [...palette.colors],
+		originalColors: [...(palette.originalColors ?? palette.colors)],
+		sortMode: palette.sortMode ?? "original",
 	};
 }
 
-/** Loads workspace palettes from localStorage. */
-export function loadPaletteState(): {
+export interface PaletteState {
 	palettes: Palette[];
 	activeId: string;
 	locked: boolean;
-} {
-	try {
-		const raw = localStorage.getItem(STORAGE_KEY);
-		if (!raw) return fallbackPaletteState();
-
-		const parsed = JSON.parse(raw) as {
-			version?: unknown;
-			palettes?: unknown;
-			activeId?: unknown;
-			locked?: unknown;
-		};
-		const palettes: Palette[] = [];
-		const usedIds = new Set<string>();
-
-		if (Array.isArray(parsed.palettes)) {
-			for (const entry of parsed.palettes) {
-				if (palettes.length >= 100) break;
-				if (!entry || typeof entry !== "object") continue;
-				const rawPalette = entry as Partial<Palette>;
-				const id =
-					typeof rawPalette.id === "string" &&
-					rawPalette.id &&
-					!usedIds.has(rawPalette.id)
-						? rawPalette.id
-						: uid("palette");
-				if (usedIds.has(id)) continue;
-				usedIds.add(id);
-
-				const name =
-					typeof rawPalette.name === "string" && rawPalette.name.trim()
-						? rawPalette.name.trim().slice(0, 40)
-						: `Palette ${palettes.length + 1}`;
-				const colors = normalizePaletteColors(rawPalette.colors);
-				const savedOriginal = normalizePaletteColors(
-					rawPalette.originalColors,
-				);
-				const originalColors = sameColorSet(colors, savedOriginal)
-					? savedOriginal
-					: [...colors];
-				const sortMode = isPaletteSortMode(rawPalette.sortMode)
-					? rawPalette.sortMode
-					: "original";
-				palettes.push({
-					id,
-					name,
-					colors,
-					originalColors,
-					sortMode,
-				});
-			}
-		}
-
-		// Older records only persisted custom palettes, so add a pristine default
-		// once while upgrading. Newer records keep the user's palette list,
-		// including a deleted default palette.
-		const legacy = parsed.version !== STORAGE_VERSION;
-		if (
-			legacy &&
-			!palettes.some((palette) => palette.id === DEFAULT_PALETTE_ID)
-		) {
-			palettes.unshift(createDefaultPalette());
-		}
-		if (palettes.length === 0) {
-			palettes.push(createDefaultPalette());
-		}
-
-		const storedActive =
-			typeof parsed.activeId === "string" &&
-			palettes.some((palette) => palette.id === parsed.activeId)
-				? parsed.activeId
-				: null;
-		return {
-			palettes,
-			activeId: storedActive ?? palettes[0]!.id,
-			locked: parsed.locked === true,
-		};
-	} catch {
-		return fallbackPaletteState();
-	}
 }
 
-/** Persists every workspace palette, including the editable default palette. */
-export function savePaletteState(
-	palettes: Palette[],
-	activeId: string,
-	locked = false,
-): void {
-	try {
-		const stored = palettes.map((palette) => ({
-			id: palette.id,
-			name: palette.name,
-			colors: [...palette.colors],
-			originalColors: [...(palette.originalColors ?? palette.colors)],
-			sortMode: palette.sortMode ?? "original",
-		}));
-		localStorage.setItem(
-			STORAGE_KEY,
-			JSON.stringify({
-				version: STORAGE_VERSION,
-				palettes: stored,
-				activeId,
-				locked,
-			}),
-		);
-	} catch {
-		// Storage can be unavailable in private browsing contexts.
+/** Normalizes saved project palette data, falling back to the Default palette. */
+export function normalizePaletteState(
+	rawPalettes: unknown,
+	rawActiveId: unknown,
+	rawLocked: unknown,
+): PaletteState {
+	const palettes: Palette[] = [];
+	const usedIds = new Set<string>();
+	if (Array.isArray(rawPalettes)) {
+		for (const entry of rawPalettes) {
+			if (palettes.length >= 100) break;
+			if (!entry || typeof entry !== "object") continue;
+			const rawPalette = entry as Partial<Palette>;
+			const id =
+				typeof rawPalette.id === "string" &&
+				rawPalette.id &&
+				!usedIds.has(rawPalette.id)
+					? rawPalette.id
+					: uid("palette");
+			if (usedIds.has(id)) continue;
+			usedIds.add(id);
+
+			const name =
+				typeof rawPalette.name === "string" && rawPalette.name.trim()
+					? rawPalette.name.trim().slice(0, 40)
+					: `Palette ${palettes.length + 1}`;
+			const colors = normalizePaletteColors(rawPalette.colors);
+			const savedOriginal = normalizePaletteColors(rawPalette.originalColors);
+			const originalColors = sameColorSet(colors, savedOriginal)
+				? savedOriginal
+				: [...colors];
+			const sortMode = isPaletteSortMode(rawPalette.sortMode)
+				? rawPalette.sortMode
+				: "original";
+			palettes.push({
+				id,
+				name,
+				colors,
+				originalColors,
+				sortMode,
+			});
+		}
 	}
+	if (palettes.length === 0) {
+		palettes.push(createDefaultPalette());
+	}
+	const activeId =
+		typeof rawActiveId === "string" &&
+		palettes.some((palette) => palette.id === rawActiveId)
+			? rawActiveId
+			: palettes[0]!.id;
+	return { palettes, activeId, locked: rawLocked === true };
 }

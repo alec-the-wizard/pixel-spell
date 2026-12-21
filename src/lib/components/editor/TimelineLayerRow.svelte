@@ -754,7 +754,7 @@
 						oncontextmenu={(event) => onCelContextMenu(event, layer.id, index)}
 						aria-label={`${layer.name}, frame ${index + 1}`}
 						aria-pressed={activeCel}
-						title={`${layer.name} · frame ${index + 1}${frame.tag ? ` · ${frame.tag}` : ""} · ${Math.round(editor.frameDurationAt(index))} ms`}
+						title={`${layer.name} · frame ${index + 1}${editor.tagsAtFrame(index).length ? ` · ${editor.tagsAtFrame(index).map((tag) => tag.name).join(", ")}` : ""} · ${Math.round(editor.frameDurationAt(index))} ms`}
 					>
 						<CelThumb {layer} frame={index} />
 					</button>

@@ -131,18 +131,31 @@ import type { BrushPreset } from "./brush.js";
 import { isSelectionTool, usesDither, usesPixelPerfect } from "./tools.js";
 import { toolLayout } from "./tool-layout.svelte.js";
 import {
-	DEFAULT_PALETTE_ID,
 	MAX_PALETTE_COLORS,
+	DEFAULT_PALETTE_ID,
 	createDefaultPalette,
 	isUnmodifiedDefaultPalette,
-	loadPaletteState,
 	nearestPaletteColor,
 	reorderPaletteColor,
-	savePaletteState,
 	sortPaletteColors,
 	type Palette,
 	type PaletteSortMode,
 } from "./palette.js";
+import {
+	MAX_TAG_NAME,
+	MAX_TAGS,
+	cloneTagsForRange,
+	createAnimationTag,
+	normalizeTagColor,
+	normalizeTagDirection,
+	normalizeTagRepeat,
+	repeatTagSequence,
+	shiftTagsForInsert,
+	tagPlaybackSequence,
+	tagsAfterDelete,
+	tagsAfterReorder,
+	tagsCoveringFrame,
+} from "./tags.js";
 import {
 	DEFAULT_PALETTE_CYCLE_MS,
 	buildPaletteCycleMap,
@@ -158,6 +171,7 @@ import {
 } from "./palette-analysis.js";
 import type {
 	AnimationMode,
+	AnimationTag,
 	BackgroundKind,
 	BlendMode,
 	CelProps,
@@ -187,6 +201,7 @@ import type {
 	Slice,
 	SliceNineSlice,
 	SlicePivot,
+	TagDirection,
 	TileDef,
 	TileHexOrientation,
 	TilemapCel,
@@ -422,6 +437,7 @@ interface ProjectSnapshot {
 	doc: PixelDoc;
 	activeLayerId: string;
 	activeFrame: number;
+	activeTagId: string | null;
 	activeReferenceId: string | null;
 	activeSliceId: string | null;
 	layerSelection: string[];
@@ -445,11 +461,12 @@ interface ProjectSnapshot {
 interface FrameClipboard {
 	frames: {
 		duration?: number;
-		tag?: string;
 		userData?: string;
 		cels: Map<string, Uint32Array>;
 		tilemaps: Map<string, TilemapCel>;
 	}[];
+	/** Tags overlapping the copied range, stored relative to the copied range. */
+	tags: AnimationTag[];
 }
 
 /** In-memory copy of selected pixels, independent of the OS clipboard. */
@@ -491,6 +508,8 @@ export class EditorState {
 	layerSelection = $state<string[]>([this.doc.layers[0].id]);
 	/** Selected frame ids, including the active frame. */
 	frameSelection = $state<string[]>([this.doc.frames[0]!.id]);
+	/** Selected animation tag used for playback/export range, if any. */
+	activeTagId = $state<string | null>(null);
 	/** Selected image on the project-level reference board. */
 	activeReferenceId = $state<string | null>(null);
 	/** Selected slice while the Slice tool is active. */
@@ -527,10 +546,6 @@ export class EditorState {
 	alpha = $state(255);
 	secondaryColor = $state("#ffffff");
 	secondaryAlpha = $state(255);
-	palettes = $state<Palette[]>([createDefaultPalette()]);
-	activePaletteId = $state<string>(DEFAULT_PALETTE_ID);
-	/** Restricts color picking to the active palette and blocks palette edits. */
-	paletteLocked = $state(false);
 	paletteRampOpen = $state(false);
 	paletteCyclesOpen = $state(false);
 	paletteCoverageOpen = $state(false);
@@ -745,6 +760,7 @@ export class EditorState {
 	#frameAnchorId: string | null = this.doc.frames[0]!.id;
 	#playbackSequence: number[] = [];
 	#playbackCursor = -1;
+	#playbackLoop = true;
 
 	constructor() {
 		const id = uid("project");
@@ -762,6 +778,7 @@ export class EditorState {
 			doc: this.doc,
 			activeLayerId: this.activeLayerId,
 			activeFrame: this.activeFrame,
+			activeTagId: null,
 			activeReferenceId: null,
 			activeSliceId: null,
 			layerSelection: this.layerSelection,
@@ -780,11 +797,6 @@ export class EditorState {
 			undoBytes: 0,
 			redoBytes: 0,
 		});
-
-		const paletteState = loadPaletteState();
-		this.palettes = paletteState.palettes;
-		this.activePaletteId = paletteState.activeId;
-		this.paletteLocked = paletteState.locked;
 
 		const brush = activeBrushPreset();
 		this.brushSize = Math.max(1, Math.min(64, brush.defaultSize));
@@ -981,11 +993,57 @@ export class EditorState {
 		);
 	}
 
+	/** Project palettes stored on the active document. */
+	get palettes(): Palette[] {
+		if (!this.doc.palettes || this.doc.palettes.length === 0) {
+			const palette = createDefaultPalette();
+			this.doc.palettes = [palette];
+			this.doc.activePaletteId = palette.id;
+		}
+		return this.doc.palettes;
+	}
+
+	set palettes(value: Palette[]) {
+		this.doc.palettes = value;
+	}
+
+	get activePaletteId(): string {
+		const palettes = this.palettes;
+		return palettes.some((palette) => palette.id === this.doc.activePaletteId)
+			? this.doc.activePaletteId!
+			: palettes[0]!.id;
+	}
+
+	set activePaletteId(value: string) {
+		this.doc.activePaletteId = value;
+	}
+
+	/** Restricts color picking to the active palette and blocks palette edits. */
+	get paletteLocked(): boolean {
+		return this.doc.paletteLocked === true;
+	}
+
+	set paletteLocked(value: boolean) {
+		if (value) this.doc.paletteLocked = true;
+		else delete this.doc.paletteLocked;
+	}
+
 	get activePalette(): Palette {
 		return (
 			this.palettes.find((palette) => palette.id === this.activePaletteId) ??
 			this.palettes[0]!
 		);
+	}
+
+	/** Animation tags stored on the active document. */
+	get tags(): AnimationTag[] {
+		return this.doc.tags ?? [];
+	}
+
+	get activeTag(): AnimationTag | null {
+		return this.activeTagId
+			? (this.tags.find((tag) => tag.id === this.activeTagId) ?? null)
+			: null;
 	}
 
 	/** The active palette can be edited while the palette is unlocked. */
@@ -1382,23 +1440,50 @@ export class EditorState {
 	}
 
 	/**
-	 * Frames included in the animation. A single selected frame means the whole
-	 * timeline; two or more selected frames restrict playback and export to the
-	 * selection, in timeline order.
+	 * Frames included in the animation. A selected tag restricts playback and
+	 * export to its range; otherwise a single selected frame means the whole
+	 * timeline, and two or more selected frames restrict it to the selection.
 	 */
 	get animationFrameIndices(): number[] {
+		const tag = this.activeTag;
+		if (tag) {
+			const last = this.doc.frames.length - 1;
+			const from = Math.max(0, Math.min(last, tag.from));
+			const to = Math.max(0, Math.min(last, tag.to));
+			const frames: number[] = [];
+			for (let index = from; index <= to; index++) frames.push(index);
+			if (frames.length > 0) return frames;
+		}
 		const selected = this.selectedFrameIndices;
 		if (selected.length >= 2) return selected;
 		return this.doc.frames.map((_, index) => index);
 	}
 
-	/** Frame order the playback timer walks, including ping-pong reversal. */
+	/** Frame order the playback timer walks, including tag direction/repeat. */
 	get animationSequence(): number[] {
+		const tag = this.activeTag;
+		if (tag) {
+			const direction: TagDirection =
+				tag.direction ??
+				(this.animationMode === "backward" ? "reverse" : this.animationMode);
+			const loop = tag.repeat ? false : this.animationLoop;
+			const sequence = tagPlaybackSequence(
+				this.animationFrameIndices,
+				direction,
+				loop,
+			);
+			return repeatTagSequence(sequence, tag.repeat);
+		}
 		return animationSequence(
 			this.animationFrameIndices,
 			this.animationMode,
 			this.animationLoop,
 		);
+	}
+
+	/** Frame order used by animation/video export (honors active tag direction/repeat). */
+	get exportFrameIndices(): number[] {
+		return this.activeTag ? this.animationSequence : this.animationFrameIndices;
 	}
 
 	/** Neighboring frames drawn as onion skins around the active frame. */
@@ -2327,18 +2412,11 @@ export class EditorState {
 		this.setColorAlpha("primary", 255);
 	}
 
-	#persistPalettes(): void {
-		savePaletteState(
-			this.palettes,
-			this.activePaletteId,
-			this.paletteLocked,
-		);
-	}
-
 	/** Locks color picking to the active palette and blocks palette edits. */
 	togglePaletteLock(): void {
-		this.paletteLocked = !this.paletteLocked;
-		this.#persistPalettes();
+		const next = !this.paletteLocked;
+		this.pushHistory(next ? "Lock palette" : "Unlock palette");
+		this.paletteLocked = next;
 	}
 
 	/**
@@ -2455,18 +2533,25 @@ export class EditorState {
 			MIN_FRAME_DURATION,
 			MAX_FRAME_DURATION,
 		);
-		const tag = options.tag?.trim().slice(0, 40) || undefined;
+		const tagName = options.tag?.trim().slice(0, MAX_TAG_NAME) || undefined;
 		const width = this.doc.width;
 		const height = this.doc.height;
 
 		this.pushHistory("Generate color cycle");
+		this.doc.tags = shiftTagsForInsert(this.tags, insertAt, count);
+		if (tagName && this.tags.length < MAX_TAGS) {
+			const generatedTag = createAnimationTag(
+				{ name: tagName, from: insertAt, to: insertAt + count - 1 },
+				this.tags.length,
+			);
+			this.doc.tags = [...this.tags, generatedTag];
+		}
 
 		const inserted: Frame[] = [];
 		for (let step = 0; step < count; step++) {
 			const frame: Frame = {
 				id: uid("frame"),
 				duration,
-				...(tag ? { tag } : {}),
 			};
 			inserted.push(frame);
 			const target = insertAt + step;
@@ -2493,6 +2578,7 @@ export class EditorState {
 			}
 		}
 
+		this.activeTagId = null;
 		this.activeFrame = insertAt;
 		this.frameSelection = inserted.map((frame) => frame.id);
 		this.#frameAnchorId = inserted[0]!.id;
@@ -2521,13 +2607,14 @@ export class EditorState {
 			added++;
 		}
 
+		if (added === 0 && !lockAfter) return 0;
+		this.pushHistory("Add palette ramp");
 		if (added > 0) {
 			palette.originalColors = next;
 			palette.colors = [...next];
 			palette.sortMode = "original";
 		}
 		if (lockAfter) this.paletteLocked = true;
-		if (added > 0 || lockAfter) this.#persistPalettes();
 		return added;
 	}
 
@@ -2541,8 +2628,8 @@ export class EditorState {
 	selectPalette(id: string): void {
 		if (!this.palettes.some((palette) => palette.id === id)) return;
 		if (this.activePaletteId === id) return;
+		this.pushHistory("Select palette");
 		this.activePaletteId = id;
-		this.#persistPalettes();
 		// Indexed documents must always resolve against the active palette.
 		this.#enforceIndexedPalette();
 	}
@@ -2555,9 +2642,9 @@ export class EditorState {
 			originalColors: [],
 			sortMode: "original",
 		};
+		this.pushHistory("Create palette");
 		this.palettes.push(palette);
 		this.activePaletteId = palette.id;
-		this.#persistPalettes();
 		return palette.id;
 	}
 
@@ -2571,6 +2658,7 @@ export class EditorState {
 		}
 
 		const wasActive = this.activePaletteId === id;
+		this.pushHistory("Delete palette");
 		this.palettes.splice(index, 1);
 		if (this.palettes.length === 0) {
 			const fallback = createDefaultPalette();
@@ -2581,17 +2669,16 @@ export class EditorState {
 				Math.min(index, this.palettes.length - 1)
 			]!.id;
 		}
-		this.#persistPalettes();
 		if (wasActive) this.#enforceIndexedPalette();
 	}
 
 	renamePalette(id: string, name: string): void {
 		const palette = this.palettes.find((item) => item.id === id);
 		if (!palette || this.paletteLocked) return;
-		const trimmed = name.trim();
-		if (!trimmed) return;
-		palette.name = trimmed.slice(0, 40);
-		this.#persistPalettes();
+		const trimmed = name.trim().slice(0, 40);
+		if (!trimmed || trimmed === palette.name) return;
+		this.pushHistory("Rename palette");
+		palette.name = trimmed;
 	}
 
 	/**
@@ -2606,6 +2693,7 @@ export class EditorState {
 		const palette = this.activePalette;
 		if (palette.colors.length >= MAX_PALETTE_COLORS) return false;
 
+		this.pushHistory("Add palette color");
 		palette.colors.push(normalized);
 		if (palette.originalColors) {
 			palette.originalColors.push(normalized);
@@ -2618,7 +2706,6 @@ export class EditorState {
 				palette.sortMode,
 			);
 		}
-		this.#persistPalettes();
 		return true;
 	}
 
@@ -2648,14 +2735,16 @@ export class EditorState {
 			return false;
 		}
 
+		this.pushHistory("Reorder palette colors");
 		palette.colors = colors;
 		palette.originalColors = [...colors];
 		palette.sortMode = "original";
-		this.#persistPalettes();
 		return true;
 	}
 
 	#removePaletteColorAt(palette: Palette, index: number): void {
+		if (index < 0 || index >= palette.colors.length) return;
+		this.pushHistory("Remove palette color");
 		const [removed] = palette.colors.splice(index, 1);
 		if (removed === undefined) return;
 
@@ -2667,7 +2756,6 @@ export class EditorState {
 		if (palette.sortMode && palette.sortMode !== "original") {
 			palette.colors = sortPaletteColors(originalColors, palette.sortMode);
 		}
-		this.#persistPalettes();
 		// The removed color may still be painted on the canvas in indexed mode.
 		this.#enforceIndexedPalette();
 	}
@@ -2676,12 +2764,13 @@ export class EditorState {
 	sortPalette(id: string, mode: PaletteSortMode): void {
 		const palette = this.palettes.find((item) => item.id === id);
 		if (!palette || this.paletteLocked) return;
+		if ((palette.sortMode ?? "original") === mode) return;
 
 		const original = palette.originalColors ?? palette.colors;
+		this.pushHistory("Sort palette");
 		palette.originalColors = [...original];
 		palette.colors = sortPaletteColors(original, mode);
 		palette.sortMode = mode;
-		this.#persistPalettes();
 	}
 
 	/** Removes duplicate colors from a palette and its original order. */
@@ -2699,12 +2788,12 @@ export class EditorState {
 				(palette.originalColors?.length ?? palette.colors.length);
 		if (unchanged) return;
 
+		this.pushHistory("Remove duplicate palette colors");
 		palette.originalColors = originalColors;
 		palette.colors =
 			palette.sortMode && palette.sortMode !== "original"
 				? sortPaletteColors(originalColors, palette.sortMode)
 				: colors;
-		this.#persistPalettes();
 	}
 
 	/** Measures palette usage against every layer of the active document. */
@@ -2722,6 +2811,7 @@ export class EditorState {
 
 		const unused = unusedPaletteColors(this.doc, palette.colors);
 		if (unused.length === 0) return 0;
+		this.pushHistory("Remove unused palette colors");
 		const removed = new Set(unused);
 		const originalColors = (palette.originalColors ?? palette.colors).filter(
 			(color) => !removed.has(color),
@@ -2731,7 +2821,6 @@ export class EditorState {
 			palette.sortMode && palette.sortMode !== "original"
 				? sortPaletteColors(originalColors, palette.sortMode)
 				: palette.colors.filter((color) => !removed.has(color));
-		this.#persistPalettes();
 		return unused.length;
 	}
 
@@ -2763,9 +2852,9 @@ export class EditorState {
 			originalColors: [...unique],
 			sortMode: "original",
 		};
+		this.pushHistory("Import palette");
 		this.palettes.push(palette);
 		this.activePaletteId = palette.id;
-		this.#persistPalettes();
 		this.#enforceIndexedPalette();
 		return palette.id;
 	}
@@ -2799,8 +2888,8 @@ export class EditorState {
 	/**
 	 * Snaps existing artwork to the active palette when the document is indexed.
 	 * Used after palette edits that can orphan canvas colors (removing a swatch,
-	 * switching or importing a palette). Palette changes are workspace-level and
-	 * not undoable, so this pixel conversion is not a separate history entry.
+	 * switching or importing a palette). Palette changes record their own history
+	 * entry, so this pixel conversion is part of that same undo step.
 	 * Returns the number of changed pixels.
 	 */
 	#enforceIndexedPalette(): number {
@@ -3025,7 +3114,6 @@ export class EditorState {
 				name,
 				bytes: serializeProject(
 					doc,
-					this.activePalette.colors,
 					name,
 					activeFrame,
 					activeLayerId,
@@ -3399,6 +3487,12 @@ export class EditorState {
 		) {
 			this.activeSliceId = null;
 		}
+		if (
+			this.activeTagId &&
+			!this.doc.tags?.some((tag) => tag.id === this.activeTagId)
+		) {
+			this.activeTagId = null;
+		}
 		this.activeFrame = clamp(this.activeFrame, 0, this.doc.frames.length - 1);
 		this.#restoreFrameSelection(this.frameSelection, this.#frameAnchorId);
 		this.#resetTilesetWorkspace();
@@ -3513,6 +3607,7 @@ export class EditorState {
 			state.undoBytes = this.#undoBytes;
 			state.redoBytes = this.#redoBytes;
 			state.selection = this.selection;
+			state.activeTagId = this.activeTagId;
 			state.activeReferenceId = this.activeReferenceId;
 			state.activeSliceId = this.activeSliceId;
 			state.activeTilesetId = this.activeTilesetId;
@@ -3521,6 +3616,7 @@ export class EditorState {
 
 		snapshot.activeLayerId = this.activeLayerId;
 		snapshot.activeFrame = this.activeFrame;
+		snapshot.activeTagId = this.activeTagId;
 		snapshot.layerSelection = this.layerSelection;
 		snapshot.layerAnchorId = this.#layerAnchorId;
 		snapshot.frameSelection = this.frameSelection;
@@ -3541,6 +3637,11 @@ export class EditorState {
 		this.activeLayerId = snapshot.activeLayerId;
 		// A duplicate view can outlive frames that were deleted in another view.
 		this.activeFrame = clamp(snapshot.activeFrame, 0, this.doc.frames.length - 1);
+		this.activeTagId =
+			snapshot.activeTagId &&
+			this.doc.tags?.some((tag) => tag.id === snapshot.activeTagId)
+				? snapshot.activeTagId
+				: null;
 		this.activeReferenceId = snapshot.activeReferenceId;
 		this.activeSliceId =
 			this.tool === "slice" &&
@@ -3706,6 +3807,7 @@ export class EditorState {
 			doc: sourceState.doc,
 			activeLayerId: sourceState.activeLayerId,
 			activeFrame: sourceState.activeFrame,
+			activeTagId: sourceState.activeTagId,
 			activeReferenceId: sourceState.activeReferenceId,
 			activeSliceId: sourceState.activeSliceId,
 			layerSelection: [...sourceState.layerSelection],
@@ -3811,7 +3913,7 @@ export class EditorState {
 		const doc = createDoc(w, h, options.background ?? "transparent", colorMode);
 		// A white or black starter fill must also obey an indexed document.
 		if (colorMode === "indexed") {
-			snapDocToPalette(doc, this.activePalette.colors);
+			snapDocToPalette(doc, doc.palettes?.[0]?.colors ?? []);
 		}
 		const requestedName = options.name?.trim().slice(0, 60);
 		const name = requestedName || this.#nextUntitledName();
@@ -3822,6 +3924,7 @@ export class EditorState {
 			doc,
 			activeLayerId: doc.layers[0].id,
 			activeFrame: 0,
+			activeTagId: null,
 			activeReferenceId: null,
 			activeSliceId: null,
 			layerSelection: [doc.layers[0].id],
@@ -3861,6 +3964,7 @@ export class EditorState {
 			doc,
 			activeLayerId,
 			activeFrame,
+			activeTagId: null,
 			activeReferenceId: null,
 			activeSliceId: null,
 			layerSelection: [activeLayerId],
@@ -3904,11 +4008,15 @@ export class EditorState {
 		const pixels = new Uint32Array(width * height);
 		pixels.set(image.pixels.subarray(0, Math.min(image.pixels.length, pixels.length)));
 
+		const defaultPalette = createDefaultPalette();
 		const doc: PixelDoc = {
 			width,
 			height,
 			fps: 12,
 			frames: [{ id: uid("frame") }],
+			tags: [],
+			palettes: [defaultPalette],
+			activePaletteId: DEFAULT_PALETTE_ID,
 			layers: [
 				{
 					id: uid("layer"),
@@ -3931,6 +4039,7 @@ export class EditorState {
 			doc,
 			activeLayerId: doc.layers[0]!.id,
 			activeFrame: 0,
+			activeTagId: null,
 			activeReferenceId: null,
 			activeSliceId: null,
 			layerSelection: [doc.layers[0]!.id],
@@ -4036,6 +4145,7 @@ export class EditorState {
 				? { duration: sourceFrame.duration }
 				: {}),
 		};
+		this.doc.tags = shiftTagsForInsert(this.tags, index, 1);
 		this.doc.frames.splice(index, 0, frame);
 		for (const layer of this.doc.layers) {
 			if (isGroupLayer(layer)) continue;
@@ -4058,9 +4168,13 @@ export class EditorState {
 				),
 			),
 		);
+		const targetFrame = this.doc.frames[index];
+		if (targetFrame) {
+			this.activeTagId = null;
+			this.frameSelection = [targetFrame.id];
+			this.#frameAnchorId = targetFrame.id;
+		}
 		this.activeFrame = index;
-		this.frameSelection = [this.doc.frames[index]!.id];
-		this.#frameAnchorId = this.doc.frames[index]!.id;
 		this.#setActiveLayer(target.id);
 		this.activeReferenceId = null;
 		this.structureRevision++;
@@ -4523,7 +4637,6 @@ export class EditorState {
 	#serializeActiveProject(): Uint8Array<ArrayBuffer> {
 		return serializeProject(
 			this.doc,
-			this.activePalette.colors,
 			this.name,
 			this.activeFrame,
 			this.activeLayerId,
@@ -4551,7 +4664,6 @@ export class EditorState {
 			try {
 				saveProjectFile(
 					this.doc,
-					this.activePalette.colors,
 					this.name,
 					this.activeFrame,
 					this.activeLayerId,
@@ -6974,6 +7086,7 @@ export class EditorState {
 		if (this.floating) this.commitFloatingSelection();
 
 		if (options.extend) {
+			this.activeTagId = null;
 			const anchorIndex = this.#frameAnchorId
 				? this.doc.frames.findIndex(
 						(frame) => frame.id === this.#frameAnchorId,
@@ -6997,10 +7110,12 @@ export class EditorState {
 		if (
 			next === this.activeFrame &&
 			this.frameSelection.length === 1 &&
-			this.frameSelection[0] === nextId
+			this.frameSelection[0] === nextId &&
+			!this.activeTagId
 		) {
 			return;
 		}
+		this.activeTagId = null;
 		this.activeFrame = next;
 		this.frameSelection = [nextId];
 		this.#frameAnchorId = nextId;
@@ -7013,6 +7128,7 @@ export class EditorState {
 		const from = Math.min(a, b);
 		const to = Math.max(a, b);
 		if (this.floating) this.commitFloatingSelection();
+		this.activeTagId = null;
 		this.activeFrame = b;
 		this.frameSelection = this.doc.frames
 			.slice(from, to + 1)
@@ -7021,6 +7137,7 @@ export class EditorState {
 	}
 
 	selectAllFrames(): void {
+		this.activeTagId = null;
 		this.frameSelection = this.doc.frames.map((frame) => frame.id);
 		this.#frameAnchorId = this.doc.frames[0]?.id ?? null;
 	}
@@ -7071,6 +7188,8 @@ export class EditorState {
 	copyFrames(): boolean {
 		const indices = this.selectedFrameIndices;
 		if (indices.length === 0) return false;
+		const first = indices[0]!;
+		const last = indices[indices.length - 1]!;
 
 		this.#frameClipboard = {
 			frames: indices.map((index) => {
@@ -7087,12 +7206,12 @@ export class EditorState {
 					...(frame.duration !== undefined
 						? { duration: frame.duration }
 						: {}),
-					...(frame.tag ? { tag: frame.tag } : {}),
 					...(frame.userData ? { userData: frame.userData } : {}),
 					cels,
 					tilemaps,
 				};
 			}),
+			tags: cloneTagsForRange(this.tags, first, last, 0),
 		};
 		this.hasFrameClipboard = true;
 		return true;
@@ -7117,6 +7236,20 @@ export class EditorState {
 		const height = this.doc.height;
 
 		this.pushHistory("Paste frames");
+		this.doc.tags = shiftTagsForInsert(
+			this.tags,
+			insertAt,
+			clipboard.frames.length,
+		);
+		const pastedTags = cloneTagsForRange(
+			clipboard.tags,
+			0,
+			clipboard.frames.length - 1,
+			insertAt,
+		);
+		if (pastedTags.length > 0) {
+			this.doc.tags = [...this.tags, ...pastedTags].slice(0, MAX_TAGS);
+		}
 		const pasted: Frame[] = [];
 		for (const [offset, source] of clipboard.frames.entries()) {
 			const target = insertAt + offset;
@@ -7125,7 +7258,6 @@ export class EditorState {
 				...(source.duration !== undefined
 					? { duration: source.duration }
 					: {}),
-				...(source.tag ? { tag: source.tag } : {}),
 				...(source.userData ? { userData: source.userData } : {}),
 			};
 			pasted.push(frame);
@@ -7152,6 +7284,7 @@ export class EditorState {
 			}
 		}
 
+		this.activeTagId = null;
 		this.activeFrame = insertAt;
 		this.frameSelection = pasted.map((frame) => frame.id);
 		this.#frameAnchorId = pasted[0]!.id;
@@ -7182,6 +7315,20 @@ export class EditorState {
 		const dy = Number.isFinite(offsetY) ? Math.round(offsetY) : 0;
 
 		this.pushHistory("Duplicate frames");
+		const duplicatedTags = cloneTagsForRange(
+			this.tags,
+			indices[0]!,
+			indices[indices.length - 1]!,
+			insertAt,
+		);
+		this.doc.tags = shiftTagsForInsert(
+			this.tags,
+			insertAt,
+			indices.length,
+		);
+		if (duplicatedTags.length > 0) {
+			this.doc.tags = [...this.tags, ...duplicatedTags].slice(0, MAX_TAGS);
+		}
 		const duplicated: Frame[] = [];
 		for (const [offset, sourceIndex] of indices.entries()) {
 			const source = this.doc.frames[sourceIndex]!;
@@ -7191,7 +7338,6 @@ export class EditorState {
 				...(source.duration !== undefined
 					? { duration: source.duration }
 					: {}),
-				...(source.tag ? { tag: source.tag } : {}),
 				...(source.userData ? { userData: source.userData } : {}),
 			};
 			duplicated.push(frame);
@@ -7231,6 +7377,7 @@ export class EditorState {
 			}
 		}
 
+		this.activeTagId = null;
 		this.activeFrame = insertAt;
 		this.frameSelection = duplicated.map((frame) => frame.id);
 		this.#frameAnchorId = duplicated[0]!.id;
@@ -7249,7 +7396,9 @@ export class EditorState {
 		if (indices.length >= this.doc.frames.length) return;
 
 		const activeId = this.doc.frames[this.activeFrame]?.id;
+		const oldFrameCount = this.doc.frames.length;
 		this.pushHistory("Delete frames");
+		this.doc.tags = tagsAfterDelete(this.tags, indices, oldFrameCount);
 		const removedFrameIds = new Set<string>();
 		for (let position = indices.length - 1; position >= 0; position--) {
 			const index = indices[position]!;
@@ -7262,6 +7411,12 @@ export class EditorState {
 			}
 		}
 		this.#pruneCelMeta(undefined, removedFrameIds);
+		if (
+			this.activeTagId &&
+			!this.doc.tags?.some((tag) => tag.id === this.activeTagId)
+		) {
+			this.activeTagId = null;
+		}
 
 		const nextIndex = clamp(indices[0]!, 0, this.doc.frames.length - 1);
 		this.activeFrame =
@@ -7325,6 +7480,7 @@ export class EditorState {
 
 		const activeId = this.doc.frames[this.activeFrame]!.id;
 		this.pushHistory("Reorder frames");
+		this.doc.tags = tagsAfterReorder(this.tags, order);
 
 		const frames = this.doc.frames.slice();
 		this.doc.frames.splice(
@@ -7355,6 +7511,12 @@ export class EditorState {
 			0,
 			this.doc.frames.length - 1,
 		);
+		if (
+			this.activeTagId &&
+			!this.doc.tags?.some((tag) => tag.id === this.activeTagId)
+		) {
+			this.activeTagId = null;
+		}
 		this.structureRevision++;
 		this.revision++;
 	}
@@ -7379,22 +7541,140 @@ export class EditorState {
 		}
 	}
 
-	setFrameTag(tag: string): void {
-		const indices = this.selectedFrameIndices;
-		if (indices.length === 0) return;
-		const trimmed = tag.trim().slice(0, 40);
-		const value = trimmed || undefined;
+	/** Creates a tag over the selected frame range (or the active frame). */
+	addTag(
+		options: {
+			name?: string;
+			from?: number;
+			to?: number;
+			color?: string;
+			direction?: TagDirection;
+			repeat?: number;
+			userData?: string;
+		} = {},
+	): AnimationTag | null {
+		if (this.tags.length >= MAX_TAGS) return null;
+		const last = this.doc.frames.length - 1;
+		const selected = this.selectedFrameIndices;
+		const defaultStart = selected.length > 0 ? selected[0]! : this.activeFrame;
+		const defaultEnd =
+			selected.length > 0 ? selected[selected.length - 1]! : this.activeFrame;
+		const rawFrom = options.from ?? defaultStart;
+		const rawTo = options.to ?? defaultEnd;
+		const from = clamp(Math.min(rawFrom, rawTo), 0, last);
+		const to = clamp(Math.max(rawFrom, rawTo), 0, last);
+		const tag = createAnimationTag(
+			{
+				...options,
+				name: options.name?.trim().slice(0, MAX_TAG_NAME),
+				from,
+				to,
+				color: options.color ? (normalizeTagColor(options.color) ?? undefined) : undefined,
+				direction: normalizeTagDirection(options.direction),
+				repeat: normalizeTagRepeat(options.repeat),
+				userData: options.userData,
+			},
+			this.tags.length,
+		);
+		this.pushHistory("Add tag");
+		this.doc.tags = [...this.tags, tag];
+		return tag;
+	}
+
+	updateTag(
+		id: string,
+		patch: {
+			name?: string;
+			from?: number;
+			to?: number;
+			color?: string | null;
+			direction?: TagDirection | null;
+			repeat?: number | null;
+			userData?: string | null;
+		},
+	): boolean {
+		const index = this.tags.findIndex((tag) => tag.id === id);
+		const current = index >= 0 ? this.tags[index]! : null;
+		if (!current) return false;
+		const last = this.doc.frames.length - 1;
+		const name =
+			patch.name !== undefined
+				? patch.name.trim().slice(0, MAX_TAG_NAME)
+				: current.name;
+		if (!name) return false;
+		const rawFrom = patch.from !== undefined ? patch.from : current.from;
+		const rawTo = patch.to !== undefined ? patch.to : current.to;
+		if (!Number.isFinite(rawFrom) || !Number.isFinite(rawTo)) return false;
+		const from = clamp(Math.min(rawFrom, rawTo), 0, last);
+		const to = clamp(Math.max(rawFrom, rawTo), 0, last);
+		const color =
+			patch.color === undefined
+				? current.color
+				: patch.color === null
+					? undefined
+					: (normalizeTagColor(patch.color) ?? current.color);
+		const direction =
+			patch.direction === undefined
+				? current.direction
+				: (normalizeTagDirection(patch.direction) ?? undefined);
+		const repeat =
+			patch.repeat === undefined
+				? current.repeat
+				: (normalizeTagRepeat(patch.repeat) ?? undefined);
+		const userData =
+			patch.userData === undefined
+				? current.userData
+				: (normalizeUserData(patch.userData) ?? undefined);
+		const next: AnimationTag = {
+			id: current.id,
+			name,
+			from,
+			to,
+			...(color ? { color } : {}),
+			...(direction ? { direction } : {}),
+			...(repeat !== undefined ? { repeat } : {}),
+			...(userData ? { userData } : {}),
+		};
 		if (
-			indices.every(
-				(index) => (this.doc.frames[index]!.tag || undefined) === value,
-			)
+			current.name === next.name &&
+			current.from === next.from &&
+			current.to === next.to &&
+			current.color === next.color &&
+			current.direction === next.direction &&
+			current.repeat === next.repeat &&
+			current.userData === next.userData
 		) {
-			return;
+			return false;
 		}
-		this.pushHistory("Frame tag");
-		for (const index of indices) {
-			this.doc.frames[index]!.tag = value;
-		}
+		this.pushHistory("Edit tag");
+		const tags = [...this.tags];
+		tags[index] = next;
+		this.doc.tags = tags;
+		return true;
+	}
+
+	deleteTag(id: string): boolean {
+		if (!this.tags.some((tag) => tag.id === id)) return false;
+		this.pushHistory("Delete tag");
+		this.doc.tags = this.tags.filter((tag) => tag.id !== id);
+		if (this.activeTagId === id) this.activeTagId = null;
+		return true;
+	}
+
+	/** Selects a tag's frame range and makes it the playback/export range. */
+	selectTag(id: string): boolean {
+		const tag = this.tags.find((item) => item.id === id);
+		if (!tag) return false;
+		const last = this.doc.frames.length - 1;
+		const from = clamp(tag.from, 0, last);
+		const to = clamp(tag.to, 0, last);
+		this.selectFrameRange(from, to);
+		this.activeTagId = id;
+		return true;
+	}
+
+	tagsAtFrame(frameIndex: number): AnimationTag[] {
+		return tagsCoveringFrame(this.tags, frameIndex);
 	}
 
 	setAnimationMode(mode: AnimationMode): void {
@@ -7417,6 +7697,8 @@ export class EditorState {
 	 * setting. Called when playback starts and whenever those inputs change.
 	 */
 	preparePlayback(): void {
+		const tag = this.activeTag;
+		this.#playbackLoop = tag?.repeat ? false : this.animationLoop;
 		this.#playbackSequence = this.animationSequence;
 		this.#playbackCursor = this.#playbackSequence.indexOf(this.activeFrame);
 	}
@@ -7443,7 +7725,7 @@ export class EditorState {
 			this.#playbackCursor = next;
 			return sequence[next]!;
 		}
-		if (!this.animationLoop) return null;
+		if (!this.#playbackLoop) return null;
 		this.#playbackCursor = 0;
 		return sequence[0]!;
 	}
@@ -7492,6 +7774,7 @@ export class EditorState {
 				layer.tilemaps.splice(index, 0, grid);
 			}
 		}
+		this.activeTagId = null;
 		this.activeFrame = index;
 		this.frameSelection = [frame.id];
 		this.#frameAnchorId = frame.id;
@@ -7532,6 +7815,7 @@ export class EditorState {
 		this.playing = false;
 		this.#playbackSequence = [];
 		this.#playbackCursor = -1;
+		this.#playbackLoop = true;
 	}
 
 	togglePlayback(): void {

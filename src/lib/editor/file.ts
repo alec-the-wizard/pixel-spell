@@ -1,6 +1,5 @@
 import { MAX_CANVAS_SIZE } from "./canvas.js";
 import { normalizeBlendMode } from "./blend.js";
-import { normalizeHex } from "./color.js";
 import {
 	MAX_FRAME_DURATION,
 	MIN_FRAME_DURATION,
@@ -11,7 +10,9 @@ import {
 } from "./doc.js";
 import { normalizeLayerColor } from "./layer-color.js";
 import { normalizeGroupEffects } from "./group-effects.js";
+import { createDefaultPalette, normalizePaletteState } from "./palette.js";
 import { normalizeGuides } from "./rulers.js";
+import { normalizeTags } from "./tags.js";
 import {
 	MAX_PROJECT_SLICES,
 	cloneSlice,
@@ -30,9 +31,11 @@ import {
 	createTilemapCel,
 } from "./tilemap.js";
 import type {
+	AnimationTag,
 	Frame,
 	GroupEffect,
 	Layer,
+	Palette,
 	PixelDoc,
 	ReferenceImage,
 	Slice,
@@ -45,7 +48,6 @@ import type {
 
 export interface LoadedProject {
 	doc: PixelDoc;
-	palette?: string[];
 	activeFrame: number;
 	activeLayerId: string;
 	name: string;
@@ -53,7 +55,7 @@ export interface LoadedProject {
 
 const MAGIC = [0x50, 0x58, 0x53, 0x50]; // "PXSP"
 /** Only the current format is accepted; this app has no released legacy files. */
-const FORMAT_VERSION = 9;
+const FORMAT_VERSION = 10;
 const METHOD_RAW = 0;
 const METHOD_RLE = 1;
 const HEADER_SIZE = 4 + 1 + 1 + 2 + 2 + 1 + 2 + 2 + 4;
@@ -66,10 +68,13 @@ const MAX_PROJECT_FILE_BYTES = 512 * 1024 * 1024;
 interface ProjectMeta {
 	name: string;
 	userData?: string;
-	palette: string[];
+	palettes?: Palette[];
+	activePaletteId?: string;
+	paletteLocked?: boolean;
 	activeFrame: number;
 	activeLayerId: string;
-	frames?: { duration?: number; tag?: string; userData?: string }[];
+	frames?: { duration?: number; userData?: string }[];
+	tags?: AnimationTag[];
 	animationMode?: "forward" | "backward" | "ping-pong";
 	animationLoop?: boolean;
 	/** Color workflow; missing means RGBA. */
@@ -284,7 +289,6 @@ export function fileBase(name: string): string {
 /** Serializes a project to the compact binary container. */
 export function serializeProject(
 	doc: PixelDoc,
-	palette: string[],
 	name: string,
 	activeFrame: number,
 	activeLayerId: string,
@@ -305,17 +309,23 @@ export function serializeProject(
 		throw new Error(`Projects are limited to ${MAX_REFERENCE_COUNT} reference board images.`);
 	}
 
+	const palettes = doc.palettes?.length ? doc.palettes : [createDefaultPalette()];
+	const activePaletteId = palettes.some((palette) => palette.id === doc.activePaletteId)
+		? doc.activePaletteId!
+		: palettes[0]!.id;
 	const meta: ProjectMeta = {
 		name,
 		...(doc.userData ? { userData: doc.userData } : {}),
-		palette,
+		palettes,
+		activePaletteId,
+		...(doc.paletteLocked ? { paletteLocked: true } : {}),
 		activeFrame,
 		activeLayerId,
 		frames: doc.frames.map((frame) => ({
 			...(frame.duration !== undefined ? { duration: frame.duration } : {}),
-			...(frame.tag ? { tag: frame.tag } : {}),
 			...(frame.userData ? { userData: frame.userData } : {}),
 		})),
+		...(doc.tags?.length ? { tags: doc.tags } : {}),
 		animationMode: normalizeAnimationMode(doc.animationMode),
 		animationLoop: doc.animationLoop !== false,
 		...(doc.colorMode === "indexed" ? { colorMode: "indexed" as const } : {}),
@@ -585,37 +595,15 @@ export function serializeProject(
 
 export function saveProjectFile(
 	doc: PixelDoc,
-	palette: string[],
 	name: string,
 	activeFrame: number,
 	activeLayerId: string,
 ): void {
-	const bytes = serializeProject(
-		doc,
-		palette,
-		name,
-		activeFrame,
-		activeLayerId,
-	);
+	const bytes = serializeProject(doc, name, activeFrame, activeLayerId);
 	const blob = new Blob([bytes], { type: "application/octet-stream" });
 	const url = URL.createObjectURL(blob);
 	download(`${fileBase(name)}.pixelspell`, url);
 	setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
-
-function normalizePalette(value: unknown): string[] | undefined {
-	if (!Array.isArray(value)) return undefined;
-	const palette: string[] = [];
-	let scanned = 0;
-	for (const entry of value) {
-		if (++scanned > 10_000) break;
-		if (typeof entry !== "string") continue;
-		const color = normalizeHex(entry);
-		if (!color || palette.includes(color)) continue;
-		palette.push(color);
-		if (palette.length >= 256) break;
-	}
-	return palette.length > 0 ? palette : undefined;
 }
 
 function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
@@ -1019,15 +1007,17 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 					MAX_FRAME_DURATION,
 				);
 			}
-			if (typeof raw.tag === "string") {
-				const tag = raw.tag.trim().slice(0, 40);
-				if (tag) frame.tag = tag;
-			}
 			const userData = normalizeUserData(raw.userData);
 			if (userData) frame.userData = userData;
 		}
 		return frame;
 	});
+	const tags = normalizeTags(meta.tags, frameCount);
+	const paletteState = normalizePaletteState(
+		meta.palettes,
+		meta.activePaletteId,
+		meta.paletteLocked,
+	);
 
 	const animationMode = normalizeAnimationMode(meta.animationMode);
 	const animationLoop =
@@ -1124,6 +1114,10 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 			height,
 			fps,
 			frames,
+			...(tags.length ? { tags } : {}),
+			palettes: paletteState.palettes,
+			activePaletteId: paletteState.activeId,
+			...(paletteState.locked ? { paletteLocked: true } : {}),
 			layers,
 			references,
 			animationMode,
@@ -1135,7 +1129,6 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 			...(slices.length ? { slices } : {}),
 			...(projectUserData ? { userData: projectUserData } : {}),
 		},
-		palette: normalizePalette(meta.palette),
 		activeFrame,
 		activeLayerId,
 		name: typeof meta.name === "string" ? meta.name : "Untitled",

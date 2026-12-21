@@ -5,6 +5,7 @@ import { fileBase } from "./file.js";
 import { encodeGrayscalePng } from "./grayscale-png.js";
 import { encodeIndexedPng } from "./indexed-png.js";
 import { drawPixels } from "./render.js";
+import { tagsCoveringFrame } from "./tags.js";
 import type { Layer, PixelDoc, Slice } from "./types.js";
 
 export type ExportTabId = "image" | "spritesheet" | "video" | "icon";
@@ -125,6 +126,9 @@ export interface SheetTagRange {
 	from: number;
 	/** Inclusive last frame index. */
 	to: number;
+	color?: string;
+	direction?: string;
+	repeat?: number;
 }
 
 export interface SheetAnimation {
@@ -420,9 +424,22 @@ export function cropExportDocToRect(doc: PixelDoc, rect: PixelBounds): PixelDoc 
 		frames: doc.frames.map((frame) => ({
 			id: frame.id,
 			...(frame.duration !== undefined ? { duration: frame.duration } : {}),
-			...(frame.tag ? { tag: frame.tag } : {}),
 			...(frame.userData ? { userData: frame.userData } : {}),
 		})),
+		...(doc.tags?.length ? { tags: doc.tags.map((tag) => ({ ...tag })) } : {}),
+		...(doc.palettes?.length
+			? {
+					palettes: doc.palettes.map((palette) => ({
+						...palette,
+						colors: [...palette.colors],
+						...(palette.originalColors
+							? { originalColors: [...palette.originalColors] }
+							: {}),
+					})),
+				}
+			: {}),
+		...(doc.activePaletteId ? { activePaletteId: doc.activePaletteId } : {}),
+		...(doc.paletteLocked ? { paletteLocked: true } : {}),
 		layers: [layer],
 		references: [],
 		...(doc.animationMode !== undefined
@@ -820,20 +837,26 @@ export function frameTrimBounds(
 	};
 }
 
-/** Contiguous runs of equally tagged frames, in timeline order. */
+/** Explicit animation tag ranges, in timeline order. */
 export function sheetTagRanges(doc: PixelDoc): SheetTagRange[] {
+	const last = Math.max(0, doc.frames.length - 1);
 	const ranges: SheetTagRange[] = [];
-	for (let index = 0; index < doc.frames.length; index++) {
-		const name = doc.frames[index]?.tag?.trim();
+	for (const tag of doc.tags ?? []) {
+		const name = tag.name.trim();
 		if (!name) continue;
-		const previous = ranges[ranges.length - 1];
-		if (previous && previous.name === name && previous.to === index - 1) {
-			previous.to = index;
-			continue;
-		}
-		ranges.push({ name, from: index, to: index });
+		const from = clamp(tag.from, 0, last);
+		const to = clamp(tag.to, 0, last);
+		if (from > to) continue;
+		ranges.push({
+			name,
+			from,
+			to,
+			...(tag.color ? { color: tag.color } : {}),
+			...(tag.direction ? { direction: tag.direction } : {}),
+			...(tag.repeat ? { repeat: tag.repeat } : {}),
+		});
 	}
-	return ranges;
+	return ranges.sort((a, b) => a.from - b.from || a.to - b.to);
 }
 
 /**
@@ -860,7 +883,7 @@ export function sheetAnimations(doc: PixelDoc): SheetAnimation[] {
 			byName.set(range.name, frames);
 		}
 		for (let index = range.from; index <= range.to; index++) {
-			frames.push(index);
+			if (!frames.includes(index)) frames.push(index);
 		}
 	}
 	return [...byName].map(([name, frames]) => ({ name, frames }));
@@ -889,7 +912,7 @@ export function sheetFrameInfos(
 		const trim = frameTrimBounds(doc, index);
 		const column = index % geometry.columns;
 		const row = Math.floor(index / geometry.columns);
-		const tag = frame.tag?.trim();
+		const tag = tagsCoveringFrame(doc.tags, index)[0]?.name?.trim();
 		return {
 			index,
 			rect: {
@@ -945,6 +968,19 @@ function sheetColorFormat(
 	return format === "jpeg" ? "RGB8888" : "RGBA8888";
 }
 
+function sheetTagDirection(direction: string | undefined): string {
+	switch (direction) {
+		case "reverse":
+			return "reverse";
+		case "ping-pong":
+			return "pingpong";
+		case "ping-pong-reverse":
+			return "pingpong_reverse";
+		default:
+			return "forward";
+	}
+}
+
 function sheetFrameTags(doc: PixelDoc): {
 	name: string;
 	from: number;
@@ -955,7 +991,7 @@ function sheetFrameTags(doc: PixelDoc): {
 		name: range.name,
 		from: range.from,
 		to: range.to,
-		direction: "forward",
+		direction: sheetTagDirection(range.direction),
 	}));
 }
 

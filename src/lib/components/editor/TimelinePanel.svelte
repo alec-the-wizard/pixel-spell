@@ -21,6 +21,7 @@
 	import Link2Off from "@lucide/svelte/icons/link-2-off";
 	import Pause from "@lucide/svelte/icons/pause";
 	import Play from "@lucide/svelte/icons/play";
+	import Plus from "@lucide/svelte/icons/plus";
 	import Repeat from "@lucide/svelte/icons/repeat";
 	import RepeatOff from "@lucide/svelte/icons/repeat-off";
 	import Rows2PlusBottom from "@lucide/svelte/icons/rows-2-plus-bottom";
@@ -38,19 +39,24 @@
 	import { editor } from "$lib/editor/editor.svelte.js";
 	import { normalizeAnimationMode } from "$lib/editor/doc.js";
 	import { preferences } from "$lib/editor/preferences.svelte.js";
-	import type { Layer } from "$lib/editor/types.js";
+	import { tagColor } from "$lib/editor/tags.js";
+	import type { AnimationTag, Layer } from "$lib/editor/types.js";
 	import { cn } from "$lib/utils.js";
 	import DuplicateFramesDialog from "./DuplicateFramesDialog.svelte";
 	import FramePropertiesDialog from "./FramePropertiesDialog.svelte";
 	import GroupEffectDialog from "./GroupEffectDialog.svelte";
 	import LayerPropertiesDialog from "./LayerPropertiesDialog.svelte";
 	import CelPropertiesDialog from "./CelPropertiesDialog.svelte";
+	import TagPropertiesDialog from "./TagPropertiesDialog.svelte";
 	import TimelineLayerRow, { LAYER_INDENT } from "./TimelineLayerRow.svelte";
 
 	let framePropertiesOpen = $state(false);
 	let layerPropertiesOpen = $state(false);
 	let duplicateFramesOpen = $state(false);
 	let celPropertiesOpen = $state(false);
+	let tagPropertiesOpen = $state(false);
+	let tagDialogTagId = $state<string | null>(null);
+	let tagDialogCreateNew = $state(false);
 	let celPropertiesTarget = $state<{ layerId: string; frameIndex: number } | null>(
 		null,
 	);
@@ -122,21 +128,36 @@
 			?.label ?? "Forward",
 	);
 
-	let tagGroups = $derived.by(() => {
-		const frames = editor.doc.frames;
-		const groups: { start: number; end: number; tag: string }[] = [];
-		let start = 0;
-		while (start < frames.length) {
-			const tag = frames[start]!.tag ?? "";
-			let end = start;
-			while (end + 1 < frames.length && (frames[end + 1]!.tag ?? "") === tag) {
-				end++;
+	interface TagLaneSegment {
+		start: number;
+		end: number;
+		tag: AnimationTag | null;
+	}
+	let tagLanes = $derived.by(() => {
+		const tags = [...editor.tags].sort(
+			(a, b) => a.from - b.from || a.to - b.to || a.name.localeCompare(b.name),
+		);
+		const lanes: TagLaneSegment[][] = [];
+		for (const tag of tags) {
+			let laneIndex = 0;
+			while (true) {
+				const lane = lanes[laneIndex];
+				if (!lane) {
+					lanes.push([{ start: tag.from, end: tag.to, tag }]);
+					break;
+				}
+				const last = lane[lane.length - 1]!;
+				if (last.end < tag.from) {
+					lane.push({ start: tag.from, end: tag.to, tag });
+					break;
+				}
+				laneIndex++;
 			}
-			groups.push({ start, end, tag });
-			start = end + 1;
 		}
-		return groups;
+		if (lanes.length === 0) lanes.push([]);
+		return lanes;
 	});
+	let tagRowHeight = $derived(tagLanes.length * 24);
 
 	// Timeline virtualization: only the layer rows and frame columns that are
 	// actually visible (plus a little overscan) are rendered. The sticky header
@@ -236,30 +257,55 @@
 		Math.max(0, displayLayers.length - 1 - lastLayer),
 	);
 
-	let windowedTagGroups = $derived.by(() => {
+	let windowedTagLanes = $derived.by(() => {
 		const first = firstFrame;
 		const last = lastFrame;
-		const groups: {
-			start: number;
-			end: number;
-			colSpan: number;
-			tag: string;
-			labeled: boolean;
-		}[] = [];
-		if (last < first) return groups;
-		for (const group of tagGroups) {
-			if (group.end < first || group.start > last) continue;
-			const visibleStart = Math.max(group.start, first);
-			const visibleEnd = Math.min(group.end, last);
-			groups.push({
-				start: group.start,
-				end: group.end,
-				colSpan: visibleEnd - visibleStart + 1,
-				tag: group.tag,
-				labeled: group.start >= first,
-			});
-		}
-		return groups;
+		if (last < first) return [];
+		return tagLanes.map((lane) => {
+			const segments: {
+				start: number;
+				end: number;
+				colSpan: number;
+				tag: AnimationTag | null;
+				labeled: boolean;
+			}[] = [];
+			let cursor = first;
+			while (cursor <= last) {
+				const tag =
+					lane.find((entry) => cursor >= entry.start && cursor <= entry.end)
+						?.tag ?? null;
+				if (!tag) {
+					let end = cursor;
+					while (
+						end + 1 <= last &&
+						!lane.some(
+							(entry) => end + 1 >= entry.start && end + 1 <= entry.end,
+						)
+					) {
+						end++;
+					}
+					segments.push({
+						start: cursor,
+						end,
+						colSpan: end - cursor + 1,
+						tag: null,
+						labeled: false,
+					});
+					cursor = end + 1;
+					continue;
+				}
+				const end = Math.min(last, tag.to);
+				segments.push({
+					start: cursor,
+					end,
+					colSpan: end - cursor + 1,
+					tag,
+					labeled: tag.from >= first && cursor === tag.from,
+				});
+				cursor = end + 1;
+			}
+			return segments;
+		});
 	});
 
 	function updateScroll(): void {
@@ -310,6 +356,13 @@
 		editor.doc.animationMode;
 		editor.doc.animationLoop;
 		editor.frameSelection;
+		editor.activeTagId;
+		editor.tags
+			.map(
+				(tag) =>
+					`${tag.id}:${tag.from}:${tag.to}:${tag.direction ?? ""}:${tag.repeat ?? ""}`,
+			)
+			.join("|");
 		editor.doc.frames.map((frame) => frame.duration ?? 0).join(",");
 
 		untrack(() => editor.preparePlayback());
@@ -393,13 +446,24 @@
 		openFrameContextMenu(event, index);
 	}
 
-	function handleTagContextMenu(
-		event: MouseEvent,
-		start: number,
-		end: number,
-	): void {
-		editor.selectFrameRange(start, end);
-		openFrameContextMenu(event, start);
+	function handleTagContextMenu(event: MouseEvent, tagId: string): void {
+		const tag = editor.tags.find((item) => item.id === tagId);
+		if (!tag) return;
+		editor.selectTag(tagId);
+		openFrameContextMenu(event, tag.from);
+	}
+
+	function openTagProperties(tagId: string | null = null, createNew = false): void {
+		tagDialogTagId = tagId;
+		tagDialogCreateNew = createNew;
+		tagPropertiesOpen = true;
+	}
+
+	function frameTagLabel(index: number): string {
+		return editor
+			.tagsAtFrame(index)
+			.map((tag) => tag.name)
+			.join(", ");
 	}
 
 	function handleCelPointerDown(
@@ -571,20 +635,19 @@
 		dropIndicator = null;
 	}
 
-	function tagHue(tag: string): number {
-		let hash = 0;
-		for (let index = 0; index < tag.length; index++) {
-			hash = (hash * 31 + tag.charCodeAt(index)) % 360;
-		}
-		return hash;
+	function tagBackground(tag: AnimationTag): string {
+		return `color-mix(in oklab, ${tagColor(tag)} 16%, var(--background))`;
 	}
 
-	function tagBackground(tag: string): string {
-		return `color-mix(in oklab, hsl(${tagHue(tag)} 70% 55%) 16%, var(--background))`;
+	function tagDot(tag: AnimationTag): string {
+		return tagColor(tag);
 	}
 
-	function tagDot(tag: string): string {
-		return `hsl(${tagHue(tag)} 65% 55%)`;
+	function tagSummary(tag: AnimationTag): string {
+		const parts = [`${tag.name} · frames ${tag.from + 1}–${tag.to + 1}`];
+		if (tag.direction) parts.push(tag.direction);
+		if (tag.repeat) parts.push(`${tag.repeat}×`);
+		return parts.join(" · ");
 	}
 
 	function onionPresetId(): string {
@@ -796,6 +859,19 @@
 			variant="ghost"
 			size="icon-xs"
 			class="text-muted-foreground"
+			onclick={() => {
+				const current = editor.tagsAtFrame(editor.activeFrame)[0] ?? null;
+				openTagProperties(current?.id ?? null);
+			}}
+			title="Edit animation tags"
+			aria-label="Edit animation tags"
+		>
+			<Tag class="size-3.5" />
+		</Button>
+		<Button
+			variant="ghost"
+			size="icon-xs"
+			class="text-muted-foreground"
 			onclick={() => (framePropertiesOpen = true)}
 			title="Frame properties"
 			aria-label="Frame properties"
@@ -998,78 +1074,100 @@
 		>
 			<caption class="sr-only">Timeline: layers as rows, animation frames as columns</caption>
 			<thead>
-				<tr>
-					<th
-						scope="col"
-						class="sticky left-0 top-0 z-40 h-6 w-[var(--layer-col-width)] min-w-[var(--layer-col-width)] max-w-[var(--layer-col-width)] border-b border-r bg-background px-3 text-left align-middle"
-					>
-						<span class="flex items-center gap-1 text-[0.5625rem] font-semibold uppercase tracking-wider text-muted-foreground">
-							<Tag class="size-2.5" />
-							Tags
-						</span>
-					</th>
-
-					{#if leadingFrameCols > 0}
+				{#each windowedTagLanes as segments, laneIndex}
+					<tr>
 						<th
-							colspan={leadingFrameCols}
-							class="sticky top-0 z-20 h-6 border-b border-r bg-background"
-						></th>
-					{/if}
-
-					{#each windowedTagGroups as group (group.start)}
-						<th
-							colspan={group.colSpan}
-							scope="colgroup"
-							class={cn(
-								"sticky top-0 z-20 h-6 border-b border-r p-0 text-left align-middle",
-								group.tag && "border-border/60",
-							)}
-							style:background={group.tag
-								? tagBackground(group.tag)
-								: "var(--background)"}
+							scope="col"
+							class="sticky left-0 z-40 h-6 w-[var(--layer-col-width)] min-w-[var(--layer-col-width)] max-w-[var(--layer-col-width)] border-b border-r bg-background px-3 text-left align-middle"
+							style:top={`${laneIndex * 24}px`}
 						>
-							{#if group.tag && group.labeled}
-								<button
-									type="button"
-									class="flex h-6 w-full min-w-0 items-center gap-1 px-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-									onclick={() => editor.selectFrameRange(group.start, group.end)}
-									oncontextmenu={(event) =>
-										handleTagContextMenu(event, group.start, group.end)}
-									ondblclick={() => {
-										editor.selectFrameRange(group.start, group.end);
-										framePropertiesOpen = true;
-									}}
-									title={`${group.tag} · frames ${group.start + 1}–${group.end + 1}. Click to select, double-click to edit.`}
-								>
-									<span
-										class="size-1.5 shrink-0 rounded-full"
-										style:background={tagDot(group.tag)}
-									></span>
-									<span class="truncate text-[0.5625rem] font-medium text-foreground/80">
-										{group.tag}
+							{#if laneIndex === 0}
+								<span class="flex items-center justify-between gap-1">
+									<span class="flex items-center gap-1 text-[0.5625rem] font-semibold uppercase tracking-wider text-muted-foreground">
+										<Tag class="size-2.5" />
+										Tags
 									</span>
-								</button>
+									<Button
+										variant="ghost"
+										size="icon-xs"
+										class="size-5 text-muted-foreground"
+										onclick={() => openTagProperties(null, true)}
+										title="Add animation tag"
+										aria-label="Add animation tag"
+									>
+										<Plus class="size-3" />
+									</Button>
+								</span>
 							{/if}
 						</th>
-					{/each}
 
-					{#if trailingFrameCols > 0}
+						{#if leadingFrameCols > 0}
+							<th
+								colspan={leadingFrameCols}
+								class="sticky z-20 h-6 border-b border-r bg-background"
+								style:top={`${laneIndex * 24}px`}
+							></th>
+						{/if}
+
+						{#each segments as segment (segment.start)}
+							<th
+								colspan={segment.colSpan}
+								scope="colgroup"
+								class={cn(
+									"sticky z-20 h-6 border-b border-r p-0 text-left align-middle",
+									segment.tag && "border-border/60",
+								)}
+								style:top={`${laneIndex * 24}px`}
+								style:background={segment.tag
+									? tagBackground(segment.tag)
+									: "var(--background)"}
+							>
+								{#if segment.tag && segment.labeled}
+									<button
+										type="button"
+										class="flex h-6 w-full min-w-0 items-center gap-1 px-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+										onclick={() => editor.selectTag(segment.tag!.id)}
+										oncontextmenu={(event) =>
+											handleTagContextMenu(event, segment.tag!.id)}
+										ondblclick={() => {
+											editor.selectTag(segment.tag!.id);
+											openTagProperties(segment.tag!.id);
+										}}
+										title={`${tagSummary(segment.tag)}. Click to select, double-click to edit.`}
+									>
+										<span
+											class="size-1.5 shrink-0 rounded-full"
+											style:background={tagDot(segment.tag)}
+										></span>
+										<span class="truncate text-[0.5625rem] font-medium text-foreground/80">
+											{segment.tag.name}
+										</span>
+									</button>
+								{/if}
+							</th>
+						{/each}
+
+						{#if trailingFrameCols > 0}
+							<th
+								colspan={trailingFrameCols}
+								class="sticky z-20 h-6 border-b bg-background"
+								style:top={`${laneIndex * 24}px`}
+							></th>
+						{/if}
+
 						<th
-							colspan={trailingFrameCols}
-							class="sticky top-0 z-20 h-6 border-b bg-background"
+							colspan="2"
+							class="sticky z-20 h-6 border-b bg-background"
+							style:top={`${laneIndex * 24}px`}
 						></th>
-					{/if}
-
-					<th
-						colspan="2"
-						class="sticky top-0 z-20 h-6 border-b bg-background"
-					></th>
-				</tr>
+					</tr>
+				{/each}
 
 				<tr>
 					<th
 						scope="col"
-						class="sticky left-0 top-6 z-30 h-8 w-[var(--layer-col-width)] min-w-[var(--layer-col-width)] max-w-[var(--layer-col-width)] border-b border-r bg-background p-0 text-left align-middle"
+						class="sticky left-0 z-30 h-8 w-[var(--layer-col-width)] min-w-[var(--layer-col-width)] max-w-[var(--layer-col-width)] border-b border-r bg-background p-0 text-left align-middle"
+						style:top={`${tagRowHeight}px`}
 					>
 						<div class="flex items-center gap-1 pl-1">
 							<Button
@@ -1152,16 +1250,19 @@
 					{#if leadingFrameCols > 0}
 						<th
 							colspan={leadingFrameCols}
-							class="sticky top-6 z-20 h-8 border-b border-r bg-background"
+							class="sticky z-20 h-8 border-b border-r bg-background"
+							style:top={`${tagRowHeight}px`}
 						></th>
 					{/if}
 
 					{#each visibleFrames as frame, offset (frame.id)}
 						{@const index = firstFrame + offset}
 						{@const selected = editor.isFrameSelected(index)}
+						{@const frameTags = frameTagLabel(index)}
 						<th
 							scope="col"
-							class="sticky top-6 z-20 h-8 w-14 min-w-14 border-b border-r bg-background p-0 align-middle"
+							class="sticky z-20 h-8 w-14 min-w-14 border-b border-r bg-background p-0 align-middle"
+							style:top={`${tagRowHeight}px`}
 						>
 							<button
 								type="button"
@@ -1179,9 +1280,9 @@
 								ondragover={(event) => updateFrameDrag(event, index)}
 								ondrop={(event) => finishFrameDrag(event, index)}
 								ondragend={endFrameDrag}
-								aria-label={`Select frame ${index + 1}${frame.tag ? `, ${frame.tag}` : ""}`}
+								aria-label={`Select frame ${index + 1}${frameTags ? `, ${frameTags}` : ""}`}
 								aria-pressed={index === editor.activeFrame}
-								title={`Frame ${index + 1} · ${Math.round(editor.frameDurationAt(index))} ms (${frame.duration !== undefined ? "frame properties" : "project FPS"})${frame.tag ? ` · ${frame.tag}` : ""}. Double-click for properties.`}
+								title={`Frame ${index + 1} · ${Math.round(editor.frameDurationAt(index))} ms (${frame.duration !== undefined ? "frame properties" : "project FPS"})${frameTags ? ` · ${frameTags}` : ""}. Double-click for properties.`}
 							>
 								<span class="flex items-center gap-1">
 									{index + 1}
@@ -1215,13 +1316,15 @@
 					{#if trailingFrameCols > 0}
 						<th
 							colspan={trailingFrameCols}
-							class="sticky top-6 z-20 h-8 border-b bg-background"
+							class="sticky z-20 h-8 border-b bg-background"
+							style:top={`${tagRowHeight}px`}
 						></th>
 					{/if}
 
 					<th
 						scope="col"
-						class="sticky top-6 z-20 h-8 w-10 min-w-10 border-b bg-background p-0 align-middle"
+						class="sticky z-20 h-8 w-10 min-w-10 border-b bg-background p-0 align-middle"
+						style:top={`${tagRowHeight}px`}
 					>
 						<Button
 							variant="ghost"
@@ -1234,7 +1337,11 @@
 							<Columns2PlusRight class="size-3.5" />
 						</Button>
 					</th>
-					<th scope="col" class="sticky top-6 z-20 h-8 border-b bg-background"></th>
+					<th
+						scope="col"
+						class="sticky z-20 h-8 border-b bg-background"
+						style:top={`${tagRowHeight}px`}
+					></th>
 				</tr>
 			</thead>
 			<tbody>
@@ -1520,6 +1627,11 @@
 {/if}
 
 <FramePropertiesDialog bind:open={framePropertiesOpen} />
+<TagPropertiesDialog
+	bind:open={tagPropertiesOpen}
+	bind:selectedTagId={tagDialogTagId}
+	createNew={tagDialogCreateNew}
+/>
 <LayerPropertiesDialog bind:open={layerPropertiesOpen} />
 <DuplicateFramesDialog bind:open={duplicateFramesOpen} />
 <CelPropertiesDialog bind:open={celPropertiesOpen} target={celPropertiesTarget} />

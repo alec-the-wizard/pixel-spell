@@ -144,6 +144,12 @@ import {
 } from "../src/lib/editor/palette-analysis.js";
 import { generatePaletteRamp } from "../src/lib/editor/palette-ramp.js";
 import {
+	shiftTagsForInsert,
+	tagPlaybackSequence,
+	tagsAfterDelete,
+	tagsAfterReorder,
+} from "../src/lib/editor/tags.js";
+import {
 	lassoSelectionMask,
 	magicWandMask,
 	selectionBounds,
@@ -452,7 +458,7 @@ const palette = [
 
 let serialized = new Uint8Array();
 measure("serializeProject 256x256x4x12", 6, 1, () => {
-	serialized = serializeProject(projectDoc, palette, "Benchmark", 3, "layer-0");
+	serialized = serializeProject(projectDoc, "Benchmark", 3, "layer-0");
 });
 results["serializeProject bytes"] = {
 	median: serialized.byteLength,
@@ -466,7 +472,7 @@ measure("parseProject 256x256x4x12", 6, 1, () => {
 });
 
 function assertProjectRoundtrip(doc: PixelDoc, label: string): void {
-	const bytes = serializeProject(doc, palette, label, 0, doc.layers[0]!.id);
+	const bytes = serializeProject(doc, label, 0, doc.layers[0]!.id);
 	const parsed = parseProject(bytes);
 	if (!parsed) throw new Error(`${label}: parse failed`);
 	if (parsed.doc.width !== doc.width || parsed.doc.height !== doc.height) {
@@ -502,9 +508,35 @@ function assertProjectRoundtrip(doc: PixelDoc, label: string): void {
 		if ((original.duration ?? null) !== (restored.duration ?? null)) {
 			throw new Error(`${label}: frame duration changed`);
 		}
-		if ((original.tag ?? "") !== (restored.tag ?? "")) {
-			throw new Error(`${label}: frame tag changed`);
+	}
+	const originalTags = doc.tags ?? [];
+	const restoredTags = parsed.doc.tags ?? [];
+	if (originalTags.length !== restoredTags.length) {
+		throw new Error(`${label}: tag count changed`);
+	}
+	for (let index = 0; index < originalTags.length; index++) {
+		const original = originalTags[index]!;
+		const restored = restoredTags[index]!;
+		if (
+			original.id !== restored.id ||
+			original.name !== restored.name ||
+			original.from !== restored.from ||
+			original.to !== restored.to ||
+			(original.color ?? null) !== (restored.color ?? null) ||
+			(original.direction ?? null) !== (restored.direction ?? null) ||
+			(original.repeat ?? null) !== (restored.repeat ?? null) ||
+			(original.userData ?? null) !== (restored.userData ?? null)
+		) {
+			throw new Error(`${label}: tag changed`);
 		}
+	}
+	if (
+		JSON.stringify(doc.palettes ?? null) !==
+			JSON.stringify(parsed.doc.palettes ?? null) ||
+		(doc.activePaletteId ?? null) !== (parsed.doc.activePaletteId ?? null) ||
+		(doc.paletteLocked === true) !== (parsed.doc.paletteLocked === true)
+	) {
+		throw new Error(`${label}: palette state changed`);
 	}
 	if (
 		normalizeAnimationMode(doc.animationMode) !==
@@ -605,6 +637,7 @@ function assertLayerGroups(): void {
 		["lighten", "#ff00ff"],
 		["add", "#ff00ff"],
 		["subtract", "#ff0000"],
+		["linear-burn", "#000000"],
 		["difference", "#ff00ff"],
 		["exclusion", "#ff00ff"],
 	];
@@ -619,6 +652,55 @@ function assertLayerGroups(): void {
 		if ((result & 0x00ffffff) !== (packColor(expected) & 0x00ffffff)) {
 			throw new Error(`blend mode ${mode} changed`);
 		}
+	}
+
+	// Pixelorama special modes: erase, intersection, and match colors.
+	const eraseDoc = createDoc(1, 1);
+	eraseDoc.layers[0]!.cels[0]![0] = packColor("#ff0000");
+	const eraser = createLayer("eraser", 1, 1, 1);
+	eraser.cels[0]![0] = packColor("#0000ff");
+	eraser.blendMode = "erase";
+	eraseDoc.layers.push(eraser);
+	if (compositeFrame(eraseDoc, 0)[0] !== 0) {
+		throw new Error("erase blend mode did not clear the backdrop");
+	}
+	const intersectDoc = createDoc(2, 1);
+	intersectDoc.layers[0]!.cels[0]!.set([packColor("#ff0000"), 0]);
+	const intersectTop = createLayer("intersect", 2, 1, 1);
+	intersectTop.cels[0]!.fill(packColor("#0000ff"));
+	intersectTop.blendMode = "intersection";
+	intersectDoc.layers.push(intersectTop);
+	const intersectResult = compositeFrame(intersectDoc, 0);
+	if (
+		intersectResult[0] !== packColor("#0000ff") ||
+		intersectResult[1] !== 0
+	) {
+		throw new Error("intersection blend mode changed");
+	}
+	const matchDoc = createDoc(2, 1);
+	matchDoc.layers[0]!.cels[0]!.set([packColor("#ff0000"), packColor("#ff0000")]);
+	const matchTop = createLayer("match", 2, 1, 1);
+	matchTop.cels[0]!.set([packColor("#ff0000"), packColor("#0000ff")]);
+	matchTop.blendMode = "match-colors";
+	matchDoc.layers.push(matchTop);
+	const matchResult = compositeFrame(matchDoc, 0);
+	if (
+		matchResult[0] !== packColor("#ff0000") ||
+		matchResult[1] !== 0
+	) {
+		throw new Error("match-colors blend mode changed");
+	}
+	const passDoc = createDoc(1, 1);
+	passDoc.layers[0]!.cels[0]![0] = packColor("#ff0000");
+	const passGroup = createGroup("pass");
+	passGroup.blendMode = "pass-through";
+	passGroup.opacity = 0.25;
+	const passChild = createLayer("pass child", 1, 1, 1);
+	passChild.cels[0]![0] = packColor("#0000ff");
+	passChild.parentId = passGroup.id;
+	passDoc.layers.push(passGroup, passChild);
+	if (compositeFrame(passDoc, 0)[0] !== packColor("#0000ff")) {
+		throw new Error("pass-through group did not bypass group opacity");
 	}
 
 	// Clipping to the composited content below (2×1 canvas).
@@ -678,7 +760,7 @@ function assertLayerGroups(): void {
 	plain.cels[0]![1] = packColor("#abcdef");
 	round.layers.push(plain, outer, inner);
 
-	const bytes = serializeProject(round, palette, "groups", 0, plain.id);
+	const bytes = serializeProject(round, "groups", 0, plain.id);
 	const parsed = parseProject(bytes);
 	if (!parsed) throw new Error("group round-trip parse failed");
 	if (parsed.doc.layers.length !== 3) {
@@ -759,7 +841,7 @@ function assertLayerGroups(): void {
 	if (sheet.width !== 16 || sheet.height !== 16) {
 		throw new Error("tileset sheet size changed");
 	}
-	const tileBytes = serializeProject(tileDoc, palette, "tiles", 0, tileLayer.id);
+	const tileBytes = serializeProject(tileDoc, "tiles", 0, tileLayer.id);
 	const tileParsed = parseProject(tileBytes);
 	if (!tileParsed) throw new Error("tilemap round-trip parse failed");
 	const parsedTileLayer = tileParsed.doc.layers[0]!;
@@ -821,7 +903,6 @@ function assertLayerGroups(): void {
 	// Effects survive project serialization and cloneDoc keeps them isolated.
 	const effectBytes = serializeProject(
 		effectDoc,
-		palette,
 		"effects",
 		0,
 		effectLayer.id,
@@ -1463,9 +1544,13 @@ function assertSheetMetadata(): void {
 	const doc = createDoc(4, 4);
 	doc.frames = [
 		{ id: "frame-0" },
-		{ id: "frame-1", tag: "walk" },
-		{ id: "frame-2", tag: "walk" },
-		{ id: "frame-3", tag: "run" },
+		{ id: "frame-1" },
+		{ id: "frame-2" },
+		{ id: "frame-3" },
+	];
+	doc.tags = [
+		{ id: "tag-walk", name: "walk", from: 1, to: 2, color: "#3b82f6" },
+		{ id: "tag-run", name: "run", from: 3, to: 3, color: "#ef4444" },
 	];
 	const layer = doc.layers[0]!;
 	layer.cels = doc.frames.map(() => new Uint32Array(16));
@@ -2348,7 +2433,7 @@ function assertGradientMap(): void {
 	group.effects = [gradientEffect];
 	effectDoc.layers.push(group, child);
 
-	const bytes = serializeProject(effectDoc, palette, "gradient", 0, child.id);
+	const bytes = serializeProject(effectDoc, "gradient", 0, child.id);
 	const parsedEffectDoc = parseProject(bytes);
 	if (!parsedEffectDoc) throw new Error("gradient map round-trip parse failed");
 	const parsedGroup = parsedEffectDoc.doc.layers.find((layer) =>
@@ -2497,10 +2582,27 @@ assertProjectRoundtrip(referenceDoc, "reference board");
 
 const timingDoc = makeDoc(32, 32, 2, 4, 44);
 timingDoc.frames[0]!.duration = 250;
-timingDoc.frames[1]!.tag = "walk";
-timingDoc.frames[2]!.tag = "walk";
+timingDoc.tags = [
+	{
+		id: "tag-walk",
+		name: "walk",
+		from: 1,
+		to: 2,
+		color: "#3b82f6",
+		direction: "ping-pong",
+		repeat: 2,
+		userData: "walk cycle",
+	},
+	{
+		id: "tag-run",
+		name: "run",
+		from: 3,
+		to: 3,
+		color: "#ef4444",
+		direction: "reverse",
+	},
+];
 timingDoc.frames[3]!.duration = 40;
-timingDoc.frames[3]!.tag = "run";
 timingDoc.animationMode = "ping-pong";
 timingDoc.animationLoop = false;
 timingDoc.guides = [
@@ -2552,7 +2654,6 @@ assertProjectRoundtrip(sliceDoc, "slices");
 
 	const celBytes = serializeProject(
 		celDoc,
-		palette,
 		"cel features",
 		0,
 		celLayer.id,
@@ -2731,6 +2832,35 @@ function assertAnimationSequence(): void {
 	}
 	if (normalizeAnimationMode("backward") !== "backward") {
 		throw new Error("normalizeAnimationMode rejected backward");
+	}
+	const tagCases: [readonly number[], "forward" | "reverse" | "ping-pong" | "ping-pong-reverse", boolean, number[]][] = [
+		[[0, 1, 2], "forward", true, [0, 1, 2]],
+		[[0, 1, 2], "reverse", true, [2, 1, 0]],
+		[[0, 1, 2], "ping-pong", true, [0, 1, 2, 1]],
+		[[0, 1, 2], "ping-pong", false, [0, 1, 2, 1, 0]],
+		[[0, 1, 2], "ping-pong-reverse", true, [2, 1, 0, 1]],
+		[[0, 1, 2], "ping-pong-reverse", false, [2, 1, 0, 1, 2]],
+	];
+	for (const [indices, direction, loop, sequence] of tagCases) {
+		const actual = tagPlaybackSequence(indices, direction, loop);
+		if (actual.join(",") !== sequence.join(",")) {
+			throw new Error(
+				`tagPlaybackSequence(${indices.join(",")}, ${direction}, ${loop}) = ${actual.join(",")}`,
+			);
+		}
+	}
+	const baseTags = [{ id: "t", name: "walk", from: 1, to: 2 }];
+	const inserted = shiftTagsForInsert(baseTags, 2, 1);
+	if (inserted[0]!.from !== 1 || inserted[0]!.to !== 3) {
+		throw new Error("shiftTagsForInsert did not extend the range");
+	}
+	const deleted = tagsAfterDelete(baseTags, [1], 4);
+	if (deleted.length !== 1 || deleted[0]!.from !== 1 || deleted[0]!.to !== 1) {
+		throw new Error("tagsAfterDelete did not shrink the range");
+	}
+	const reordered = tagsAfterReorder(baseTags, [0, 2, 1, 3]);
+	if (reordered.length !== 1 || reordered[0]!.from !== 1 || reordered[0]!.to !== 2) {
+		throw new Error("tagsAfterReorder changed the contiguous range");
 	}
 }
 assertTimelapse();

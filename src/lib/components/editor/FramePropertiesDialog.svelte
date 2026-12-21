@@ -9,7 +9,6 @@
 	let { open = $bindable(false) } = $props();
 
 	let duration = $state<string | number>("");
-	let tag = $state("");
 	let userData = $state("");
 	let error = $state<string | null>(null);
 	let wasOpen = false;
@@ -29,7 +28,6 @@
 			const frame = editor.doc.frames[index];
 			duration =
 				frame?.duration !== undefined ? Math.round(frame.duration) : "";
-			tag = frame?.tag ?? "";
 			userData = frame?.userData ?? "";
 			error = null;
 		}
@@ -57,7 +55,6 @@
 		}
 
 		editor.setFrameDuration(parsedDuration);
-		editor.setFrameTag(tag);
 		editor.setFrameUserData(userData);
 		open = false;
 	}
@@ -68,7 +65,7 @@
 		<Dialog.Header>
 			<Dialog.Title>Frame properties</Dialog.Title>
 			<Dialog.Description>
-				Apply a duration or tag to {selectionLabel.toLowerCase()}.
+				Apply a duration or user data to {selectionLabel.toLowerCase()}.
 			</Dialog.Description>
 		</Dialog.Header>
 
@@ -92,20 +89,6 @@
 				<p class="text-[0.625rem] text-muted-foreground">
 					Milliseconds. Leave empty to use the project frame rate ({fallbackDuration} ms
 					per frame).
-				</p>
-			</div>
-
-			<div class="grid gap-1.5">
-				<Label for="frame-tag">Tag</Label>
-				<Input
-					id="frame-tag"
-					bind:value={tag}
-					maxlength={40}
-					placeholder="e.g. walk, idle, attack"
-					autocomplete="off"
-				/>
-				<p class="text-[0.625rem] text-muted-foreground">
-					Contiguous frames with the same tag form a tag range above the timeline.
 				</p>
 			</div>
 

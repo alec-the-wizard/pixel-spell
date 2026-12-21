@@ -56,7 +56,7 @@
 		<Dialog.Header>
 			<Dialog.Title>Palette library</Dialog.Title>
 			<Dialog.Description>
-				Add a palette to your workspace. Each Add creates an independent editable copy.
+				Add a palette to the current document. Each Add creates an independent editable copy.
 			</Dialog.Description>
 		</Dialog.Header>
 
