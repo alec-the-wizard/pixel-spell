@@ -209,6 +209,48 @@ class ToolLayoutState {
 		this.#persist();
 	}
 
+	/**
+	 * Applies a partial tool layout from an imported settings file. Omitted
+	 * fields keep their current values and unknown tools are ignored.
+	 */
+	applyPartial(changes: {
+		order?: unknown;
+		enabled?: Record<string, unknown>;
+	}): void {
+		let changed = false;
+		if (changes.order !== undefined) {
+			const nextOrder = sanitizeOrder(changes.order);
+			if (!nextOrder.every((id, index) => id === this.order[index])) {
+				this.order = nextOrder;
+				changed = true;
+			}
+		}
+		if (changes.enabled) {
+			const nextEnabled = { ...this.enabled };
+			let enabledChanged = false;
+			for (const tool of TOOLS) {
+				const value = changes.enabled[tool.id];
+				if (typeof value === "boolean" && nextEnabled[tool.id] !== value) {
+					nextEnabled[tool.id] = value;
+					enabledChanged = true;
+				}
+			}
+			if (!this.order.some((id) => nextEnabled[id])) {
+				const fallback =
+					TOOLS.find((tool) => tool.enabledByDefault !== false) ?? TOOLS[0];
+				if (fallback) {
+					nextEnabled[fallback.id] = true;
+					enabledChanged = true;
+				}
+			}
+			if (enabledChanged) {
+				this.enabled = nextEnabled;
+				changed = true;
+			}
+		}
+		if (changed) this.#persist();
+	}
+
 	/** Restores the default order and the default visibility of every tool. */
 	reset(): void {
 		this.order = defaultOrder();

@@ -58,8 +58,14 @@
 		preferences,
 	} from "$lib/editor/preferences.svelte.js";
 	import { parseProject, readProjectFile } from "$lib/editor/file.js";
+	import { parseExportSettingsIni } from "$lib/editor/export-settings.js";
+	import { importStoredExportSettings } from "$lib/editor/export-settings-store.svelte.js";
 	import { IMPORT_ACCEPT } from "$lib/editor/import.js";
 	import { comboFromEvent, keybindings } from "$lib/editor/keybindings.svelte.js";
+	import {
+		applyGlobalSettingsIni,
+		detectIniSettingsTypes,
+	} from "$lib/editor/settings-files.js";
 	import { isSelectionTool } from "$lib/editor/tools.js";
 	import type { ToolId } from "$lib/editor/types.js";
 
@@ -290,6 +296,32 @@
 		return file.name.toLowerCase().endsWith(".pixelspell");
 	}
 
+	function isIniSettingsFile(file: File): boolean {
+		return file.name.toLowerCase().endsWith(".ini");
+	}
+
+	async function openDroppedSettings(file: File): Promise<void> {
+		let text: string;
+		try {
+			text = await file.text();
+		} catch {
+			window.alert("That settings file could not be read.");
+			return;
+		}
+		const types = detectIniSettingsTypes(text);
+		if (!types.global && !types.export) {
+			window.alert("That file does not contain Pixel Spell settings.");
+			return;
+		}
+		if (types.global) applyGlobalSettingsIni(text);
+		if (types.export) {
+			const partial = parseExportSettingsIni(text);
+			if (Object.keys(partial).length > 0) {
+				importStoredExportSettings(partial);
+			}
+		}
+	}
+
 	async function openDroppedProject(file: File): Promise<void> {
 		const api = desktopApi();
 		const filePath = api?.getPathForFile(file);
@@ -371,6 +403,11 @@
 		const projects = files.filter(isProjectFile);
 		if (projects.length > 0) {
 			for (const file of projects) void openDroppedProject(file);
+			return;
+		}
+		const settingsFiles = files.filter(isIniSettingsFile);
+		if (settingsFiles.length > 0) {
+			for (const file of settingsFiles) void openDroppedSettings(file);
 			return;
 		}
 		const file = files[0];
@@ -812,7 +849,8 @@
 				<FileUp class="size-6 text-primary" />
 				<p class="text-sm font-medium">Drop to import</p>
 				<p class="max-w-xs text-xs text-muted-foreground">
-					Pixel Spell projects, images, and GIMP, JASC, or HEX palettes
+					Pixel Spell projects, images, GIMP/JASC/HEX palettes, and .ini
+					settings files
 				</p>
 			</div>
 		</div>

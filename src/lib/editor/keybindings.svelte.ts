@@ -246,6 +246,37 @@ class KeybindingState {
 		this.#commit({ ...this.bindings, [commandId]: next });
 	}
 
+	/**
+	 * Applies only the bindings present in an imported settings file. Unknown
+	 * commands and malformed combos are ignored; imported combos win over
+	 * conflicting current bindings so no action ends up with duplicates.
+	 */
+	applyPartial(raw: Record<string, unknown>): number {
+		const next: Record<string, string[]> = { ...this.bindings };
+		let applied = 0;
+		for (const [commandId, value] of Object.entries(raw)) {
+			if (!COMMAND_BY_ID[commandId]) continue;
+			const combos = Array.isArray(value)
+				? value.filter(isCombo)
+				: [];
+			const unique: string[] = [];
+			for (const combo of combos) {
+				if (!unique.includes(combo)) unique.push(combo);
+			}
+			const accepted = unique.slice(0, 3);
+			for (const other of Object.keys(next)) {
+				if (other === commandId) continue;
+				const current = next[other] ?? [];
+				const filtered = current.filter((combo) => !accepted.includes(combo));
+				if (filtered.length !== current.length) next[other] = filtered;
+			}
+			next[commandId] = accepted;
+			applied++;
+		}
+		if (applied > 0) this.#commit(sanitizeBindings(next));
+		return applied;
+	}
+
 	resetAll(): void {
 		const defaults = defaultBindings();
 		this.bindings = defaults;

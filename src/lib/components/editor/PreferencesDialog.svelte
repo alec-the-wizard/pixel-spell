@@ -1,6 +1,8 @@
 <script lang="ts">
 	import ArrowLeftRight from "@lucide/svelte/icons/arrow-left-right";
 	import Check from "@lucide/svelte/icons/check";
+	import Download from "@lucide/svelte/icons/download";
+	import FileCog from "@lucide/svelte/icons/file-cog";
 	import Grid2x2 from "@lucide/svelte/icons/grid-2x2";
 	import Monitor from "@lucide/svelte/icons/monitor";
 	import Moon from "@lucide/svelte/icons/moon";
@@ -8,6 +10,7 @@
 	import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
 	import Settings2 from "@lucide/svelte/icons/settings-2";
 	import Sun from "@lucide/svelte/icons/sun";
+	import Upload from "@lucide/svelte/icons/upload";
 	import { untrack } from "svelte";
 	import { Button } from "$lib/components/ui/button/index.js";
 	import * as Dialog from "$lib/components/ui/dialog/index.js";
@@ -15,6 +18,14 @@
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { Slider } from "$lib/components/ui/slider/index.js";
 	import { Switch } from "$lib/components/ui/switch/index.js";
+	import {
+		EXPORT_SETTINGS_FILENAME,
+		loadStoredExportConfig,
+		parseExportSettingsIni,
+		resolveExportConfig,
+		serializeExportConfig,
+	} from "$lib/editor/export-settings.js";
+	import { importStoredExportSettings } from "$lib/editor/export-settings-store.svelte.js";
 	import {
 		CHECKER_PIXEL_MAX,
 		CHECKER_PIXEL_MIN,
@@ -29,12 +40,17 @@
 		type CheckerMode,
 		type ThemeMode,
 	} from "$lib/editor/preferences.svelte.js";
+	import {
+		GLOBAL_SETTINGS_FILENAME,
+		applyGlobalSettingsIni,
+		serializeGlobalSettingsIni,
+	} from "$lib/editor/settings-files.js";
 	import { cn } from "$lib/utils.js";
 	import PreferenceColorInput from "./PreferenceColorInput.svelte";
 
 	let { open = $bindable(false) } = $props();
 
-	type CategoryId = "general" | "theme" | "canvas" | "reset";
+	type CategoryId = "general" | "theme" | "canvas" | "presets" | "reset";
 
 	const CATEGORIES: {
 		id: CategoryId;
@@ -59,6 +75,12 @@
 			label: "Canvas",
 			description: "Checkerboard behavior and colors.",
 			icon: Grid2x2,
+		},
+		{
+			id: "presets",
+			label: "Presets",
+			description: "Import and export portable .ini settings files.",
+			icon: FileCog,
 		},
 		{
 			id: "reset",
@@ -145,6 +167,96 @@
 	];
 
 	let activeCategory = $state<CategoryId>("general");
+	let globalSettingsInput = $state<HTMLInputElement>();
+	let exportSettingsInput = $state<HTMLInputElement>();
+	let presetsStatus = $state<{
+		kind: "success" | "error";
+		message: string;
+	} | null>(null);
+
+	function downloadTextFile(filename: string, text: string): void {
+		const url = URL.createObjectURL(
+			new Blob([text], { type: "text/plain;charset=utf-8" }),
+		);
+		const link = document.createElement("a");
+		link.href = url;
+		link.download = filename;
+		link.rel = "noopener";
+		document.body.appendChild(link);
+		link.click();
+		link.remove();
+		window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+	}
+
+	function exportGlobalSettings(): void {
+		downloadTextFile(GLOBAL_SETTINGS_FILENAME, serializeGlobalSettingsIni());
+		presetsStatus = {
+			kind: "success",
+			message: `Exported global settings to ${GLOBAL_SETTINGS_FILENAME}.`,
+		};
+	}
+
+	function exportPresetSettings(): void {
+		const config = resolveExportConfig(loadStoredExportConfig());
+		downloadTextFile(EXPORT_SETTINGS_FILENAME, serializeExportConfig(config));
+		presetsStatus = {
+			kind: "success",
+			message: `Exported export settings to ${EXPORT_SETTINGS_FILENAME}.`,
+		};
+	}
+
+	async function onGlobalSettingsInput(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = "";
+		if (!file) return;
+		try {
+			const result = applyGlobalSettingsIni(await file.text());
+			if (!result.recognized) {
+				presetsStatus = {
+					kind: "error",
+					message: "That file does not contain Pixel Spell global settings.",
+				};
+				return;
+			}
+			presetsStatus = {
+				kind: "success",
+				message: `Imported ${result.applied} setting${result.applied === 1 ? "" : "s"} from ${file.name}.`,
+			};
+		} catch {
+			presetsStatus = {
+				kind: "error",
+				message: "That settings file could not be read.",
+			};
+		}
+	}
+
+	async function onExportSettingsInput(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = "";
+		if (!file) return;
+		try {
+			const partial = parseExportSettingsIni(await file.text());
+			if (Object.keys(partial).length === 0) {
+				presetsStatus = {
+					kind: "error",
+					message: "That file does not contain Pixel Spell export settings.",
+				};
+				return;
+			}
+			importStoredExportSettings(partial);
+			presetsStatus = {
+				kind: "success",
+				message: `Imported export settings from ${file.name}.`,
+			};
+		} catch {
+			presetsStatus = {
+				kind: "error",
+				message: "That settings file could not be read.",
+			};
+		}
+	}
 
 	let activeInfo = $derived(
 		CATEGORIES.find((category) => category.id === activeCategory) ??
@@ -526,6 +638,101 @@
 										></div>
 									</div>
 								</section>
+							</div>
+						{:else if activeCategory === "presets"}
+							<div class="grid gap-3">
+								<section class="grid gap-3 rounded-lg border p-3">
+									<div class="grid gap-0.5">
+										<span class="text-xs font-medium">Global settings</span>
+										<span class="text-[0.625rem] text-muted-foreground">
+											Export or import workspace preferences, theme, grid,
+											tools, keybindings, and other global options as
+											<span class="font-mono text-foreground/80"
+												>{GLOBAL_SETTINGS_FILENAME}</span
+											>. Settings that are not present in the file stay
+											unchanged.
+										</span>
+									</div>
+									<div class="flex flex-wrap items-center gap-2">
+										<Button
+											variant="outline"
+											size="sm"
+											onclick={() => globalSettingsInput?.click()}
+											title={`Import ${GLOBAL_SETTINGS_FILENAME}`}
+										>
+											<Upload class="size-3.5" />
+											Import global settings
+										</Button>
+										<Button
+											variant="outline"
+											size="sm"
+											onclick={exportGlobalSettings}
+											title={`Download ${GLOBAL_SETTINGS_FILENAME}`}
+										>
+											<Download class="size-3.5" />
+											Export global settings
+										</Button>
+									</div>
+								</section>
+
+								<section class="grid gap-3 rounded-lg border p-3">
+									<div class="grid gap-0.5">
+										<span class="text-xs font-medium">Export presets</span>
+										<span class="text-[0.625rem] text-muted-foreground">
+											Export or import the current export configuration as
+											<span class="font-mono text-foreground/80"
+												>{EXPORT_SETTINGS_FILENAME}</span
+											>. Missing frames, layers, slices, or options are ignored
+											when the file is applied to a document.
+										</span>
+									</div>
+									<div class="flex flex-wrap items-center gap-2">
+										<Button
+											variant="outline"
+											size="sm"
+											onclick={() => exportSettingsInput?.click()}
+											title={`Import ${EXPORT_SETTINGS_FILENAME}`}
+										>
+											<Upload class="size-3.5" />
+											Import export settings
+										</Button>
+										<Button
+											variant="outline"
+											size="sm"
+											onclick={exportPresetSettings}
+											title={`Download ${EXPORT_SETTINGS_FILENAME}`}
+										>
+											<Download class="size-3.5" />
+											Export export settings
+										</Button>
+									</div>
+								</section>
+
+								{#if presetsStatus}
+									<p
+										role="status"
+										class={presetsStatus.kind === "error"
+											? "text-[0.6875rem] text-destructive"
+											: "text-[0.6875rem] text-muted-foreground"}
+									>
+										{presetsStatus.message}
+									</p>
+								{/if}
+
+								<input
+									bind:this={globalSettingsInput}
+									type="file"
+									accept=".ini,text/plain"
+									class="hidden"
+									onchange={onGlobalSettingsInput}
+								/>
+								<input
+									bind:this={exportSettingsInput}
+									type="file"
+									accept=".ini,text/plain"
+									class="hidden"
+									onchange={onExportSettingsInput}
+								/>
 							</div>
 						{:else}
 							<div class="grid gap-3">

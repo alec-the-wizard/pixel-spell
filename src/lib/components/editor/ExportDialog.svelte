@@ -6,6 +6,7 @@
 	import ImageIcon from "@lucide/svelte/icons/image";
 	import LayoutGrid from "@lucide/svelte/icons/layout-grid";
 	import LoaderCircle from "@lucide/svelte/icons/loader-circle";
+	import Upload from "@lucide/svelte/icons/upload";
 	import { Button } from "$lib/components/ui/button/index.js";
 	import * as Dialog from "$lib/components/ui/dialog/index.js";
 	import { Input } from "$lib/components/ui/input/index.js";
@@ -52,6 +53,19 @@
 		type SliceMetadataChoice,
 		type VideoFormat,
 	} from "$lib/editor/export.js";
+	import {
+		EXPORT_SETTINGS_FILENAME,
+		loadStoredExportConfig,
+		parseExportSettingsIni,
+		serializeExportConfig,
+		type ExportAreaScope,
+		type ExportConfig,
+		type PartialExportConfig,
+	} from "$lib/editor/export-settings.js";
+	import {
+		exportSettingsEvents,
+		storeExportSettings,
+	} from "$lib/editor/export-settings-store.svelte.js";
 	import { drawPixels, drawScaled } from "$lib/editor/render.js";
 	import { grayscalePixels } from "$lib/editor/grayscale.js";
 	import { snapHexToPalette } from "$lib/editor/indexed.js";
@@ -80,7 +94,6 @@
 	];
 	const PREVIEW_MAX_WIDTH = 600;
 	const PREVIEW_MAX_HEIGHT = 132;
-	type ExportAreaScope = "canvas" | "selection" | "slices";
 	interface ExportAreaTarget {
 		key: string;
 		name: string;
@@ -91,13 +104,17 @@
 
 	let activeTab = $state<ExportTabId>("image");
 	let layerScope = $state<ExportLayerScope>("all");
+	let selectedLayerIds = $state<string[]>([]);
 	let areaScope = $state<ExportAreaScope>("canvas");
 	let selectedSliceIds = $state<string[]>([]);
+	let videoFrameSelection = $state<number[] | null>(null);
 	let exporting = $state(false);
 	let error = $state<string | null>(null);
 	let previewCanvas = $state<HTMLCanvasElement>();
+	let settingsInput = $state<HTMLInputElement>();
 	let previewTimer: number | undefined;
 	let wasOpen = false;
+	let lastStoredRevision = 0;
 	let sheetSourceCanvas: HTMLCanvasElement | null = null;
 	let abortController: AbortController | null = null;
 
@@ -141,7 +158,7 @@
 
 	let exportDoc = $derived(
 		layerScope === "selected"
-			? exportDocForLayers(editor.doc, editor.layerSelection)
+			? exportDocForLayers(editor.doc, selectedLayerIds)
 			: editor.doc,
 	);
 
@@ -246,7 +263,10 @@
 	let videoWidth = $derived(previewDoc.width * videoScale);
 	let videoHeight = $derived(previewDoc.height * videoScale);
 	let videoFrames = $derived(
-		animationFrameIndices(previewDoc, editor.exportFrameIndices),
+		animationFrameIndices(
+			previewDoc,
+			videoFrameSelection ?? editor.exportFrameIndices,
+		),
 	);
 	let videoFrameCount = $derived(videoFrames.length);
 	let videoSizeError = $derived(
@@ -319,13 +339,13 @@
 			return `${format(sheetFormat)} · ${sheetBackground}${indexed}${grayscale}${metadata ? ` · ${metadata}` : ""}`;
 		}
 		if (activeTab === "video") {
-			const frameCount = editor.exportFrameIndices.length;
+			const frameCount = videoFrameCount;
 			const rangeLabel =
-				editor.activeTag
+				videoFrameSelection ||
+				editor.activeTag ||
+				editor.selectedFrameIndices.length >= 2
 					? ` · ${frameCount} ${frameCount === 1 ? "frame" : "frames"}`
-					: editor.selectedFrameIndices.length >= 2
-						? ` · ${frameCount} selected frames`
-						: "";
+					: "";
 			if (videoFormat === "gif") {
 				return `GIF · ${Math.round(videoFps)} fps fallback${videoLoop ? " · loop" : ""}${rangeLabel}`;
 			}
@@ -345,7 +365,9 @@
 			activeTab = "image";
 			layerScope = "all";
 			areaScope = "canvas";
+			selectedLayerIds = [...editor.layerSelection];
 			selectedSliceIds = editor.slices.map((slice) => slice.id);
+			videoFrameSelection = null;
 			imageFrame = editor.activeFrame;
 			imageScale = 1;
 			imageFormat = "png";
@@ -404,9 +426,231 @@
 
 			error = null;
 			exporting = false;
+			lastStoredRevision = exportSettingsEvents.importRevision;
+			applyExportConfig(loadStoredExportConfig());
+		} else if (!open && wasOpen) {
+			storeExportSettings(collectExportConfig());
 		}
 		wasOpen = open;
 	});
+
+	$effect(() => {
+		const revision = exportSettingsEvents.importRevision;
+		if (!open || revision === lastStoredRevision) return;
+		lastStoredRevision = revision;
+		applyExportConfig(loadStoredExportConfig());
+	});
+
+	function applyExportConfig(config: PartialExportConfig): void {
+		const frameCount = editor.doc.frames.length;
+		if (config.tab !== undefined) activeTab = config.tab;
+		if (config.layerScope !== undefined) layerScope = config.layerScope;
+		if (config.areaScope !== undefined) areaScope = config.areaScope;
+
+		if (config.layers !== undefined) {
+			const wanted = new Set(
+				config.layers.map((name) => name.trim().toLowerCase()).filter(Boolean),
+			);
+			const matched = editor.doc.layers.filter(
+				(layer) => wanted.has(layer.id.toLowerCase()) || wanted.has(layer.name.toLowerCase()),
+			);
+			selectedLayerIds = matched.map((layer) => layer.id);
+		}
+		if (config.slices !== undefined) {
+			const wanted = new Set(
+				config.slices.map((name) => name.trim().toLowerCase()).filter(Boolean),
+			);
+			selectedSliceIds = editor.slices
+				.filter(
+					(slice) =>
+						wanted.has(slice.id.toLowerCase()) || wanted.has(slice.name.toLowerCase()),
+				)
+				.map((slice) => slice.id);
+		}
+		if (config.frames !== undefined && config.frames !== null) {
+			const valid = config.frames.filter(
+				(index) => Number.isInteger(index) && index >= 0 && index < frameCount,
+			);
+			if (valid.length > 0) videoFrameSelection = valid;
+		}
+		if (
+			config.imageFrame !== undefined &&
+			Number.isInteger(config.imageFrame) &&
+			config.imageFrame >= 0 &&
+			config.imageFrame < frameCount
+		) {
+			imageFrame = config.imageFrame;
+		}
+		if (
+			config.iconFrame !== undefined &&
+			Number.isInteger(config.iconFrame) &&
+			config.iconFrame >= 0 &&
+			config.iconFrame < frameCount
+		) {
+			iconFrame = config.iconFrame;
+		}
+
+		if (config.imageScale !== undefined) imageScale = config.imageScale;
+		if (config.imageFormat !== undefined) imageFormat = config.imageFormat;
+		if (config.imageBackground !== undefined) {
+			imageBackground = config.imageBackground;
+		}
+		if (config.imageQuality !== undefined) imageQuality = config.imageQuality;
+		if (config.imageFileName !== undefined) imageFileName = config.imageFileName;
+		if (config.imageGrayscale !== undefined) imageGrayscale = config.imageGrayscale;
+		if (config.imageIndexed !== undefined) imageIndexed = config.imageIndexed;
+		if (config.sliceMetadataFormat !== undefined) {
+			sliceMetadataFormat = config.sliceMetadataFormat;
+		}
+		if (config.sliceStretchPreview !== undefined) {
+			sliceStretchPreview = config.sliceStretchPreview;
+		}
+
+		if (config.sheetScale !== undefined) sheetScale = config.sheetScale;
+		if (config.sheetLayout !== undefined) sheetLayout = config.sheetLayout;
+		if (config.sheetColumns !== undefined) sheetColumns = config.sheetColumns;
+		if (config.sheetSpacing !== undefined) sheetSpacing = config.sheetSpacing;
+		if (config.sheetFormat !== undefined) sheetFormat = config.sheetFormat;
+		if (config.sheetBackground !== undefined) sheetBackground = config.sheetBackground;
+		if (config.sheetQuality !== undefined) sheetQuality = config.sheetQuality;
+		if (config.sheetFileName !== undefined) sheetFileName = config.sheetFileName;
+		if (config.sheetGrayscale !== undefined) sheetGrayscale = config.sheetGrayscale;
+		if (config.sheetIndexed !== undefined) sheetIndexed = config.sheetIndexed;
+		if (config.sheetMetadataFormat !== undefined) {
+			sheetMetadataFormat = config.sheetMetadataFormat;
+		}
+		if (config.sheetPivotX !== undefined) sheetPivotX = config.sheetPivotX;
+		if (config.sheetPivotY !== undefined) sheetPivotY = config.sheetPivotY;
+
+		if (config.videoFormat !== undefined) videoFormat = config.videoFormat;
+		if (config.videoScale !== undefined) videoScale = config.videoScale;
+		if (config.videoFps !== undefined) videoFps = config.videoFps;
+		if (config.videoLoop !== undefined) videoLoop = config.videoLoop;
+		if (config.videoBackground !== undefined) videoBackground = config.videoBackground;
+		if (config.videoQuality !== undefined) videoQuality = config.videoQuality;
+		if (config.videoFileName !== undefined) videoFileName = config.videoFileName;
+
+		if (config.iconFormat !== undefined) iconFormat = config.iconFormat;
+		if (config.iconBackground !== undefined) iconBackground = config.iconBackground;
+		if (config.iconFileName !== undefined) iconFileName = config.iconFileName;
+
+		// Ignore selections for frames, layers, or slices that do not exist in
+		// the active document instead of surfacing warnings or invalid states.
+		const layerIds = new Set(editor.doc.layers.map((layer) => layer.id));
+		selectedLayerIds = selectedLayerIds.filter((id) => layerIds.has(id));
+		if (layerScope === "selected" && selectedLayerIds.length === 0) {
+			layerScope = "all";
+		}
+		const sliceIds = new Set(editor.slices.map((slice) => slice.id));
+		selectedSliceIds = selectedSliceIds.filter((id) => sliceIds.has(id));
+		if (areaScope === "slices" && selectedSliceIds.length === 0) {
+			areaScope = "canvas";
+		}
+
+		if (imageFormat === "jpeg" && imageBackground === "transparent") {
+			imageBackground = "white";
+		}
+		if (sheetFormat === "jpeg" && sheetBackground === "transparent") {
+			sheetBackground = "white";
+		}
+		if (!videoFormatInfo(videoFormat).alpha && videoBackground === "transparent") {
+			videoBackground = "black";
+		}
+		if (imageIndexed && imageGrayscale) imageGrayscale = false;
+		if (sheetIndexed && sheetGrayscale) sheetGrayscale = false;
+	}
+
+	function collectExportConfig(): ExportConfig {
+		const layerNames = new Map(
+			editor.doc.layers.map((layer) => [layer.id, layer.name]),
+		);
+		const sliceNames = new Map(
+			editor.slices.map((slice) => [slice.id, slice.name]),
+		);
+		return {
+			tab: activeTab,
+			layerScope,
+			layers: selectedLayerIds
+				.map((id) => layerNames.get(id))
+				.filter((name): name is string => Boolean(name)),
+			areaScope,
+			slices: selectedSliceIds
+				.map((id) => sliceNames.get(id))
+				.filter((name): name is string => Boolean(name)),
+			frames: videoFrameSelection ? [...videoFrameSelection] : [...videoFrames],
+			imageFrame,
+			imageScale,
+			imageFormat,
+			imageBackground,
+			imageQuality,
+			imageFileName,
+			imageGrayscale,
+			imageIndexed,
+			sliceMetadataFormat,
+			sliceStretchPreview,
+			sheetScale,
+			sheetLayout,
+			sheetColumns,
+			sheetSpacing,
+			sheetFormat,
+			sheetBackground,
+			sheetQuality,
+			sheetFileName,
+			sheetGrayscale,
+			sheetIndexed,
+			sheetMetadataFormat,
+			sheetPivotX,
+			sheetPivotY,
+			videoFormat,
+			videoScale,
+			videoFps,
+			videoLoop,
+			videoBackground,
+			videoQuality,
+			videoFileName,
+			iconFormat,
+			iconFrame,
+			iconBackground,
+			iconFileName,
+		};
+	}
+
+	function exportCurrentSettingsFile(): void {
+		const config = collectExportConfig();
+		storeExportSettings(config);
+		downloadBlob(
+			EXPORT_SETTINGS_FILENAME,
+			new Blob([serializeExportConfig(config)], {
+				type: "text/plain;charset=utf-8",
+			}),
+		);
+	}
+
+	function openSettingsPicker(): void {
+		settingsInput?.click();
+	}
+
+	async function importSettingsFile(file: File): Promise<void> {
+		try {
+			const partial = parseExportSettingsIni(await file.text());
+			if (Object.keys(partial).length === 0) {
+				error = "No export settings were found in that file.";
+				return;
+			}
+			error = null;
+			applyExportConfig(partial);
+			storeExportSettings(collectExportConfig());
+		} catch {
+			error = "That settings file could not be read.";
+		}
+	}
+
+	async function onSettingsInput(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = "";
+		if (file) await importSettingsFile(file);
+	}
 
 	function fitPreview(
 		sourceWidth: number,
@@ -868,6 +1112,7 @@
 					blob: metadataBlob,
 				});
 			}
+			storeExportSettings(collectExportConfig());
 			scheduleDownloads(files);
 			open = false;
 		} catch (exportError) {
@@ -991,8 +1236,8 @@
 				<button
 					type="button"
 					aria-pressed={layerScope === "selected"}
-					title={`${editor.selectedLayerCount} selected ${
-						editor.selectedLayerCount === 1 ? "layer" : "layers"
+					title={`${selectedLayerIds.length} selected ${
+						selectedLayerIds.length === 1 ? "layer" : "layers"
 					}`}
 					class={cn(
 						"rounded-md px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -1004,7 +1249,7 @@
 				>
 					Selected layers
 					<span class="ml-1 text-[0.625rem] tabular-nums opacity-70">
-						{editor.selectedLayerCount}
+						{selectedLayerIds.length}
 					</span>
 				</button>
 			</div>
@@ -1748,6 +1993,35 @@
 		{/if}
 
 		<Dialog.Footer class="py-3">
+			<div class="flex flex-wrap items-center gap-2 sm:mr-auto">
+				<Button
+					variant="outline"
+					size="sm"
+					onclick={openSettingsPicker}
+					disabled={exporting}
+					title="Import export settings from an .ini file"
+				>
+					<Upload class="size-3.5" />
+					Import settings
+				</Button>
+				<Button
+					variant="outline"
+					size="sm"
+					onclick={exportCurrentSettingsFile}
+					disabled={exporting}
+					title={`Download ${EXPORT_SETTINGS_FILENAME}`}
+				>
+					<Download class="size-3.5" />
+					Export settings
+				</Button>
+				<input
+					bind:this={settingsInput}
+					type="file"
+					accept=".ini,text/plain"
+					class="hidden"
+					onchange={onSettingsInput}
+				/>
+			</div>
 			<Button variant="outline" onclick={cancelExport}>
 				{exporting ? "Cancel export" : "Cancel"}
 			</Button>
