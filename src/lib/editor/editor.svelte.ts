@@ -5508,27 +5508,36 @@ export class EditorState {
 		return tightenCelInPlace(cel);
 	}
 
-	/** Snapshots the active cel's pixels that currently sit outside the canvas. */
-	activeCelOutsideCanvas(): Cel | null {
-		const layer = this.activeLayer;
+	/** Snapshots a cel's pixels that currently sit outside the canvas. */
+	celOutsideCanvas(layerId: string, frameIndex: number): Cel | null {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
 		if (!layer || isGroupLayer(layer) || isTilemapLayer(layer)) return null;
-		const cel = layer.cels[this.activeFrame] ?? null;
+		const cel = layer.cels[frameIndex] ?? null;
 		if (!cel) return null;
 		return extractCelOutsideCanvas(cel, this.doc.width, this.doc.height);
 	}
 
+	/** Snapshots the active cel's pixels that currently sit outside the canvas. */
+	activeCelOutsideCanvas(): Cel | null {
+		return this.celOutsideCanvas(this.activeLayerId, this.activeFrame);
+	}
+
 	/**
-	 * Restores an off-canvas snapshot into the active cel and tightens it.
-	 * Used after canvas-indexed drawing/effects that materialized the cel.
+	 * Restores an off-canvas snapshot into a cel and tightens it. Used after
+	 * canvas-indexed drawing/effects that materialized the cel.
 	 */
-	mergeActiveCelOutside(outside: Cel | null): boolean {
-		const layer = this.activeLayer;
+	mergeCelOutside(
+		layerId: string,
+		frameIndex: number,
+		outside: Cel | null,
+	): boolean {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
 		if (!layer || isGroupLayer(layer) || isTilemapLayer(layer)) return false;
-		let cel = layer.cels[this.activeFrame] ?? null;
+		let cel = layer.cels[frameIndex] ?? null;
 		if (!cel) {
 			if (!outside) return false;
 			cel = cloneCel(outside);
-			layer.cels[this.activeFrame] = cel;
+			layer.cels[frameIndex] = cel;
 			return true;
 		}
 		if (!outside) return tightenCelInPlace(cel);
@@ -5538,6 +5547,11 @@ export class EditorState {
 			this.doc.width,
 			this.doc.height,
 		);
+	}
+
+	/** Restores an off-canvas snapshot into the active cel and tightens it. */
+	mergeActiveCelOutside(outside: Cel | null): boolean {
+		return this.mergeCelOutside(this.activeLayerId, this.activeFrame, outside);
 	}
 
 	/** Deletes a cel from its frame, making the cell sparse/empty. */
@@ -5591,12 +5605,14 @@ export class EditorState {
 	}
 
 	/**
-	 * Materializes the active cel into a full-canvas working buffer. Used by
-	 * canvas tools so offset/sparse cels edit through the same coordinates as
+	 * Materializes a cel into a full-canvas working buffer. Used by canvas
+	 * tools so offset/sparse cels edit through the same coordinates as
 	 * full-canvas cels; returns a zeroed buffer when the cel is sparse.
 	 */
-	activeCelCanvasPixels(): Uint32Array {
-		const cel = this.activeLayer?.cels[this.activeFrame] ?? null;
+	celCanvasPixels(layerId: string, frameIndex: number): Uint32Array {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		const cel =
+			layer && !isGroupLayer(layer) ? (layer.cels[frameIndex] ?? null) : null;
 		const width = this.doc.width;
 		const height = this.doc.height;
 		return cel
@@ -5604,24 +5620,43 @@ export class EditorState {
 			: new Uint32Array(width * height);
 	}
 
+	activeCelCanvasPixels(): Uint32Array {
+		return this.celCanvasPixels(this.activeLayerId, this.activeFrame);
+	}
+
 	/**
-	 * Writes a full-canvas working buffer back into the active cel. Mutates the
+	 * Writes a full-canvas working buffer back into a cel. Mutates the
 	 * existing Cel object in place so linked cels stay linked; creates a cel
-	 * when the active cell was sparse.
+	 * when the cell was sparse.
 	 */
-	syncActiveCelCanvas(pixels: Uint32Array): Cel | null {
-		const layer = this.activeLayer;
-		if (!layer || isGroupLayer(layer)) return null;
+	syncCelCanvas(
+		layerId: string,
+		frameIndex: number,
+		pixels: Uint32Array,
+	): Cel | null {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		if (
+			!layer ||
+			isGroupLayer(layer) ||
+			frameIndex < 0 ||
+			frameIndex >= this.doc.frames.length
+		) {
+			return null;
+		}
 		const width = this.doc.width;
 		const height = this.doc.height;
-		let cel = layer.cels[this.activeFrame] ?? null;
+		let cel = layer.cels[frameIndex] ?? null;
 		if (!cel) {
 			cel = createCel(pixels, width, height);
-			layer.cels[this.activeFrame] = cel;
+			layer.cels[frameIndex] = cel;
 		} else {
 			setCelFullCanvas(cel, pixels, width, height);
 		}
 		return cel;
+	}
+
+	syncActiveCelCanvas(pixels: Uint32Array): Cel | null {
+		return this.syncCelCanvas(this.activeLayerId, this.activeFrame, pixels);
 	}
 
 	/** Sets or clears a cel's custom opacity (null or >= 1 clears it). */

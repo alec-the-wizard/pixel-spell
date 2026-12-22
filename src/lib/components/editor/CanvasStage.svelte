@@ -13,7 +13,12 @@
 	import { Button } from "$lib/components/ui/button/index.js";
 	import { Separator } from "$lib/components/ui/separator/index.js";
 	import { blendPixelPacked } from "$lib/editor/blend.js";
-	import { celPixelAt, celToCanvas } from "$lib/editor/cel.js";
+	import {
+		celPixelAt,
+		celToCanvas,
+		cloneCel,
+		copyCelInto,
+	} from "$lib/editor/cel.js";
 	import { packColor, unpackColor } from "$lib/editor/color.js";
 	import {
 		ensureTextFontLoaded,
@@ -26,6 +31,7 @@
 		compositeFrameCached,
 		compositeFrameCachedIncremental,
 		compositePixel,
+		isGroupLayer,
 	} from "$lib/editor/doc.js";
 	import {
 		blurPixels,
@@ -67,6 +73,7 @@
 	import { drawPixels, drawScaled } from "$lib/editor/render.js";
 	import { drawGridOverlay, type GridSettings } from "$lib/editor/grid.js";
 	import {
+		isTilemapLayer,
 		isTilesetTool,
 		tileCellAt,
 		tileCellOrigin,
@@ -94,6 +101,7 @@
 		Cel,
 		Guide,
 		GuideOrientation,
+		Layer,
 		MirrorAxis,
 		MirrorKind,
 		Point,
@@ -150,13 +158,76 @@
 	/** Cached stage bounds; refreshed by the ResizeObserver. */
 	let stageRect = { left: 0, top: 0, width: 0, height: 0 };
 
+	/** Continuous brush tools paint live on whichever frame is active. */
+	const CONTINUOUS_PAINT_TOOLS = new Set<ToolId>([
+		"pencil",
+		"eraser",
+		"spray",
+		"blur",
+		"jumble",
+		"shading",
+	]);
+	/** Drag tools whose result commits once to the frame active at release. */
+	const DEFERRED_DRAG_TOOLS = new Set<ToolId>(["shape", "line", "gradient"]);
+	const PAINT_TOOLS = new Set<ToolId>([
+		"pencil",
+		"eraser",
+		"spray",
+		"blur",
+		"jumble",
+		"shading",
+		"shape",
+		"line",
+		"gradient",
+		"curve",
+		"fill",
+		"text",
+		"isometric-box",
+		"tile-pencil",
+		"tile-eraser",
+	]);
+
+	/** One frame's live working buffer for continuous motion drawing. */
+	interface MotionSession {
+		layerId: string;
+		frame: number;
+		cel: Cel | null;
+		buffer: Uint32Array;
+		outside: Cel | null;
+		backup: Uint32Array | null;
+		affected: Uint8Array | null;
+		last: Point | null;
+		path: Point[];
+		tileBefore: Uint32Array | null;
+	}
+	let motionSessions: MotionSession[] = [];
+	let currentMotionSession: MotionSession | null = null;
+
+	/**
+	 * A one-shot tool preview that follows the active frame. The document cel
+	 * temporarily shows `buffer` while a drag is in progress; `originalCel`
+	 * restores the exact pre-gesture cel before history is recorded on commit.
+	 */
+	interface DeferredTarget {
+		layerId: string;
+		frame: number;
+		originalCel: Cel | null;
+		outside: Cel | null;
+		buffer: Uint32Array;
+		backup: Uint32Array;
+		tileBefore: Uint32Array | null;
+	}
+	let deferredTarget: DeferredTarget | null = null;
+	let deferredPreviewDirty = false;
+	/** Whether the latest deferred preview (gradient) changed any pixels. */
+	let deferredChanged = false;
+
 	let drawing = false;
 	let start: Point | null = null;
 	let last: Point | null = null;
-	let backup: Uint32Array | null = null;
-	/** Full-canvas working buffer for the active cel during a gesture. */
+	/** Full-canvas working buffer for synchronous one-shot edits. */
 	let strokeBuffer: Uint32Array | null = null;
-	/** Off-canvas part of the active cel captured before canvas-indexed edits. */
+	/** Off-canvas part of the cel captured before canvas-indexed edits. */
 	let strokeOutside: Cel | null = null;
 
 	function syncStrokeBuffer(): void {
@@ -187,18 +258,275 @@
 	let strokeBrushMask: PixelMask | null = null;
 	let strokeBrushOpacity = 255;
 	let strokeDither: DitherSampler | null = null;
-	/** Pixels already processed by the blur/shading tools during this gesture. */
-	let strokeAffected: Uint8Array | null = null;
 	let gradientStartColor = 0;
 	let gradientEndColor = 0;
-	let gradientHistoryPushed = false;
-	let strokePath: Point[] = [];
 	let strokePixelPerfect = false;
+
+	function activeLayerForMotion(): Layer | null {
+		const layer = editor.activeLayer;
+		return layer && !isGroupLayer(layer) ? layer : null;
+	}
+
+	function cellForMotionFrame(
+		layer: Layer,
+		frame: number,
+	): { cel: Cel | null; shared: MotionSession | null } {
+		const cel = layer.cels[frame] ?? null;
+		const shared = cel
+			? (motionSessions.find(
+					(session) => session.layerId === layer.id && session.cel === cel,
+				) ?? null)
+			: null;
+		return { cel, shared };
+	}
+
+	function findMotionSession(
+		layerId: string,
+		frame: number,
+	): MotionSession | null {
+		const layer = editor.doc.layers.find((item) => item.id === layerId);
+		if (!layer || isGroupLayer(layer)) return null;
+		const cel = layer.cels[frame] ?? null;
+		const shared = motionSessions.find(
+			(session) =>
+				session.layerId === layerId && cel !== null && session.cel === cel,
+		);
+		if (shared) return shared;
+		return (
+			motionSessions.find(
+				(session) =>
+					session.layerId === layerId &&
+					session.cel === null &&
+					session.frame === frame,
+			) ?? null
+		);
+	}
+
+	function createMotionSession(frame: number): MotionSession | null {
+		const layer = activeLayerForMotion();
+		if (!layer) return null;
+		const width = editor.doc.width;
+		const height = editor.doc.height;
+		const cel = layer.cels[frame] ?? null;
+		const buffer = cel ? celToCanvas(cel, width, height) : new Uint32Array(width * height);
+		const tilemap = isTilemapLayer(layer);
+		const session: MotionSession = {
+			layerId: layer.id,
+			frame,
+			cel,
+			buffer,
+			outside: tilemap ? null : editor.celOutsideCanvas(layer.id, frame),
+			backup: strokePixelPerfect ? new Uint32Array(buffer) : null,
+			affected:
+				strokeTool === "blur" || strokeTool === "shading"
+					? new Uint8Array(width * height)
+					: null,
+			last: null,
+			path: [],
+			tileBefore: tilemap ? new Uint32Array(buffer) : null,
+		};
+		// History is recorded before each frame receives its first edit, so a
+		// motion stroke leaves one undo step per painted frame.
+		editor.pushPaintHistory(layer.id, frame, TOOL_BY_ID[strokeTool].label);
+		motionSessions.push(session);
+		return session;
+	}
+
+	function syncMotionSession(session: MotionSession): void {
+		const cel = editor.syncCelCanvas(
+			session.layerId,
+			session.frame,
+			session.buffer,
+		);
+		if (cel) session.cel = cel;
+	}
+
+	function finalizeMotionSession(session: MotionSession): void {
+		if (session.tileBefore) {
+			editor.commitTilemapPixelEdit(
+				session.layerId,
+				session.frame,
+				session.tileBefore,
+			);
+			return;
+		}
+		if (session.outside) {
+			editor.mergeCelOutside(session.layerId, session.frame, session.outside);
+		} else {
+			editor.tightenCel(session.layerId, session.frame);
+		}
+	}
+
+	function clearMotionSessions(): void {
+		motionSessions = [];
+		currentMotionSession = null;
+	}
+
+	function paintMotionVisitPoint(session: MotionSession, point: Point): boolean {
+		const width = editor.doc.width;
+		const height = editor.doc.height;
+		if (strokeTool === "pencil" || strokeTool === "eraser") {
+			if (strokePixelPerfect) {
+				const removed = appendPixelPerfectPointTo(
+					session.path,
+					point.x,
+					point.y,
+				);
+				if (removed) repaintPixelPerfectStroke(session);
+				else paintAt(session.buffer, point.x, point.y);
+			} else {
+				paintAt(session.buffer, point.x, point.y);
+			}
+			session.last = point;
+			return true;
+		}
+		if (strokeTool === "spray") {
+			session.last = point;
+			return sprayAt(session.buffer, point, 1);
+		}
+		if (
+			strokeTool === "blur" ||
+			strokeTool === "jumble" ||
+			strokeTool === "shading"
+		) {
+			if (session.affected) session.affected = new Uint8Array(width * height);
+			session.last = point;
+			return applyAreaTool(session, point);
+		}
+		return false;
+	}
+
+	/**
+	 * Makes the session for the current active frame current. Reusing a linked
+	 * cel's session keeps shared buffers in sync; entering a frame (first time
+	 * or after a loop) stamps the brush at the pointer.
+	 */
+	function activateMotionSession(point: Point | null, forceVisit = false): MotionSession | null {
+		const layer = activeLayerForMotion();
+		if (!layer) return null;
+		let session = findMotionSession(layer.id, editor.activeFrame);
+		if (!session) {
+			session = createMotionSession(editor.activeFrame);
+			if (!session) return null;
+			const visitPoint = point ?? last;
+			if (visitPoint) {
+				const changed = paintMotionVisitPoint(session, visitPoint);
+				if (changed) {
+					syncMotionSession(session);
+					editor.touch();
+				}
+			}
+			currentMotionSession = session;
+			return session;
+		}
+		if (session !== currentMotionSession || forceVisit) {
+			currentMotionSession = session;
+			const visitPoint = point ?? last;
+			if (visitPoint) {
+				const changed = paintMotionVisitPoint(session, visitPoint);
+				if (changed) {
+					syncMotionSession(session);
+					editor.touch();
+				}
+			}
+		}
+		return session;
+	}
+
+	function createDeferredTarget(layerId: string, frame: number): DeferredTarget | null {
+		const layer = editor.doc.layers.find((item) => item.id === layerId);
+		if (!layer || isGroupLayer(layer)) return null;
+		const width = editor.doc.width;
+		const height = editor.doc.height;
+		const cel = layer.cels[frame] ?? null;
+		const backup = cel ? celToCanvas(cel, width, height) : new Uint32Array(width * height);
+		const tilemap = isTilemapLayer(layer);
+		return {
+			layerId,
+			frame,
+			originalCel: cel ? cloneCel(cel) : null,
+			outside: tilemap ? null : editor.celOutsideCanvas(layerId, frame),
+			buffer: new Uint32Array(backup),
+			backup,
+			tileBefore: tilemap ? new Uint32Array(backup) : null,
+		};
+	}
+
+	function restoreDeferredTarget(target: DeferredTarget): void {
+		const layer = editor.doc.layers.find((item) => item.id === target.layerId);
+		if (!layer || isGroupLayer(layer)) return;
+		if (target.originalCel) {
+			const cel = layer.cels[target.frame] ?? null;
+			if (cel) {
+				copyCelInto(cel, target.originalCel, { keepLinkSetId: true });
+			} else {
+				layer.cels[target.frame] = cloneCel(target.originalCel);
+			}
+		} else {
+			layer.cels[target.frame] = null;
+		}
+	}
+
+	function writeDeferredPreview(target: DeferredTarget): void {
+		editor.syncCelCanvas(target.layerId, target.frame, target.buffer);
+		deferredPreviewDirty = true;
+		editor.touch();
+	}
+
+	function discardDeferredTarget(restore: boolean): void {
+		const target = deferredTarget;
+		deferredTarget = null;
+		deferredChanged = false;
+		if (!target) {
+			deferredPreviewDirty = false;
+			return;
+		}
+		if (restore && deferredPreviewDirty) {
+			restoreDeferredTarget(target);
+			editor.touch();
+		}
+		deferredPreviewDirty = false;
+	}
+
+	function commitDeferredTarget(label: string, snapIndexed = false): boolean {
+		const target = deferredTarget;
+		if (!target) return false;
+		restoreDeferredTarget(target);
+		editor.pushPaintHistory(target.layerId, target.frame, label);
+		editor.syncCelCanvas(target.layerId, target.frame, target.buffer);
+		if (target.tileBefore) {
+			editor.commitTilemapPixelEdit(
+				target.layerId,
+				target.frame,
+				target.tileBefore,
+			);
+		} else if (target.outside) {
+			editor.mergeCelOutside(target.layerId, target.frame, target.outside);
+		} else {
+			editor.tightenCel(target.layerId, target.frame);
+		}
+		if (snapIndexed && editor.indexedMode) editor.snapActiveCelToPalette();
+		editor.touch();
+		deferredTarget = null;
+		deferredPreviewDirty = false;
+		deferredChanged = false;
+		return true;
+	}
+
+	function deferredTargetMatchesActive(): boolean {
+		return (
+			deferredTarget !== null &&
+			deferredTarget.layerId === editor.activeLayerId &&
+			deferredTarget.frame === editor.activeFrame
+		);
+	}
 
 	/** Tilemap stroke state. Tiles are painted by grid cell, not per pixel. */
 	let tileDrawing = false;
 	let tileStrokeTool: ToolId = "tile-pencil";
 	let tileStrokeLast: { col: number; row: number } | null = null;
+	let tileStrokeLastFrame = -1;
+	let tileStrokeFrames = new Set<number>();
 	/** Raster snapshot for pixel tools editing a tilemap layer. */
 	let tilemapPaintSession: {
 		layerId: string;
@@ -218,8 +546,7 @@
 	let curveEnd: Point | null = null;
 	let curveControl1: Point | null = null;
 	let curveControl2: Point | null = null;
-	let curveBackup: Uint32Array | null = null;
-	let curveHistoryPushed = false;
+	let curveHasPreview = false;
 
 	/** Multi-click Isometric Box draft. Non-null origin means a box is in progress. */
 	let isoOrigin = $state<Point | null>(null);
@@ -1339,6 +1666,8 @@
 		stopSpray();
 		resetLasso();
 		resetCurveState(false);
+		clearMotionSessions();
+		discardDeferredTarget(false);
 		untrack(() => {
 			if (isoOrigin) resetIsoBox();
 		});
@@ -1361,7 +1690,6 @@
 
 	$effect(() => {
 		editor.activeLayerId;
-		editor.activeFrame;
 		stopSpray();
 		resetTransformState();
 		if (curvePhase !== "idle") finishCurve();
@@ -1372,10 +1700,21 @@
 	});
 
 	$effect(() => {
+		// Playback changes the active frame while a stroke is in progress.
+		// Continuous tools retarget their live session, deferred tools move
+		// their preview, and one-click drafts keep waiting for their finish.
+		const frame = editor.activeFrame;
+		const layerId = editor.activeLayerId;
+		untrack(() => handleActiveFrameChange(frame, layerId));
+	});
+
+	$effect(() => {
 		editor.historyActionRevision;
 		stopSpray();
 		resetTransformState();
 		if (curvePhase !== "idle") resetCurveState(false);
+		clearMotionSessions();
+		discardDeferredTarget(false);
 		untrack(() => {
 			if (isoOrigin) resetIsoBox();
 		});
@@ -1922,7 +2261,8 @@
 		);
 	}
 
-	function applyAreaTool(cel: Uint32Array, point: Point): boolean {
+	function applyAreaTool(session: MotionSession, point: Point): boolean {
+		const cel = session.buffer;
 		if (strokeTool === "blur") {
 			const changed = blurPixels(
 				cel,
@@ -1934,12 +2274,12 @@
 				editor.blurPower,
 				editor.selection,
 				editor.lockAlpha,
-				strokeAffected,
+				session.affected,
 			);
 			// Blur mixes neighbors into new colors; indexed documents snap the
 			// softened area back onto the palette.
 			if (changed) {
-				syncStrokeBuffer();
+				syncMotionSession(session);
 				editor.snapActiveCelRegionToPalette(
 					point.x,
 					point.y,
@@ -1960,7 +2300,7 @@
 				editor.selection,
 				editor.lockAlpha,
 			);
-			if (changed) syncStrokeBuffer();
+			if (changed) syncMotionSession(session);
 			return changed;
 		}
 		if (strokeTool === "shading") {
@@ -1974,12 +2314,12 @@
 				editor.shadingPower,
 				editor.shadingMode,
 				editor.selection,
-				strokeAffected,
+				session.affected,
 			);
 			// Shading interpolates toward white or black; indexed documents snap
 			// the shaded disk back onto the palette.
 			if (changed) {
-				syncStrokeBuffer();
+				syncMotionSession(session);
 				editor.snapActiveCelRegionToPalette(
 					point.x,
 					point.y,
@@ -2009,8 +2349,13 @@
 			}
 
 			const point = last;
-			const cel = strokeBuffer;
-			if (!point || !cel) return;
+			if (!point) return;
+			const previous = currentMotionSession;
+			const session = activateMotionSession(point);
+			if (!session) return;
+			// A frame switch starts its visit with one stamp; let the next tick
+			// accumulate normally on the new frame.
+			if (session !== previous) return;
 
 			const now = performance.now();
 			const elapsed = Math.min(0.25, (now - sprayLastTick) / 1000);
@@ -2020,16 +2365,20 @@
 			if (count < 1) return;
 			sprayAccumulator -= count;
 
-			if (sprayAt(cel, point, Math.min(count, 128))) {
-				syncStrokeBuffer();
+			if (sprayAt(session.buffer, point, Math.min(count, 128))) {
+				syncMotionSession(session);
 				editor.touch();
 			}
 		}, 30);
 	}
 
-	function drawShape(cel: Uint32Array, end: Point): void {
-		if (!backup || !start) return;
-		cel.set(backup);
+	function drawShapeInto(
+		cel: Uint32Array,
+		backupPixels: Uint32Array,
+		startPoint: Point,
+		end: Point,
+	): void {
+		cel.set(backupPixels);
 
 		const color = strokeColor;
 		const stroke = (x: number, y: number) => stampAt(cel, x, y, color);
@@ -2050,11 +2399,11 @@
 		const pixelPerfect = editor.pixelPerfectFor(strokeTool);
 
 		if (strokeTool === "line") {
-			plotLine(start.x, start.y, end.x, end.y, stroke);
+			plotLine(startPoint.x, startPoint.y, end.x, end.y, stroke);
 		} else if (strokeTool === "shape") {
 			const minSide = Math.min(
-				Math.abs(end.x - start.x),
-				Math.abs(end.y - start.y),
+				Math.abs(end.x - startPoint.x),
+				Math.abs(end.y - startPoint.y),
 			);
 			if (
 				pixelPerfect &&
@@ -2065,8 +2414,8 @@
 				const path: Point[] = [];
 				plotShape(
 					editor.shapeKind,
-					start.x,
-					start.y,
+					startPoint.x,
+					startPoint.y,
 					end.x,
 					end.y,
 					false,
@@ -2078,8 +2427,8 @@
 			} else {
 				plotShape(
 					editor.shapeKind,
-					start.x,
-					start.y,
+					startPoint.x,
+					startPoint.y,
 					end.x,
 					end.y,
 					editor.shapeFilled,
@@ -2089,17 +2438,14 @@
 		}
 	}
 
-	function drawGradient(
-		cel: Uint32Array,
-		end: Point,
-		onFirstChange: () => void,
-	): boolean {
-		if (!backup || !start) return false;
-		cel.set(backup);
+	/** Redraws the gradient preview over a deferred target's original pixels. */
+	function drawGradientInto(target: DeferredTarget, end: Point): boolean {
+		if (!start) return false;
+		target.buffer.set(target.backup);
 
 		const tolerance = Math.round((editor.gradientTolerance / 100) * 255);
-		const changed = gradientPixels(
-			cel,
+		return gradientPixels(
+			target.buffer,
 			editor.doc.width,
 			editor.doc.height,
 			start.x,
@@ -2114,15 +2460,8 @@
 			editor.gradientDither,
 			editor.selection,
 			editor.lockAlpha,
-			onFirstChange,
+			() => {},
 		);
-		// A gradient interpolates between two colors; indexed documents snap
-		// every resulting step back onto the palette.
-		if (changed) {
-			syncStrokeBuffer();
-			editor.snapActiveCelToPalette();
-		}
-		return changed;
 	}
 
 	function placeText(origin: Point, secondary: boolean): void {
@@ -2191,14 +2530,15 @@
 		strokeOutside = null;
 	}
 
-	function drawCurvePreview(cel: Uint32Array): void {
-		if (!curveBackup || !curveStart || !curveEnd) return;
-		cel.set(curveBackup);
+	function drawCurvePreview(): void {
+		const target = deferredTarget;
+		if (!target || !curveStart || !curveEnd) return;
+		target.buffer.set(target.backup);
 
 		const control1 = curveControl1 ?? curveStart;
 		const control2 = curveControl2 ?? curveEnd;
 		const stroke = (x: number, y: number) =>
-			stampAt(cel, x, y, strokeColor);
+			stampAt(target.buffer, x, y, strokeColor);
 
 		const rawPath: Point[] = [];
 		plotCubicCurve(
@@ -2218,41 +2558,75 @@
 				? filterPixelPerfectPath(rawPath)
 				: rawPath;
 		for (const point of path) stroke(point.x, point.y);
-		syncStrokeBuffer();
-		editor.touch();
+		curveHasPreview = true;
+		writeDeferredPreview(target);
+	}
+
+	function switchDeferredTargetForActiveFrame(): void {
+		if (deferredTargetMatchesActive()) return;
+		const hadTarget = deferredTarget !== null;
+		if (deferredTarget) {
+			if (deferredPreviewDirty) {
+				restoreDeferredTarget(deferredTarget);
+				editor.touch();
+			}
+			deferredTarget = null;
+			deferredPreviewDirty = false;
+		}
+		const next = createDeferredTarget(editor.activeLayerId, editor.activeFrame);
+		if (!next) return;
+		deferredTarget = next;
+		if (!hadTarget) return;
+		if (drawing && (strokeTool === "shape" || strokeTool === "line")) {
+			if (!start || !last) return;
+			drawShapeInto(next.buffer, next.backup, start, last);
+			writeDeferredPreview(next);
+			deferredChanged = true;
+		} else if (drawing && strokeTool === "gradient") {
+			if (!last) return;
+			deferredChanged = drawGradientInto(next, last);
+			writeDeferredPreview(next);
+		} else if (curvePhase !== "idle" && curveHasPreview) {
+			drawCurvePreview();
+		}
+	}
+
+	function ensureDeferredTargetForActiveFrame(): DeferredTarget | null {
+		if (!deferredTarget) {
+			deferredTarget = createDeferredTarget(
+				editor.activeLayerId,
+				editor.activeFrame,
+			);
+		} else if (!deferredTargetMatchesActive()) {
+			switchDeferredTargetForActiveFrame();
+		}
+		return deferredTarget;
 	}
 
 	function resetCurveState(restorePreview: boolean): void {
-		if (restorePreview && curveBackup) {
-			const cel = strokeBuffer ?? beginStrokeBuffer(true);
-			cel.set(curveBackup);
-			syncStrokeBuffer();
-			if (editor.activeTilemapLayer) editor.refreshActiveTilemap();
-			else finalizeStrokeBuffer();
-			editor.touch();
-			strokeBuffer = null;
-			strokeOutside = null;
-			// The preview was never committed to tiles, so discard the session.
-			tilemapPaintSession = null;
-		}
-
+		discardDeferredTarget(restorePreview);
 		curvePhase = "idle";
 		curveDragging = false;
 		curveStart = null;
 		curveEnd = null;
 		curveControl1 = null;
 		curveControl2 = null;
-		curveBackup = null;
-		curveHistoryPushed = false;
+		curveHasPreview = false;
 	}
 
 	function finishCurve(): void {
-		resetCurveState(false);
-		finalizeStrokeBuffer();
-		editor.touch();
-		strokeBuffer = null;
-		strokeOutside = null;
-		commitTilemapPixelSession();
+		if (curveHasPreview && deferredTarget) {
+			commitDeferredTarget(TOOL_BY_ID.curve.label);
+		} else {
+			discardDeferredTarget(true);
+		}
+		curvePhase = "idle";
+		curveDragging = false;
+		curveStart = null;
+		curveEnd = null;
+		curveControl1 = null;
+		curveControl2 = null;
+		curveHasPreview = false;
 	}
 
 	function resetIsoBox(): void {
@@ -2625,17 +2999,18 @@
 		return [...pixels.values()];
 	}
 
-	function repaintPixelPerfectStroke(cel: Uint32Array): void {
-		if (!backup) return;
-		cel.set(backup);
+	function repaintPixelPerfectStroke(session: MotionSession): void {
+		if (!session.backup) return;
+		session.buffer.set(session.backup);
 
-		for (const point of strokePath) {
-			paintAt(cel, point.x, point.y);
+		for (const point of session.path) {
+			paintAt(session.buffer, point.x, point.y);
 		}
 	}
 
-	function updatePixelPerfectStroke(cel: Uint32Array, point: Point): void {
-		const from = last ?? point;
+	function updatePixelPerfectStroke(session: MotionSession, point: Point): void {
+		const cel = session.buffer;
+		const from = session.last ?? point;
 		const newPoints: Point[] = [];
 
 		plotLine(from.x, from.y, point.x, point.y, (x, y) => {
@@ -2645,7 +3020,7 @@
 
 		let removed = false;
 		for (const next of newPoints) {
-			if (appendPixelPerfectPointTo(strokePath, next.x, next.y)) removed = true;
+			if (appendPixelPerfectPointTo(session.path, next.x, next.y)) removed = true;
 		}
 
 		if (removed) {
@@ -2654,12 +3029,12 @@
 			// painted, and a removed pixel's footprint may overlap neighboring
 			// stamps (or their symmetry copies). Erasing the elbow alone used
 			// to skip the new points, which left gaps in the stroke.
-			repaintPixelPerfectStroke(cel);
+			repaintPixelPerfectStroke(session);
 		} else {
 			for (const next of newPoints) paintAt(cel, next.x, next.y);
 		}
 
-		last = point;
+		session.last = point;
 	}
 
 	function pickColor(point: Point, slot: "primary" | "secondary"): void {
@@ -2719,22 +3094,59 @@
 		tileDrawing = true;
 		tileStrokeTool = tool;
 		tileStrokeLast = cell;
+		tileStrokeLastFrame = editor.activeFrame;
+		tileStrokeFrames = new Set([editor.activeFrame]);
 		editor.pushHistory(TOOL_BY_ID[tool].label);
 
 		const erase = tool === "tile-eraser";
 		if (paintTileCell(cell, erase)) editor.refreshActiveTilemap();
 	}
 
-	function updateTileGesture(point: Point): boolean {
+	/** Starts this frame's visit while the pointer stays down during playback. */
+	function activateTileFrameVisit(): boolean {
+		if (!tileDrawing) return false;
+		const point = last;
+		if (!point) return false;
+		const frame = editor.activeFrame;
+		if (tileStrokeLastFrame === frame) return false;
+		tileStrokeLastFrame = frame;
+		if (!tileStrokeFrames.has(frame)) {
+			tileStrokeFrames.add(frame);
+			editor.pushHistory(TOOL_BY_ID[tileStrokeTool].label);
+		}
+		const erase = tileStrokeTool === "tile-eraser";
 		const cell = tileCellFromPoint(point);
-		if (!cell) return false;
+		let changed = false;
+		if (cell) {
+			if (paintTileCell(cell, erase)) changed = true;
+			tileStrokeLast = cell;
+		} else {
+			tileStrokeLast = null;
+		}
+		if (changed) editor.refreshActiveTilemap();
+		return changed;
+	}
+
+	function updateTileGesture(point: Point): boolean {
 		if (!tileDrawing) return false;
 		const erase = tileStrokeTool === "tile-eraser";
 		let changed = false;
+		if (tileStrokeLastFrame !== editor.activeFrame) {
+			changed = activateTileFrameVisit();
+		}
+		const cell = tileCellFromPoint(point);
+		if (!cell) {
+			if (changed) editor.refreshActiveTilemap();
+			return changed;
+		}
+		const frame = editor.activeFrame;
 		if (tileStrokeLast) {
-			changed = paintTileLine(tileStrokeLast, cell, erase);
+			if (paintTileLine(tileStrokeLast, cell, erase)) changed = true;
+		} else if (paintTileCell(cell, erase)) {
+			changed = true;
 		}
 		tileStrokeLast = cell;
+		tileStrokeLastFrame = frame;
 		if (changed) editor.refreshActiveTilemap();
 		return changed;
 	}
@@ -2742,6 +3154,35 @@
 	function finishTileGesture(): void {
 		tileDrawing = false;
 		tileStrokeLast = null;
+		tileStrokeLastFrame = -1;
+		tileStrokeFrames.clear();
+	}
+
+	function handleActiveFrameChange(_frame: number, layerId: string): void {
+		if (drawing) {
+			if (CONTINUOUS_PAINT_TOOLS.has(strokeTool)) {
+				if (layerId === editor.activeLayerId) activateMotionSession(last);
+				return;
+			}
+			if (DEFERRED_DRAG_TOOLS.has(strokeTool)) {
+				switchDeferredTargetForActiveFrame();
+				return;
+			}
+			return;
+		}
+		if (curvePhase !== "idle") {
+			switchDeferredTargetForActiveFrame();
+			return;
+		}
+		if (tileDrawing) {
+			activateTileFrameVisit();
+			return;
+		}
+		// A pending multi-click Isometric Box keeps its draft across frames
+		// and commits to whichever frame is active when the last point lands.
+		if (isoOrigin) return;
+		stopSpray();
+		resetTransformState();
 	}
 
 	/** Captures the pre-stroke raster when a normal tool edits a tilemap. */
@@ -5243,9 +5684,9 @@
 			const point = pixelFromEvent(event);
 			if (!point) return;
 			event.preventDefault();
-			editor.playing = false;
 			setCursor(point);
 			capturePointer(event);
+			last = point;
 			beginTileGesture(tool, point, event);
 			return;
 		}
@@ -5272,7 +5713,7 @@
 		if (!point) return;
 
 		event.preventDefault();
-		editor.playing = false;
+		if (!PAINT_TOOLS.has(tool)) editor.playing = false;
 		setCursor(point);
 		capturePointer(event);
 
@@ -5409,36 +5850,47 @@
 		if (tool === "text") {
 			placeText(point, secondary);
 			commitTilemapPixelSession();
+			last = null;
 			return;
 		}
-		const cel = beginStrokeBuffer(tool === "curve" && curvePhase !== "idle");
-		startTilemapPixelSession(cel);
 
 		if (tool === "curve") {
 			if (curvePhase === "idle") {
 				if (editor.selection && !isPointSelected(point)) return;
-				strokeColor = secondary ? editor.secondaryCurrentColor : editor.currentColor;
+				strokeColor = secondary
+					? editor.secondaryCurrentColor
+					: editor.currentColor;
 				strokeMirrors = editor.mirrorAxes;
 				strokeRadial = editor.radialSymmetry;
 				captureStrokeInk("curve");
+				discardDeferredTarget(false);
+				deferredTarget = createDeferredTarget(
+					editor.activeLayerId,
+					editor.activeFrame,
+				);
+				deferredPreviewDirty = false;
+				deferredChanged = false;
 				curveStart = point;
 				curveEnd = point;
 				curveControl1 = point;
 				curveControl2 = point;
-				curveBackup = new Uint32Array(cel);
-				curveHistoryPushed = false;
+				curveHasPreview = false;
 				curvePhase = "base";
 				curveDragging = true;
+				last = point;
 				return;
 			}
 
+			const target = ensureDeferredTargetForActiveFrame();
+			if (!target) return;
 			if (curvePhase === "adjust1") {
 				curveControl1 = point;
 			} else if (curvePhase === "adjust2") {
 				curveControl2 = point;
 			}
 			curveDragging = true;
-			drawCurvePreview(cel);
+			last = point;
+			if (curveHasPreview) drawCurvePreview();
 			return;
 		}
 
@@ -5455,6 +5907,8 @@
 			// against the final pixels, then only record history if something
 			// actually changes.
 			if (editor.floating) editor.commitFloatingSelection();
+			const cel = beginStrokeBuffer();
+			startTilemapPixelSession(cel);
 			const tolerance = Math.round((editor.fillTolerance / 100) * 255);
 			const changed = fillPixels(
 				cel,
@@ -5479,9 +5933,9 @@
 				syncStrokeBuffer();
 				finalizeStrokeBuffer();
 				editor.touch();
-				strokeBuffer = null;
-				strokeOutside = null;
 			}
+			strokeBuffer = null;
+			strokeOutside = null;
 			commitTilemapPixelSession();
 			return;
 		}
@@ -5489,51 +5943,58 @@
 		if (tool === "gradient") {
 			// The gradient is only committed after the pointer moves, so a
 			// click does not create an empty history entry.
-			backup = new Uint32Array(cel);
+			discardDeferredTarget(false);
+			deferredTarget = createDeferredTarget(
+				editor.activeLayerId,
+				editor.activeFrame,
+			);
+			if (!deferredTarget) return;
+			deferredPreviewDirty = false;
+			deferredChanged = false;
 			drawing = true;
 			start = point;
 			last = point;
-			gradientHistoryPushed = false;
-			strokePath = [];
 			strokePixelPerfect = false;
 			return;
 		}
 
-		editor.pushPaintHistory(
-			layer.id,
-			editor.activeFrame,
-			TOOL_BY_ID[tool].label,
-		);
-		backup = new Uint32Array(cel);
+		if (CONTINUOUS_PAINT_TOOLS.has(tool)) {
+			drawing = true;
+			start = point;
+			last = point;
+			strokePixelPerfect = editor.pixelPerfectFor(tool);
+			clearMotionSessions();
+			const session = createMotionSession(editor.activeFrame);
+			if (!session) {
+				drawing = false;
+				start = null;
+				last = null;
+				return;
+			}
+			currentMotionSession = session;
+			const changed = paintMotionVisitPoint(session, point);
+			if (changed) {
+				syncMotionSession(session);
+				editor.touch();
+			}
+			if (tool === "spray") startSpray();
+			return;
+		}
+
+		// Shape and line preview live on the current frame and commit once when
+		// the pointer is released, targeting whichever frame is active then.
+		discardDeferredTarget(false);
+		deferredTarget = createDeferredTarget(editor.activeLayerId, editor.activeFrame);
+		if (!deferredTarget) return;
+		deferredPreviewDirty = false;
+		deferredChanged = false;
 		drawing = true;
 		start = point;
 		last = point;
 		strokePixelPerfect = editor.pixelPerfectFor(tool);
-		strokePath = strokePixelPerfect ? [point] : [];
-		// Blur and shading touch each pixel at most once per pointer press, so
-		// dragging back over the same area cannot double-apply the effect.
-		strokeAffected =
-			tool === "blur" || tool === "shading"
-				? new Uint8Array(editor.doc.width * editor.doc.height)
-				: null;
-
-		if (tool === "spray") {
-			if (sprayAt(cel, point, 1)) {
-				syncStrokeBuffer();
-				editor.touch();
-			}
-			startSpray();
-		} else if (tool === "blur" || tool === "jumble" || tool === "shading") {
-			if (applyAreaTool(cel, point)) editor.touch();
-		} else if (tool === "pencil" || tool === "eraser") {
-			paintAt(cel, point.x, point.y);
-			syncStrokeBuffer();
-			editor.touch();
-		} else {
-			drawShape(cel, point);
-			syncStrokeBuffer();
-			editor.touch();
-		}
+		drawShapeInto(deferredTarget.buffer, deferredTarget.backup, point, point);
+		writeDeferredPreview(deferredTarget);
+		deferredChanged = true;
 	}
 
 	function handlePointerMove(event: PointerEvent): void {
@@ -5557,6 +6018,7 @@
 			const point = pixelFromEvent(event, true);
 			if (point) {
 				setCursor(point);
+				last = point;
 				updateTileGesture(point);
 			}
 			return;
@@ -5666,26 +6128,22 @@
 			if (curvePhase === "base" && curveDragging) {
 				if (!curveEnd || curveEnd.x !== point.x || curveEnd.y !== point.y) {
 					curveEnd = point;
-					if (!curveHistoryPushed) {
-						editor.pushPaintHistory(
-							editor.activeLayerId,
-							editor.activeFrame,
-							TOOL_BY_ID.curve.label,
-						);
-						curveHistoryPushed = true;
-					}
-					if (strokeBuffer) drawCurvePreview(strokeBuffer);
+					last = point;
+					ensureDeferredTargetForActiveFrame();
+					drawCurvePreview();
 				}
 				return;
 			}
 
 			if (curveDragging) {
+				ensureDeferredTargetForActiveFrame();
 				if (curvePhase === "adjust1") {
 					curveControl1 = point;
 				} else if (curvePhase === "adjust2") {
 					curveControl2 = point;
 				}
-				if (strokeBuffer) drawCurvePreview(strokeBuffer);
+				last = point;
+				drawCurvePreview();
 			}
 			return;
 		}
@@ -5698,48 +6156,80 @@
 		}
 
 		if (!drawing || !point) return;
-		const cel = strokeBuffer;
-		if (!cel) return;
+		const previousPoint = last;
+		last = point;
 
-		let changed = false;
-		if (strokeTool === "pencil" || strokeTool === "eraser") {
-			if (strokePixelPerfect) {
-				updatePixelPerfectStroke(cel, point);
-			} else {
-				const from = last ?? point;
-				plotLine(from.x, from.y, point.x, point.y, (x, y) => paintAt(cel, x, y));
-				last = point;
+		if (CONTINUOUS_PAINT_TOOLS.has(strokeTool)) {
+			const activeSession = findMotionSession(
+				editor.activeLayerId,
+				editor.activeFrame,
+			);
+			if (!activeSession || activeSession !== currentMotionSession) {
+				// Entering a frame starts a fresh visit there with one stamp.
+				activateMotionSession(point);
+				return;
 			}
-			changed = true;
-		} else if (strokeTool === "spray") {
-			// The spray timer paints while the pointer is held still.
-			last = point;
-		} else if (strokeTool === "blur" || strokeTool === "jumble" || strokeTool === "shading") {
-			if (!last || last.x !== point.x || last.y !== point.y) {
-				last = point;
-				changed = applyAreaTool(cel, point);
-			}
-		} else if (strokeTool === "gradient") {
-			if (!last || last.x !== point.x || last.y !== point.y) {
-				last = point;
-				changed = drawGradient(cel, point, () => {
-					if (gradientHistoryPushed) return;
-					editor.pushPaintHistory(
-						editor.activeLayerId,
-						editor.activeFrame,
-						TOOL_BY_ID.gradient.label,
+			const session = activeSession;
+			const cel = session.buffer;
+
+			let changed = false;
+			if (strokeTool === "pencil" || strokeTool === "eraser") {
+				if (strokePixelPerfect) {
+					updatePixelPerfectStroke(session, point);
+				} else {
+					const from = session.last ?? point;
+					plotLine(from.x, from.y, point.x, point.y, (x, y) =>
+						paintAt(cel, x, y),
 					);
-					gradientHistoryPushed = true;
-				});
+					session.last = point;
+				}
+				changed = true;
+			} else if (strokeTool === "spray") {
+				// The spray timer paints while the pointer is held still.
+				session.last = point;
+			} else if (
+				strokeTool === "blur" ||
+				strokeTool === "jumble" ||
+				strokeTool === "shading"
+			) {
+				if (
+					!session.last ||
+					session.last.x !== point.x ||
+					session.last.y !== point.y
+				) {
+					session.last = point;
+					changed = applyAreaTool(session, point);
+				}
 			}
-		} else {
-			drawShape(cel, point);
-			changed = true;
+			if (changed) {
+				syncMotionSession(session);
+				editor.touch();
+			}
+			return;
 		}
-		if (changed) {
-			syncStrokeBuffer();
-			editor.touch();
+
+		if (strokeTool === "gradient") {
+			const target = ensureDeferredTargetForActiveFrame();
+			if (!target) return;
+			if (
+				previousPoint &&
+				previousPoint.x === point.x &&
+				previousPoint.y === point.y
+			) {
+				return;
+			}
+			deferredChanged = drawGradientInto(target, point);
+			writeDeferredPreview(target);
+			return;
 		}
+
+		// Shape and line previews follow the active frame; the result commits
+		// to whichever frame is active on pointer up.
+		const target = ensureDeferredTargetForActiveFrame();
+		if (!target || !start) return;
+		drawShapeInto(target.buffer, target.backup, start, point);
+		writeDeferredPreview(target);
+		deferredChanged = true;
 	}
 
 	function handlePointerUp(event: PointerEvent): void {
@@ -5761,6 +6251,7 @@
 
 		if (tileDrawing) {
 			finishTileGesture();
+			last = null;
 			releasePointer(event);
 			setCursor(pixelFromEvent(event));
 			return;
@@ -5802,6 +6293,7 @@
 		}
 
 		if (curvePhase !== "idle") {
+			ensureDeferredTargetForActiveFrame();
 			if (curveDragging) {
 				if (curvePhase === "base") {
 					if (
@@ -5809,7 +6301,7 @@
 						!curveEnd ||
 						(curveStart.x === curveEnd.x && curveStart.y === curveEnd.y)
 					) {
-						resetCurveState(curveHistoryPushed);
+						resetCurveState(curveHasPreview);
 					} else {
 						curvePhase = "adjust1";
 					}
@@ -5855,21 +6347,36 @@
 
 		if (drawing) {
 			stopSpray();
-			const commit = strokeTool !== "gradient" || gradientHistoryPushed;
-			drawing = false;
-			backup = null;
-			start = null;
-			last = null;
-			strokePath = [];
+			const tool = strokeTool;
+			if (CONTINUOUS_PAINT_TOOLS.has(tool)) {
+				drawing = false;
+				for (const session of motionSessions) finalizeMotionSession(session);
+				clearMotionSessions();
+				editor.touch();
+			} else if (tool === "gradient") {
+				ensureDeferredTargetForActiveFrame();
+				drawing = false;
+				if (deferredChanged) {
+					commitDeferredTarget(TOOL_BY_ID.gradient.label, true);
+				} else {
+					discardDeferredTarget(true);
+				}
+			} else if (tool === "shape" || tool === "line") {
+				ensureDeferredTargetForActiveFrame();
+				drawing = false;
+				if (deferredTarget && deferredPreviewDirty) {
+					commitDeferredTarget(TOOL_BY_ID[tool].label);
+				} else {
+					discardDeferredTarget(true);
+				}
+			} else {
+				drawing = false;
+			}
 			strokePixelPerfect = false;
-			gradientHistoryPushed = false;
 			strokeMirrors = [];
 			strokeRadial = null;
-			strokeAffected = null;
-			if (commit) {
-				finalizeStrokeBuffer();
-				editor.touch();
-			}
+			start = null;
+			last = null;
 			strokeBuffer = null;
 			strokeOutside = null;
 		}

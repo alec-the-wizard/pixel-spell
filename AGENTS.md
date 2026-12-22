@@ -279,7 +279,9 @@ Pixels are packed little-endian RGBA:
 4. Shape tools restore the backup cel on each move and redraw from the start point, so the preview is non-destructive until pointer up.
 5. Fill and eyedropper are single-click operations; the gradient tool previews from a backup cel while dragging.
 6. Every pixel change calls `editor.touch()`.
-7. Blur and shading keep a per-gesture coverage mask (`strokeAffected` in `CanvasStage`) that `blurPixels`/`shadingPixels` receive as their final `affected` argument. Marked pixels are skipped and processed ones are marked, so holding the button and sweeping never applies the effect to a pixel twice; releasing and pressing again starts a fresh mask. Jumble intentionally keeps re-scrambling on every pass.
+7. Blur and shading keep per-session coverage masks (`MotionSession.affected` in `CanvasStage`) that `blurPixels`/`shadingPixels` receive as their final `affected` argument. Marked pixels are skipped and processed ones are marked, so holding the button and sweeping never applies the effect to a pixel twice; releasing and pressing again starts a fresh mask. Jumble intentionally keeps re-scrambling on every pass.
+
+Motion drawing (drawing while the animation plays): paint tools never pause playback. `CanvasStage` keeps per-frame `MotionSession` buffers for continuous tools (`pencil`, `eraser`, `spray`, `blur`, `jumble`, `shading`) and commits one `pushPaintHistory` entry per painted frame; linked cels share one session/buffer. Tile pencil/eraser track per-frame history entries and continue painting on the active frame. One-shot/drag tools use a `DeferredTarget` preview that follows the active frame and commits once via `commitDeferredTarget` to the frame active at pointer up/final click (`fill`, `text`, and `isometric-box` commit synchronously to the active frame). `handleActiveFrameChange` retargets the live gesture when playback advances the frame; do not restore the old behavior that stopped playback on pointer down.
 
 When adding a tool:
 
