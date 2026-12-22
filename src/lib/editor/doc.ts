@@ -3,6 +3,7 @@ import {
 	celPixelAt,
 	cloneCel,
 	createCanvasCel,
+	createEmptyCel,
 } from "./cel.js";
 import { packColor } from "./color.js";
 import { uid } from "./ids.js";
@@ -38,9 +39,7 @@ export function createLayer(
 		visible: true,
 		locked: false,
 		opacity: 1,
-		cels: Array.from({ length: frameCount }, () =>
-			createCanvasCel(width, height),
-		),
+		cels: Array.from({ length: frameCount }, () => createEmptyCel()),
 	};
 }
 
@@ -180,9 +179,11 @@ export function createDoc(
 	);
 
 	if (background !== "transparent") {
-		layer.cels[0]!.pixels.fill(
+		const cel = createCanvasCel(width, height);
+		cel.pixels.fill(
 			packColor(background === "white" ? "#ffffff" : "#000000"),
 		);
+		layer.cels[0] = cel;
 	}
 
 	const defaultPalette = createDefaultPalette();

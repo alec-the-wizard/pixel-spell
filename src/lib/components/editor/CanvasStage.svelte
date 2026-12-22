@@ -90,6 +90,7 @@
 	import { preferences } from "$lib/editor/preferences.svelte.js";
 	import { isSelectionTool, TOOL_BY_ID, usesBrush } from "$lib/editor/tools.js";
 	import type {
+		Cel,
 		Guide,
 		GuideOrientation,
 		MirrorAxis,
@@ -134,11 +135,13 @@
 	let onionFrameCanvas: HTMLCanvasElement | null = null;
 	let gridCanvas: HTMLCanvasElement | undefined;
 	let mirrorCanvas: HTMLCanvasElement | undefined;
+	let celBoundsCanvas: HTMLCanvasElement | undefined;
 	let rulerCanvas: HTMLCanvasElement | undefined;
 	let brushPreviewCanvas = $state<HTMLCanvasElement | undefined>();
 	let textPreviewCanvas = $state<HTMLCanvasElement | undefined>();
 	let floatingCanvas: HTMLCanvasElement | null = null;
 	let mirrorCanvasHasContent = false;
+	let celBoundsCanvasHasContent = false;
 	let rulerCanvasHasContent = false;
 	/** Marching-ants dash phase in CSS pixels; animation is driven by the overlay loop. */
 	let marchingAntsPhase = 0;
@@ -151,15 +154,24 @@
 	let backup: Uint32Array | null = null;
 	/** Full-canvas working buffer for the active cel during a gesture. */
 	let strokeBuffer: Uint32Array | null = null;
+	/** Off-canvas part of the active cel captured before canvas-indexed edits. */
+	let strokeOutside: Cel | null = null;
 
 	function syncStrokeBuffer(): void {
 		if (strokeBuffer) editor.syncActiveCelCanvas(strokeBuffer);
 	}
 
-	function beginStrokeBuffer(): Uint32Array {
+	function beginStrokeBuffer(preserveOutside = false): Uint32Array {
 		const buffer = editor.activeCelCanvasPixels();
+		if (!preserveOutside) strokeOutside = editor.activeCelOutsideCanvas();
 		strokeBuffer = buffer;
 		return buffer;
+	}
+
+	function finalizeStrokeBuffer(): void {
+		if (editor.activeTilemapLayer) return;
+		if (strokeOutside) editor.mergeActiveCelOutside(strokeOutside);
+		else editor.tightenActiveCel();
 	}
 	/** Packed color captured on pointer down, so the whole stroke stays consistent. */
 	let strokeColor = 0;
@@ -1141,6 +1153,43 @@
 	});
 
 	$effect(() => {
+		// Highlight off-canvas active cel bounds whenever geometry or view moves.
+		editor.viewport;
+		editor.panX;
+		editor.panY;
+		editor.rotation;
+		editor.activeLayerId;
+		editor.activeFrame;
+		editor.revision;
+		editor.structureRevision;
+		editor.historyActionRevision;
+		editor.doc.width;
+		editor.doc.height;
+		const cel = editor.activeLayer?.cels[editor.activeFrame] ?? null;
+		if (cel) {
+			cel.x;
+			cel.y;
+			cel.width;
+			cel.height;
+		}
+		zoom;
+		canvasWidth;
+		canvasHeight;
+		if (
+			(!cel ||
+				(cel.x >= 0 &&
+					cel.y >= 0 &&
+					cel.x + cel.width <= editor.doc.width &&
+					cel.y + cel.height <= editor.doc.height)) &&
+			!celBoundsCanvasHasContent
+		) {
+			return;
+		}
+		const id = requestAnimationFrame(drawCelBoundsOverlay);
+		return () => cancelAnimationFrame(id);
+	});
+
+	$effect(() => {
 		// Rulers are a screen-space overlay; draw them only while enabled.
 		editor.showRulers;
 		editor.viewport;
@@ -2066,8 +2115,11 @@
 		editor.pushPaintHistory(layer.id, editor.activeFrame, TOOL_BY_ID.text.label);
 		cel.set(trial);
 		syncStrokeBuffer();
+		finalizeStrokeBuffer();
 		if (editor.indexedMode) editor.snapActiveCelToPalette();
 		else editor.touch();
+		strokeBuffer = null;
+		strokeOutside = null;
 	}
 
 	function drawCurvePreview(cel: Uint32Array): void {
@@ -2103,10 +2155,14 @@
 
 	function resetCurveState(restorePreview: boolean): void {
 		if (restorePreview && curveBackup) {
-			const cel = strokeBuffer ?? beginStrokeBuffer();
+			const cel = strokeBuffer ?? beginStrokeBuffer(true);
 			cel.set(curveBackup);
 			syncStrokeBuffer();
+			if (editor.activeTilemapLayer) editor.refreshActiveTilemap();
+			else finalizeStrokeBuffer();
 			editor.touch();
+			strokeBuffer = null;
+			strokeOutside = null;
 			// The preview was never committed to tiles, so discard the session.
 			tilemapPaintSession = null;
 		}
@@ -2123,6 +2179,10 @@
 
 	function finishCurve(): void {
 		resetCurveState(false);
+		finalizeStrokeBuffer();
+		editor.touch();
+		strokeBuffer = null;
+		strokeOutside = null;
 		commitTilemapPixelSession();
 	}
 
@@ -2244,8 +2304,11 @@
 		);
 		for (const [index, color] of writes) cel[index] = color;
 		syncStrokeBuffer();
+		finalizeStrokeBuffer();
 		if (editor.indexedMode) editor.snapActiveCelToPalette();
 		else editor.touch();
+		strokeBuffer = null;
+		strokeOutside = null;
 		commitTilemapPixelSession();
 	}
 
@@ -4324,6 +4387,82 @@
 		mirrorCanvasHasContent = true;
 	}
 
+	/** Draws yellow dashed cel bounds only outside the canvas area. */
+	function drawCelBoundsOverlay(): void {
+		if (!celBoundsCanvas || !stage) return;
+		const cel = editor.activeLayer?.cels[editor.activeFrame] ?? null;
+		const docWidth = editor.doc.width;
+		const docHeight = editor.doc.height;
+		const hasOutsidePixels =
+			!!cel &&
+			(cel.x < 0 ||
+				cel.y < 0 ||
+				cel.x + cel.width > docWidth ||
+				cel.y + cel.height > docHeight);
+
+		if (!hasOutsidePixels || !cel) {
+			if (!celBoundsCanvasHasContent) return;
+			const context = celBoundsCanvas.getContext("2d");
+			if (context) {
+				context.setTransform(1, 0, 0, 1, 0, 0);
+				context.clearRect(
+					0,
+					0,
+					celBoundsCanvas.width,
+					celBoundsCanvas.height,
+				);
+			}
+			celBoundsCanvasHasContent = false;
+			return;
+		}
+
+		const width = Math.max(1, Math.round(stageRect.width));
+		const height = Math.max(1, Math.round(stageRect.height));
+		const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+		const bufferWidth = Math.round(width * dpr);
+		const bufferHeight = Math.round(height * dpr);
+		if (
+			celBoundsCanvas.width !== bufferWidth ||
+			celBoundsCanvas.height !== bufferHeight
+		) {
+			celBoundsCanvas.width = bufferWidth;
+			celBoundsCanvas.height = bufferHeight;
+			celBoundsCanvasHasContent = false;
+		}
+		const context = celBoundsCanvas.getContext("2d");
+		if (!context) return;
+
+		context.setTransform(1, 0, 0, 1, 0, 0);
+		context.clearRect(0, 0, bufferWidth, bufferHeight);
+
+		const centerX = width / 2 + editor.panX;
+		const centerY = height / 2 + editor.panY;
+		context.setTransform(dpr, 0, 0, dpr, 0, 0);
+		context.translate(centerX, centerY);
+		context.rotate((editor.rotation * Math.PI) / 180);
+		context.translate(-canvasWidth / 2, -canvasHeight / 2);
+
+		// Clip to everything outside the canvas so the canvas visually covers
+		// the hidden parts of the cel outline.
+		const outsideClip = new Path2D();
+		const extent = 100_000;
+		outsideClip.rect(-extent, -extent, extent * 2, extent * 2);
+		outsideClip.rect(0, 0, canvasWidth, canvasHeight);
+		context.save();
+		context.clip(outsideClip, "evenodd");
+		context.lineWidth = 1.5;
+		context.setLineDash([6, 4]);
+		context.strokeStyle = "rgba(250, 204, 21, 0.95)";
+		context.strokeRect(
+			cel.x * zoom,
+			cel.y * zoom,
+			cel.width * zoom,
+			cel.height * zoom,
+		);
+		context.restore();
+		celBoundsCanvasHasContent = true;
+	}
+
 	/** Rounds a screen-spacing target to a friendly 1/2/5 × 10ⁿ step. */
 	function niceRulerStep(target: number): number {
 		const safe = Math.max(0.5, target);
@@ -5181,7 +5320,7 @@
 			commitTilemapPixelSession();
 			return;
 		}
-		const cel = beginStrokeBuffer();
+		const cel = beginStrokeBuffer(tool === "curve" && curvePhase !== "idle");
 		startTilemapPixelSession(cel);
 
 		if (tool === "curve") {
@@ -5247,7 +5386,10 @@
 			);
 			if (changed) {
 				syncStrokeBuffer();
+				finalizeStrokeBuffer();
 				editor.touch();
+				strokeBuffer = null;
+				strokeOutside = null;
 			}
 			commitTilemapPixelSession();
 			return;
@@ -5633,8 +5775,12 @@
 			strokeMirrors = [];
 			strokeRadial = null;
 			strokeAffected = null;
-			if (commit) editor.touch();
+			if (commit) {
+				finalizeStrokeBuffer();
+				editor.touch();
+			}
 			strokeBuffer = null;
+			strokeOutside = null;
 		}
 		commitTilemapPixelSession();
 		releasePointer(event);
@@ -6025,6 +6171,12 @@
 
 		<canvas
 			bind:this={mirrorCanvas}
+			class="pointer-events-none absolute inset-0 h-full w-full"
+			aria-hidden="true"
+		></canvas>
+
+		<canvas
+			bind:this={celBoundsCanvas}
 			class="pointer-events-none absolute inset-0 h-full w-full"
 			aria-hidden="true"
 		></canvas>

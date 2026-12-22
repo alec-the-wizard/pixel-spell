@@ -15,6 +15,7 @@ import {
 	resizeCelBounds,
 	resizeCelToCanvas,
 	scaleCelToCanvas,
+	tightenCel,
 } from "../src/lib/editor/cel.js";
 import { hexToRgb, packColor, unpackColor } from "../src/lib/editor/color.js";
 import {
@@ -684,9 +685,17 @@ function assertLayerGroups(): void {
 		throw new Error("erase blend mode did not clear the backdrop");
 	}
 	const intersectDoc = createDoc(2, 1);
-	intersectDoc.layers[0]!.cels[0]!.pixels.set([packColor("#ff0000"), 0]);
+	intersectDoc.layers[0]!.cels[0] = createCel(
+		new Uint32Array([packColor("#ff0000"), 0]),
+		2,
+		1,
+	);
 	const intersectTop = createLayer("intersect", 2, 1, 1);
-	intersectTop.cels[0]!.pixels.fill(packColor("#0000ff"));
+	intersectTop.cels[0] = createCel(
+		new Uint32Array([packColor("#0000ff"), 0]),
+		2,
+		1,
+	);
 	intersectTop.blendMode = "intersection";
 	intersectDoc.layers.push(intersectTop);
 	const intersectResult = compositeFrame(intersectDoc, 0);
@@ -697,9 +706,17 @@ function assertLayerGroups(): void {
 		throw new Error("intersection blend mode changed");
 	}
 	const matchDoc = createDoc(2, 1);
-	matchDoc.layers[0]!.cels[0]!.pixels.set([packColor("#ff0000"), packColor("#ff0000")]);
+	matchDoc.layers[0]!.cels[0] = createCel(
+		new Uint32Array([packColor("#ff0000"), packColor("#ff0000")]),
+		2,
+		1,
+	);
 	const matchTop = createLayer("match", 2, 1, 1);
-	matchTop.cels[0]!.pixels.set([packColor("#ff0000"), packColor("#0000ff")]);
+	matchTop.cels[0] = createCel(
+		new Uint32Array([packColor("#ff0000"), packColor("#0000ff")]),
+		2,
+		1,
+	);
 	matchTop.blendMode = "match-colors";
 	matchDoc.layers.push(matchTop);
 	const matchResult = compositeFrame(matchDoc, 0);
@@ -724,9 +741,17 @@ function assertLayerGroups(): void {
 
 	// Clipping to the composited content below (2×1 canvas).
 	const clipDoc = createDoc(2, 1);
-	clipDoc.layers[0]!.cels[0]!.pixels.set([packColor("#ff0000"), 0]);
+	clipDoc.layers[0]!.cels[0] = createCel(
+		new Uint32Array([packColor("#ff0000"), 0]),
+		2,
+		1,
+	);
 	const clipped = createLayer("clipped", 2, 1, 1);
-	clipped.cels[0]!.pixels.fill(packColor("#0000ff"));
+	clipped.cels[0] = createCel(
+		new Uint32Array(2).fill(packColor("#0000ff")),
+		2,
+		1,
+	);
 	clipped.clipping = true;
 	clipDoc.layers.push(clipped);
 	const clipResult = compositeFrame(clipDoc, 0);
@@ -774,8 +799,10 @@ function assertLayerGroups(): void {
 	inner.blendMode = "multiply";
 	inner.clipping = true;
 	inner.parentId = outer.id;
+	inner.cels[0] = createCel(new Uint32Array(4), 2, 2);
 	inner.cels[0]!.pixels[0] = packColor("#123456", 200);
 	const plain = createLayer("Plain", 2, 2, 1);
+	plain.cels[0] = createCel(new Uint32Array(4), 2, 2);
 	plain.cels[0]!.pixels[1] = packColor("#abcdef");
 	round.layers.push(plain, outer, inner);
 
@@ -807,7 +834,10 @@ function assertLayerGroups(): void {
 	if (restoredInner!.cels[0]!.pixels[0] !== packColor("#123456", 200)) {
 		throw new Error("group round-trip child pixel changed");
 	}
-	if (restoredPlain!.cels[0]!.pixels[1] !== packColor("#abcdef")) {
+	if (
+		celToCanvas(restoredPlain!.cels[0]!, 2, 2)[1] !==
+		packColor("#abcdef")
+	) {
 		throw new Error("group round-trip plain pixel changed");
 	}
 
@@ -1382,6 +1412,11 @@ function assertIndexedColor(): void {
 	// Whole-document snapping keeps buffers linked.
 	const doc = createDoc(2, 2, "transparent", "indexed");
 	const layer = doc.layers[0]!;
+	layer.cels[0] = createCel(
+		new Uint32Array(4).fill(packColor("#f00020")),
+		2,
+		2,
+	);
 	layer.cels[0]!.pixels.fill(packColor("#f00020"));
 	const changed = snapDocToPalette(doc, palette);
 	if (changed !== 4) {
@@ -2709,7 +2744,12 @@ assertProjectRoundtrip(sliceDoc, "slices");
 	sparseDoc.frames = [{ id: "f0" }, { id: "f1" }, { id: "f2" }];
 	const layer = sparseDoc.layers[0]!;
 	const linked = createCel(
-		new Uint32Array([packColor("#ff0000"), packColor("#00ff00"), 0, 0]),
+		new Uint32Array([
+			packColor("#ff0000"),
+			packColor("#00ff00"),
+			0,
+			packColor("#0000ff"),
+		]),
 		2,
 		2,
 		1,
@@ -2777,6 +2817,24 @@ assertProjectRoundtrip(sliceDoc, "slices");
 	if (grown.x !== 0 || grown.y !== 1 || grown.pixels[5] !== packColor("#ff0000")) {
 		throw new Error("resizeCelBounds did not preserve document-space pixels");
 	}
+	const padded = createCel(
+		new Uint32Array([0, 0, 0, 0, 0, packColor("#ff0000"), 0, 0, 0]),
+		3,
+		3,
+		10,
+		20,
+	);
+	const tight = tightenCel(padded);
+	if (
+		!tight ||
+		tight.x !== 12 ||
+		tight.y !== 21 ||
+		tight.width !== 1 ||
+		tight.height !== 1 ||
+		tight.pixels.length !== 1
+	) {
+		throw new Error("tightenCel did not shrink to painted content");
+	}
 }
 
 // --- Palette ramps and cycling -------------------------------------------
@@ -2829,7 +2887,8 @@ measure("exportGif 128x128x12", 4, 1, () => {
 function assertTimelapse(): void {
 	const doc = createDoc(2, 2);
 	const layer = doc.layers[0]!;
-	const base = new Uint32Array(layer.cels[0]!.pixels);
+	const base = new Uint32Array(4);
+	layer.cels[0] = createCel(new Uint32Array(base), 2, 2);
 	const afterFirst = new Uint32Array(base);
 	afterFirst[0] = packColor("#ff0000");
 	const afterSecond = new Uint32Array(afterFirst);
@@ -2882,8 +2941,12 @@ function assertTimelapse(): void {
 
 	// A structural entry restores the whole earlier document.
 	const fullDoc = createDoc(2, 2);
-	fullDoc.layers[0]!.cels[0]!.pixels.fill(packColor("#0000ff"));
-	doc.layers[0]!.cels[0]!.pixels.set(afterSecond);
+	fullDoc.layers[0]!.cels[0] = createCel(
+		new Uint32Array(4).fill(packColor("#0000ff")),
+		2,
+		2,
+	);
+	doc.layers[0]!.cels[0] = createCel(new Uint32Array(afterSecond), 2, 2);
 	const withFull = buildTimelapseDoc(
 		doc,
 		[{ kind: "full", doc: fullDoc }],

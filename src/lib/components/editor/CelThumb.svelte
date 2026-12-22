@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { celToCanvas } from "$lib/editor/cel.js";
+	import { celContentBounds } from "$lib/editor/cel.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
 	import { clearThumbnail, drawThumbnail } from "$lib/editor/render.js";
 	import type { Layer } from "$lib/editor/types.js";
@@ -35,8 +35,31 @@
 				clearThumbnail(canvas, 44);
 				return;
 			}
-			const pixels = celToCanvas(cel, doc.width, doc.height);
-			drawThumbnail(canvas, pixels, doc.width, doc.height, 44);
+			const bounds = celContentBounds(cel);
+			if (!bounds) {
+				clearThumbnail(canvas, 44);
+				return;
+			}
+			const localX = bounds.x - cel.x;
+			const localY = bounds.y - cel.y;
+			if (
+				localX === 0 &&
+				localY === 0 &&
+				bounds.width === cel.width &&
+				bounds.height === cel.height
+			) {
+				drawThumbnail(canvas, cel.pixels, cel.width, cel.height, 44);
+				return;
+			}
+			const cropped = new Uint32Array(bounds.width * bounds.height);
+			for (let y = 0; y < bounds.height; y++) {
+				const sourceStart = (localY + y) * cel.width + localX;
+				cropped.set(
+					cel.pixels.subarray(sourceStart, sourceStart + bounds.width),
+					y * bounds.width,
+				);
+			}
+			drawThumbnail(canvas, cropped, bounds.width, bounds.height, 44);
 		});
 		return () => {
 			if (pending) {

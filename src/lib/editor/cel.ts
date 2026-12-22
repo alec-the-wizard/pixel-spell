@@ -95,6 +95,11 @@ export function createCanvasCel(
 	);
 }
 
+/** Smallest valid empty cel: 1×1 transparent at the origin. */
+export function createEmptyCel(linkSetId?: string): Cel {
+	return createCel(new Uint32Array(1), 1, 1, 0, 0, linkSetId);
+}
+
 /** Deep-clones one cel, preserving its bounds and explicit link identity. */
 export function cloneCel(
 	cel: Cel,
@@ -182,6 +187,156 @@ export function setCelPixelAt(
 	return true;
 }
 
+/**
+ * Returns a snapshot of a cel's painted pixels that lie outside the document
+ * canvas, or null when all painted pixels are inside. Used to preserve
+ * off-canvas artwork while canvas-indexed tools edit the visible canvas.
+ */
+export function extractCelOutsideCanvas(
+	cel: Cel,
+	docWidth: number,
+	docHeight: number,
+): Cel | null {
+	let minX = Infinity;
+	let minY = Infinity;
+	let maxX = -Infinity;
+	let maxY = -Infinity;
+	for (let y = 0; y < cel.height; y++) {
+		const docY = cel.y + y;
+		for (let x = 0; x < cel.width; x++) {
+			const docX = cel.x + x;
+			if (
+				docX >= 0 &&
+				docX < docWidth &&
+				docY >= 0 &&
+				docY < docHeight
+			) {
+				continue;
+			}
+			if ((cel.pixels[y * cel.width + x]! >>> 24) === 0) continue;
+			if (docX < minX) minX = docX;
+			if (docX > maxX) maxX = docX;
+			if (docY < minY) minY = docY;
+			if (docY > maxY) maxY = docY;
+		}
+	}
+	if (maxX < minX || maxY < minY) return null;
+	const width = maxX - minX + 1;
+	const height = maxY - minY + 1;
+	const pixels = new Uint32Array(width * height);
+	for (let y = 0; y < cel.height; y++) {
+		const docY = cel.y + y;
+		const targetY = docY - minY;
+		if (targetY < 0 || targetY >= height) continue;
+		for (let x = 0; x < cel.width; x++) {
+			const docX = cel.x + x;
+			if (
+				docX >= 0 &&
+				docX < docWidth &&
+				docY >= 0 &&
+				docY < docHeight
+			) {
+				continue;
+			}
+			const targetX = docX - minX;
+			if (targetX < 0 || targetX >= width) continue;
+			const value = cel.pixels[y * cel.width + x]!;
+			if ((value >>> 24) !== 0) {
+				pixels[targetY * width + targetX] = value;
+			}
+		}
+	}
+	return createCel(
+		pixels,
+		width,
+		height,
+		minX,
+		minY,
+		cel.linkSetId,
+	);
+}
+
+/**
+ * Merges a previously extracted off-canvas snapshot back into `cel`, treating
+ * the existing cel's pixels inside the canvas as authoritative. Used after
+ * canvas-indexed editing paths write a full-canvas working buffer.
+ */
+export function mergeCelWithOutside(
+	cel: Cel,
+	outside: Cel | null,
+	docWidth: number,
+	docHeight: number,
+): boolean {
+	const insideBounds = celContentBoundsInCanvas(cel, docWidth, docHeight);
+	const outsideBounds = outside ? celContentBounds(outside) : null;
+	if (!insideBounds && !outsideBounds) return tightenCelInPlace(cel);
+	let minX = Infinity;
+	let minY = Infinity;
+	let maxX = -Infinity;
+	let maxY = -Infinity;
+	if (insideBounds) {
+		minX = Math.min(minX, insideBounds.x);
+		minY = Math.min(minY, insideBounds.y);
+		maxX = Math.max(maxX, insideBounds.x + insideBounds.width - 1);
+		maxY = Math.max(maxY, insideBounds.y + insideBounds.height - 1);
+	}
+	if (outsideBounds) {
+		minX = Math.min(minX, outsideBounds.x);
+		minY = Math.min(minY, outsideBounds.y);
+		maxX = Math.max(maxX, outsideBounds.x + outsideBounds.width - 1);
+		maxY = Math.max(maxY, outsideBounds.y + outsideBounds.height - 1);
+	}
+	const width = maxX - minX + 1;
+	const height = maxY - minY + 1;
+	const pixels = new Uint32Array(width * height);
+	// Authoritative pixels from the current cel inside the canvas and union.
+	const x0 = Math.max(0, cel.x, minX);
+	const y0 = Math.max(0, cel.y, minY);
+	const x1 = Math.min(docWidth, cel.x + cel.width, maxX + 1);
+	const y1 = Math.min(docHeight, cel.y + cel.height, maxY + 1);
+	if (x1 > x0 && y1 > y0) {
+		const copyWidth = x1 - x0;
+		for (let y = y0; y < y1; y++) {
+			const sourceStart = (y - cel.y) * cel.width + (x0 - cel.x);
+			const targetStart = (y - minY) * width + (x0 - minX);
+			pixels.set(
+				cel.pixels.subarray(sourceStart, sourceStart + copyWidth),
+				targetStart,
+			);
+		}
+	}
+	// Preserve non-transparent pixels from the outside snapshot.
+	if (outside) {
+		for (let y = 0; y < outside.height; y++) {
+			const docY = outside.y + y;
+			const targetY = docY - minY;
+			if (targetY < 0 || targetY >= height) continue;
+			for (let x = 0; x < outside.width; x++) {
+				const docX = outside.x + x;
+				if (
+					docX >= 0 &&
+					docX < docWidth &&
+					docY >= 0 &&
+					docY < docHeight
+				) {
+					continue;
+				}
+				const value = outside.pixels[y * outside.width + x]!;
+				if ((value >>> 24) === 0) continue;
+				const targetX = docX - minX;
+				if (targetX < 0 || targetX >= width) continue;
+				pixels[targetY * width + targetX] = value;
+			}
+		}
+	}
+	cel.pixels = pixels;
+	cel.width = width;
+	cel.height = height;
+	cel.x = minX;
+	cel.y = minY;
+	return tightenCelInPlace(cel);
+}
+
 /** Copies a cel into a full-canvas pixel buffer, clipping to the canvas. */
 export function celToCanvas(
 	cel: Cel,
@@ -266,6 +421,107 @@ export function celContentBounds(cel: Cel): PixelBounds | null {
 		width: local.width,
 		height: local.height,
 	};
+}
+
+/** Copies the opaque rectangle out of a cel into a fresh tight cel. */
+function cropCelToLocalBounds(
+	cel: Cel,
+	bounds: PixelBounds,
+): Cel {
+	const pixels = new Uint32Array(bounds.width * bounds.height);
+	for (let y = 0; y < bounds.height; y++) {
+		const sourceStart = (bounds.y + y) * cel.width + bounds.x;
+		pixels.set(
+			cel.pixels.subarray(sourceStart, sourceStart + bounds.width),
+			y * bounds.width,
+		);
+	}
+	return {
+		pixels,
+		width: bounds.width,
+		height: bounds.height,
+		x: cel.x + bounds.x,
+		y: cel.y + bounds.y,
+		...(cel.linkSetId ? { linkSetId: cel.linkSetId } : {}),
+	};
+}
+
+/**
+ * Returns a copy tightened to the minimum rectangle containing its painted
+ * pixels. Empty cels collapse to a 1×1 transparent cel unless `keepEmpty` is
+ * false.
+ */
+export function tightenCel(cel: Cel, keepEmpty = true): Cel | null {
+	const bounds = opaqueBoundsInRect(
+		cel.pixels,
+		cel.width,
+		cel.height,
+		0,
+		0,
+		cel.width,
+		cel.height,
+	);
+	if (!bounds) {
+		return keepEmpty ? createEmptyCel(cel.linkSetId) : null;
+	}
+	if (
+		bounds.x === 0 &&
+		bounds.y === 0 &&
+		bounds.width === cel.width &&
+		bounds.height === cel.height
+	) {
+		return cloneCel(cel);
+	}
+	return cropCelToLocalBounds(cel, bounds);
+}
+
+/**
+ * Mutates a cel so its bounds tightly wrap its painted pixels. Returns true
+ * when geometry changed. Preserves the cel object (and link identity) so
+ * linked frames update together.
+ */
+export function tightenCelInPlace(cel: Cel): boolean {
+	const bounds = opaqueBoundsInRect(
+		cel.pixels,
+		cel.width,
+		cel.height,
+		0,
+		0,
+		cel.width,
+		cel.height,
+	);
+	if (!bounds) {
+		const changed =
+			cel.width !== 1 ||
+			cel.height !== 1 ||
+			cel.x !== 0 ||
+			cel.y !== 0 ||
+			cel.pixels.length !== 1 ||
+			cel.pixels[0] !== 0;
+		if (changed) {
+			cel.pixels = new Uint32Array(1);
+			cel.width = 1;
+			cel.height = 1;
+			cel.x = 0;
+			cel.y = 0;
+		}
+		return changed;
+	}
+	if (
+		bounds.x === 0 &&
+		bounds.y === 0 &&
+		bounds.width === cel.width &&
+		bounds.height === cel.height
+	) {
+		return false;
+	}
+	const tight = cropCelToLocalBounds(cel, bounds);
+	cel.pixels = tight.pixels;
+	cel.width = tight.width;
+	cel.height = tight.height;
+	cel.x = tight.x;
+	cel.y = tight.y;
+	return true;
 }
 
 /** Tight non-transparent bounds of a cel clipped to the document canvas. */
@@ -563,55 +819,32 @@ export function scaleCelToCanvas(
 				cel.pixels[sourceRow + (sourceX - cel.x)] ?? 0;
 		}
 	}
-	return createCel(
-		pixels,
-		width,
-		height,
-		x0,
-		y0,
-		cel.linkSetId,
-	);
+	const scaled = createCel(pixels, width, height, x0, y0, cel.linkSetId);
+	return tightenCel(scaled, true) ?? createEmptyCel(cel.linkSetId);
 }
 
 /**
- * Applies canvas resize/crop offsets to a cel, clipping it to the new canvas
- * bounds. Returns null when the cel no longer intersects the canvas.
+ * Applies canvas resize/crop offsets to a cel. Off-canvas content is kept:
+ * the cel is translated with the canvas and then tightened to its pixels.
  */
 export function resizeCelToCanvas(
 	cel: Cel,
-	oldWidth: number,
-	oldHeight: number,
-	newWidth: number,
-	newHeight: number,
+	_oldWidth: number,
+	_oldHeight: number,
+	_newWidth: number,
+	_newHeight: number,
 	offsetX: number,
 	offsetY: number,
 ): Cel | null {
-	const nextX = cel.x + offsetX;
-	const nextY = cel.y + offsetY;
-	const x0 = Math.max(0, nextX);
-	const y0 = Math.max(0, nextY);
-	const x1 = Math.min(newWidth, nextX + cel.width);
-	const y1 = Math.min(newHeight, nextY + cel.height);
-	if (x1 <= x0 || y1 <= y0) return null;
-	const width = x1 - x0;
-	const height = y1 - y0;
-	const pixels = new Uint32Array(width * height);
-	for (let y = 0; y < height; y++) {
-		const sourceStart =
-			(y0 + y - cel.y) * cel.width + (x0 - cel.x);
-		pixels.set(
-			cel.pixels.subarray(sourceStart, sourceStart + width),
-			y * width,
-		);
-	}
-	return createCel(
-		pixels,
-		width,
-		height,
-		x0,
-		y0,
+	const shifted = createCel(
+		new Uint32Array(cel.pixels),
+		cel.width,
+		cel.height,
+		cel.x + offsetX,
+		cel.y + offsetY,
 		cel.linkSetId,
 	);
+	return tightenCel(shifted, true) ?? createEmptyCel(cel.linkSetId);
 }
 
 /** Returns true when a cel has no pixels with non-zero alpha. */
