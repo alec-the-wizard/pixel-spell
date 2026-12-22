@@ -7,6 +7,7 @@
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { Slider } from "$lib/components/ui/slider/index.js";
 	import { Switch } from "$lib/components/ui/switch/index.js";
+	import { celToCanvas } from "$lib/editor/cel.js";
 	import { packColor } from "$lib/editor/color.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
 	import {
@@ -54,10 +55,10 @@
 		};
 		let total = 0;
 		for (const layer of targets) {
-			const cel = layer.cels[editor.activeFrame];
+			const cel = layer.cels[editor.activeFrame] ?? null;
 			if (cel) {
 				total += countColorReplacement(
-					cel,
+					celToCanvas(cel, editor.doc.width, editor.doc.height),
 					editor.doc.width,
 					editor.doc.height,
 					options,

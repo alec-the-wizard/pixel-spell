@@ -107,10 +107,17 @@ export function contentBoundsOf(doc: PixelDoc): PixelBounds | null {
 		for (let frame = 0; frame < doc.frames.length; frame++) {
 			const cel = layer.cels[frame];
 			if (!cel) continue;
-			for (let y = 0; y < doc.height; y++) {
-				const rowStart = y * doc.width;
-				for (let x = 0; x < doc.width; x++) {
-					if ((cel[rowStart + x]! >>> 24) === 0) continue;
+			const x0 = Math.max(0, cel.x);
+			const y0 = Math.max(0, cel.y);
+			const x1 = Math.min(doc.width, cel.x + cel.width);
+			const y1 = Math.min(doc.height, cel.y + cel.height);
+			if (x1 <= x0 || y1 <= y0) continue;
+			for (let y = y0; y < y1; y++) {
+				const rowStart = (y - cel.y) * cel.width + (x0 - cel.x);
+				for (let x = x0; x < x1; x++) {
+					if ((cel.pixels[rowStart + (x - x0)]! >>> 24) === 0) {
+						continue;
+					}
 					if (x < minX) minX = x;
 					if (x > maxX) maxX = x;
 					if (y < minY) minY = y;

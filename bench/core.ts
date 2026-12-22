@@ -9,6 +9,13 @@
  */
 import { MAX_CANVAS_SIZE } from "../src/lib/editor/canvas.js";
 import { CANVAS_SIZE_PRESETS } from "../src/lib/editor/canvas-presets.js";
+import {
+	celToCanvas,
+	createCel,
+	resizeCelBounds,
+	resizeCelToCanvas,
+	scaleCelToCanvas,
+} from "../src/lib/editor/cel.js";
 import { hexToRgb, packColor, unpackColor } from "../src/lib/editor/color.js";
 import {
 	COLOR_MODELS,
@@ -186,22 +193,22 @@ function makeDoc(
 	}));
 	doc.layers = [];
 	for (let layerIndex = 0; layerIndex < layerCount; layerIndex++) {
-		const cels: Uint32Array[] = [];
+		const cels = [];
 		for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
-			const cel = new Uint32Array(width * height);
+			const pixels = new Uint32Array(width * height);
 			// Sparse pixel-art style content: ~18% coverage, a few flat colors.
-			for (let index = 0; index < cel.length; index++) {
+			for (let index = 0; index < pixels.length; index++) {
 				if (random() > 0.18) continue;
 				const paletteIndex = Math.floor(random() * 8);
 				const alpha = random() > 0.85 ? 128 : 255;
-				cel[index] = packColor(
+				pixels[index] = packColor(
 					["#000000", "#1d2b53", "#7e2553", "#008751", "#ab5236", "#ff004d", "#29adff", "#ffec27"][
 						paletteIndex
 					]!,
 					alpha,
 				);
 			}
-			cels.push(cel);
+			cels.push(createCel(pixels, width, height));
 		}
 		doc.layers.push({
 			id: `layer-${layerIndex}`,
@@ -561,13 +568,25 @@ function assertProjectRoundtrip(doc: PixelDoc, label: string): void {
 			throw new Error(`${label}: layer lock changed`);
 		}
 		for (let frame = 0; frame < doc.frames.length; frame++) {
-			const original = originalLayer.cels[frame]!;
-			const restored = restoredLayer.cels[frame]!;
-			if (original.length !== restored.length) {
+			const original = originalLayer.cels[frame] ?? null;
+			const restored = restoredLayer.cels[frame] ?? null;
+			if ((original === null) !== (restored === null)) {
+				throw new Error(`${label}: cel presence changed`);
+			}
+			if (!original || !restored) continue;
+			if (
+				original.x !== restored.x ||
+				original.y !== restored.y ||
+				original.width !== restored.width ||
+				original.height !== restored.height
+			) {
+				throw new Error(`${label}: cel bounds changed`);
+			}
+			if (original.pixels.length !== restored.pixels.length) {
 				throw new Error(`${label}: cel length changed`);
 			}
-			for (let index = 0; index < original.length; index++) {
-				if (original[index] !== restored[index]) {
+			for (let index = 0; index < original.pixels.length; index++) {
+				if (original.pixels[index] !== restored.pixels[index]) {
 					throw new Error(`${label}: pixel mismatch`);
 				}
 			}
@@ -643,9 +662,9 @@ function assertLayerGroups(): void {
 	];
 	for (const [mode, expected] of blendCases) {
 		const doc = createDoc(1, 1);
-		doc.layers[0]!.cels[0]![0] = packColor("#ff0000");
+		doc.layers[0]!.cels[0]!.pixels[0] = packColor("#ff0000");
 		const top = createLayer("top", 1, 1, 1);
-		top.cels[0]![0] = packColor("#0000ff");
+		top.cels[0]!.pixels[0] = packColor("#0000ff");
 		top.blendMode = mode;
 		doc.layers.push(top);
 		const result = compositeFrame(doc, 0)[0]!;
@@ -656,18 +675,18 @@ function assertLayerGroups(): void {
 
 	// Pixelorama special modes: erase, intersection, and match colors.
 	const eraseDoc = createDoc(1, 1);
-	eraseDoc.layers[0]!.cels[0]![0] = packColor("#ff0000");
+	eraseDoc.layers[0]!.cels[0]!.pixels[0] = packColor("#ff0000");
 	const eraser = createLayer("eraser", 1, 1, 1);
-	eraser.cels[0]![0] = packColor("#0000ff");
+	eraser.cels[0]!.pixels[0] = packColor("#0000ff");
 	eraser.blendMode = "erase";
 	eraseDoc.layers.push(eraser);
 	if (compositeFrame(eraseDoc, 0)[0] !== 0) {
 		throw new Error("erase blend mode did not clear the backdrop");
 	}
 	const intersectDoc = createDoc(2, 1);
-	intersectDoc.layers[0]!.cels[0]!.set([packColor("#ff0000"), 0]);
+	intersectDoc.layers[0]!.cels[0]!.pixels.set([packColor("#ff0000"), 0]);
 	const intersectTop = createLayer("intersect", 2, 1, 1);
-	intersectTop.cels[0]!.fill(packColor("#0000ff"));
+	intersectTop.cels[0]!.pixels.fill(packColor("#0000ff"));
 	intersectTop.blendMode = "intersection";
 	intersectDoc.layers.push(intersectTop);
 	const intersectResult = compositeFrame(intersectDoc, 0);
@@ -678,9 +697,9 @@ function assertLayerGroups(): void {
 		throw new Error("intersection blend mode changed");
 	}
 	const matchDoc = createDoc(2, 1);
-	matchDoc.layers[0]!.cels[0]!.set([packColor("#ff0000"), packColor("#ff0000")]);
+	matchDoc.layers[0]!.cels[0]!.pixels.set([packColor("#ff0000"), packColor("#ff0000")]);
 	const matchTop = createLayer("match", 2, 1, 1);
-	matchTop.cels[0]!.set([packColor("#ff0000"), packColor("#0000ff")]);
+	matchTop.cels[0]!.pixels.set([packColor("#ff0000"), packColor("#0000ff")]);
 	matchTop.blendMode = "match-colors";
 	matchDoc.layers.push(matchTop);
 	const matchResult = compositeFrame(matchDoc, 0);
@@ -691,12 +710,12 @@ function assertLayerGroups(): void {
 		throw new Error("match-colors blend mode changed");
 	}
 	const passDoc = createDoc(1, 1);
-	passDoc.layers[0]!.cels[0]![0] = packColor("#ff0000");
+	passDoc.layers[0]!.cels[0]!.pixels[0] = packColor("#ff0000");
 	const passGroup = createGroup("pass");
 	passGroup.blendMode = "pass-through";
 	passGroup.opacity = 0.25;
 	const passChild = createLayer("pass child", 1, 1, 1);
-	passChild.cels[0]![0] = packColor("#0000ff");
+	passChild.cels[0]!.pixels[0] = packColor("#0000ff");
 	passChild.parentId = passGroup.id;
 	passDoc.layers.push(passGroup, passChild);
 	if (compositeFrame(passDoc, 0)[0] !== packColor("#0000ff")) {
@@ -705,9 +724,9 @@ function assertLayerGroups(): void {
 
 	// Clipping to the composited content below (2×1 canvas).
 	const clipDoc = createDoc(2, 1);
-	clipDoc.layers[0]!.cels[0]!.set([packColor("#ff0000"), 0]);
+	clipDoc.layers[0]!.cels[0]!.pixels.set([packColor("#ff0000"), 0]);
 	const clipped = createLayer("clipped", 2, 1, 1);
-	clipped.cels[0]!.fill(packColor("#0000ff"));
+	clipped.cels[0]!.pixels.fill(packColor("#0000ff"));
 	clipped.clipping = true;
 	clipDoc.layers.push(clipped);
 	const clipResult = compositeFrame(clipDoc, 0);
@@ -724,7 +743,7 @@ function assertLayerGroups(): void {
 	const group = createGroup("G");
 	group.opacity = 0.5;
 	const child = createLayer("child", 1, 1, 1);
-	child.cels[0]![0] = packColor("#0000ff");
+	child.cels[0]!.pixels[0] = packColor("#0000ff");
 	child.parentId = group.id;
 	groupOpacityDoc.layers.push(group, child);
 	const go = unpackColor(compositeFrame(groupOpacityDoc, 0)[0]!);
@@ -734,11 +753,11 @@ function assertLayerGroups(): void {
 
 	// Group blend mode (multiply over red → black).
 	const groupBlendDoc = createDoc(1, 1);
-	groupBlendDoc.layers[0]!.cels[0]![0] = packColor("#ff0000");
+	groupBlendDoc.layers[0]!.cels[0]!.pixels[0] = packColor("#ff0000");
 	const groupBlend = createGroup("G2");
 	groupBlend.blendMode = "multiply";
 	const groupChild = createLayer("child2", 1, 1, 1);
-	groupChild.cels[0]![0] = packColor("#0000ff");
+	groupChild.cels[0]!.pixels[0] = packColor("#0000ff");
 	groupChild.parentId = groupBlend.id;
 	groupBlendDoc.layers.push(groupBlend, groupChild);
 	if ((compositeFrame(groupBlendDoc, 0)[0]! & 0x00ffffff) !== 0) {
@@ -755,9 +774,9 @@ function assertLayerGroups(): void {
 	inner.blendMode = "multiply";
 	inner.clipping = true;
 	inner.parentId = outer.id;
-	inner.cels[0]![0] = packColor("#123456", 200);
+	inner.cels[0]!.pixels[0] = packColor("#123456", 200);
 	const plain = createLayer("Plain", 2, 2, 1);
-	plain.cels[0]![1] = packColor("#abcdef");
+	plain.cels[0]!.pixels[1] = packColor("#abcdef");
 	round.layers.push(plain, outer, inner);
 
 	const bytes = serializeProject(round, "groups", 0, plain.id);
@@ -785,10 +804,10 @@ function assertLayerGroups(): void {
 	if (restoredInner!.blendMode !== "multiply") {
 		throw new Error("group round-trip child blend changed");
 	}
-	if (restoredInner!.cels[0]![0] !== packColor("#123456", 200)) {
+	if (restoredInner!.cels[0]!.pixels[0] !== packColor("#123456", 200)) {
 		throw new Error("group round-trip child pixel changed");
 	}
-	if (restoredPlain!.cels[0]![1] !== packColor("#abcdef")) {
+	if (restoredPlain!.cels[0]!.pixels[1] !== packColor("#abcdef")) {
 		throw new Error("group round-trip plain pixel changed");
 	}
 
@@ -809,19 +828,17 @@ function assertLayerGroups(): void {
 	grid.transforms = new Uint8Array(grid.cols * grid.rows);
 	grid.transforms[1] = 4;
 	tileLayer.tilemaps = [grid];
-	tileLayer.cels[0] = rasterizeTilemap(
-		tileLayer,
-		0,
-		tileset,
+	tileLayer.cels[0] = createCel(
+		rasterizeTilemap(tileLayer, 0, tileset, 32, 32),
 		32,
 		32,
 	);
 	tileDoc.layers = [tileLayer];
 	tileDoc.tilesets = [tileset];
-	if (tileLayer.cels[0]![0] !== packColor("#ff8800")) {
+	if (tileLayer.cels[0]!.pixels[0] !== packColor("#ff8800")) {
 		throw new Error("tilemap rasterization lost the first tile");
 	}
-	if (tileLayer.cels[0]![16] !== packColor("#ff8800")) {
+	if (tileLayer.cels[0]!.pixels[16] !== packColor("#ff8800")) {
 		throw new Error("tilemap rasterization lost the second tile");
 	}
 	const isoTileset = createTileset("Iso", 16, 16, "isometric");
@@ -875,7 +892,7 @@ function assertLayerGroups(): void {
 	const innerEffectGroup = createGroup("Inner effects", outerEffectGroup.id);
 	const effectLayer = createLayer("Effect child", 1, 1, 1);
 	effectLayer.parentId = innerEffectGroup.id;
-	effectLayer.cels[0]![0] = packColor("#ff0000");
+	effectLayer.cels[0]!.pixels[0] = packColor("#ff0000");
 	const innerReplace = createGroupEffect("color-replace");
 	innerReplace.options.from = "#ff0000";
 	innerReplace.options.to = "#00ff00";
@@ -889,7 +906,7 @@ function assertLayerGroups(): void {
 	if (compositeFrame(effectDoc, 0)[0] !== packColor("#ffff00")) {
 		throw new Error("nested group effect order changed");
 	}
-	if (effectLayer.cels[0]![0] !== packColor("#ff0000")) {
+	if (effectLayer.cels[0]!.pixels[0] !== packColor("#ff0000")) {
 		throw new Error("group effect mutated its source cel");
 	}
 
@@ -1255,13 +1272,13 @@ function assertPaletteAnalysis(): void {
 	const doc = createDoc(4, 4);
 	doc.frames = [{ id: "frame-0" }, { id: "frame-1" }];
 	const layer = doc.layers[0]!;
-	layer.cels = doc.frames.map(() => new Uint32Array(16));
-	layer.cels[0]!.set([
+	layer.cels = doc.frames.map(() => createCel(new Uint32Array(16), 4, 4));
+	layer.cels[0]!.pixels.set([
 		packColor("#ff0000"),
 		packColor("#00ff00"),
 		packColor("#123456"),
 	]);
-	layer.cels[1]!.set([packColor("#ff0000"), packColor("#ff0000", 64)]);
+	layer.cels[1]!.pixels.set([packColor("#ff0000"), packColor("#ff0000", 64)]);
 
 	const palette = ["#ff0000", "#00ff00", "#0000ff", "#ffffff"];
 	const unused = unusedPaletteColors(doc, palette);
@@ -1365,12 +1382,12 @@ function assertIndexedColor(): void {
 	// Whole-document snapping keeps buffers linked.
 	const doc = createDoc(2, 2, "transparent", "indexed");
 	const layer = doc.layers[0]!;
-	layer.cels[0]!.fill(packColor("#f00020"));
+	layer.cels[0]!.pixels.fill(packColor("#f00020"));
 	const changed = snapDocToPalette(doc, palette);
 	if (changed !== 4) {
 		throw new Error("indexed document snapping pixel count changed");
 	}
-	if (layer.cels[0]![0] !== packColor("#ff0000")) {
+	if (layer.cels[0]!.pixels[0] !== packColor("#ff0000")) {
 		throw new Error("indexed document snapping missed artwork");
 	}
 	if (cloneDoc(doc).colorMode !== "indexed") {
@@ -1553,8 +1570,8 @@ function assertSheetMetadata(): void {
 		{ id: "tag-run", name: "run", from: 3, to: 3, color: "#ef4444" },
 	];
 	const layer = doc.layers[0]!;
-	layer.cels = doc.frames.map(() => new Uint32Array(16));
-	layer.cels[1]!.set([
+	layer.cels = doc.frames.map(() => createCel(new Uint32Array(16), 4, 4));
+	layer.cels[1]!.pixels.set([
 		0, 0, 0, 0,
 		0, packColor("#ff0000"), packColor("#ff0000"), 0,
 		0, packColor("#ff0000"), packColor("#ff0000"), 0,
@@ -2419,7 +2436,7 @@ function assertGradientMap(): void {
 	const group = createGroup("Gradient group");
 	const child = createLayer("Gradient child", 2, 2, 1);
 	child.parentId = group.id;
-	child.cels[0]![0] = packColor("#ff0000");
+	child.cels[0]!.pixels[0] = packColor("#ff0000");
 	const gradientEffect = {
 		...effect,
 		options: {
@@ -2551,7 +2568,7 @@ assertGradientMap();
 assertColorVision();
 assertProjectRoundtrip(makeDoc(64, 64, 2, 3, 41), "sparse");
 const opaqueDoc = makeDoc(64, 64, 1, 1, 42);
-for (const cel of opaqueDoc.layers[0]!.cels) cel.fill(0xff336699);
+for (const cel of opaqueDoc.layers[0]!.cels) cel?.pixels.fill(0xff336699);
 assertProjectRoundtrip(opaqueDoc, "flat");
 
 const indexedDoc = makeDoc(16, 16, 1, 2, 45);
@@ -2641,10 +2658,13 @@ assertProjectRoundtrip(sliceDoc, "slices");
 	const celDoc = createDoc(2, 2);
 	celDoc.frames = [{ id: "frame-a" }, { id: "frame-b" }];
 	const celLayer = celDoc.layers[0]!;
-	celLayer.cels = [new Uint32Array(4), new Uint32Array(4)];
+	celLayer.cels = [
+		createCel(new Uint32Array(4), 2, 2),
+		createCel(new Uint32Array(4), 2, 2),
+	];
 	celLayer.continuous = true;
-	celLayer.cels[0]![0] = packColor("#ff0000");
-	celLayer.cels[1]![1] = packColor("#00ff00");
+	celLayer.cels[0]!.pixels[0] = packColor("#ff0000");
+	celLayer.cels[1]!.pixels[1] = packColor("#00ff00");
 	// Link frame 0 to frame 1 (frame 1's pixels take priority).
 	celLayer.cels[0] = celLayer.cels[1]!;
 	celDoc.celProps = {
@@ -2680,6 +2700,82 @@ assertProjectRoundtrip(sliceDoc, "slices");
 	}
 	if (restoredZIndex !== 2) {
 		throw new Error("cel features round-trip lost z-index");
+	}
+}
+
+// Sparse/offset cels and arbitrary (non-adjacent) explicit link sets.
+{
+	const sparseDoc = createDoc(6, 6);
+	sparseDoc.frames = [{ id: "f0" }, { id: "f1" }, { id: "f2" }];
+	const layer = sparseDoc.layers[0]!;
+	const linked = createCel(
+		new Uint32Array([packColor("#ff0000"), packColor("#00ff00"), 0, 0]),
+		2,
+		2,
+		1,
+		2,
+		"link-arbitrary",
+	);
+	layer.cels = [linked, null, linked];
+	const composite = compositeFrame(sparseDoc, 0);
+	if (composite[2 * 6 + 1] !== packColor("#ff0000")) {
+		throw new Error("offset cel did not composite at x/y");
+	}
+	if (compositeFrame(sparseDoc, 1).some((pixel) => pixel !== 0)) {
+		throw new Error("sparse null cel should composite transparent");
+	}
+	const clone = cloneDoc(sparseDoc);
+	if (clone.layers[0]!.cels[1] !== null) {
+		throw new Error("cloneDoc turned a sparse cel into a buffer");
+	}
+	if (clone.layers[0]!.cels[0] !== clone.layers[0]!.cels[2]) {
+		throw new Error("cloneDoc lost non-adjacent cel link");
+	}
+	const sparseBytes = serializeProject(sparseDoc, "sparse cels", 0, layer.id);
+	const parsed = parseProject(sparseBytes);
+	if (!parsed) throw new Error("sparse cel round-trip parse failed");
+	const restoredLayer = parsed.doc.layers[0]!;
+	if (restoredLayer.cels[1] !== null) {
+		throw new Error("sparse cel round-trip lost empty cel");
+	}
+	const restoredA = restoredLayer.cels[0]!;
+	const restoredB = restoredLayer.cels[2]!;
+	if (!restoredA || !restoredB || restoredA !== restoredB) {
+		throw new Error("sparse cel round-trip lost non-adjacent link");
+	}
+	if (
+		restoredA.x !== 1 ||
+		restoredA.y !== 2 ||
+		restoredA.width !== 2 ||
+		restoredA.height !== 2 ||
+		restoredA.linkSetId !== "link-arbitrary"
+	) {
+		throw new Error("sparse cel round-trip lost bounds or link set id");
+	}
+	if (restoredA.pixels[0] !== packColor("#ff0000")) {
+		throw new Error("sparse cel round-trip lost pixels");
+	}
+	if (celToCanvas(restoredA, 6, 6)[2 * 6 + 1] !== packColor("#ff0000")) {
+		throw new Error("restored offset cel did not materialize at x/y");
+	}
+	const scaled = scaleCelToCanvas(restoredA, 6, 6, 12, 12);
+	if (scaled.x !== 2 || scaled.y !== 4 || scaled.width !== 4 || scaled.height !== 4) {
+		throw new Error("scaleCelToCanvas lost offset/bounds geometry");
+	}
+	if (scaled.pixels[0] !== packColor("#ff0000")) {
+		throw new Error("scaleCelToCanvas lost scaled pixel");
+	}
+	const resized = resizeCelToCanvas(restoredA, 6, 6, 8, 8, 1, 1);
+	if (!resized || resized.x !== 2 || resized.y !== 3 || resized.width !== 2) {
+		throw new Error("resizeCelToCanvas lost offset geometry");
+	}
+	const cropped = resizeCelToCanvas(restoredA, 6, 6, 4, 4, -1, -1);
+	if (!cropped || cropped.x !== 0 || cropped.y !== 1 || cropped.width !== 2) {
+		throw new Error("resizeCelToCanvas crop geometry changed");
+	}
+	const grown = resizeCelBounds(restoredA, { x: 0, y: 1, width: 4, height: 3 });
+	if (grown.x !== 0 || grown.y !== 1 || grown.pixels[5] !== packColor("#ff0000")) {
+		throw new Error("resizeCelBounds did not preserve document-space pixels");
 	}
 }
 
@@ -2733,22 +2829,32 @@ measure("exportGif 128x128x12", 4, 1, () => {
 function assertTimelapse(): void {
 	const doc = createDoc(2, 2);
 	const layer = doc.layers[0]!;
-	const base = new Uint32Array(layer.cels[0]!);
+	const base = new Uint32Array(layer.cels[0]!.pixels);
 	const afterFirst = new Uint32Array(base);
 	afterFirst[0] = packColor("#ff0000");
 	const afterSecond = new Uint32Array(afterFirst);
 	afterSecond[1] = packColor("#00ff00");
-	layer.cels[0]!.set(afterSecond);
+	layer.cels[0]!.pixels.set(afterSecond);
 
 	const entries = [
 		{
 			kind: "cels" as const,
-			patches: [{ layerId: layer.id, frame: 0, pixels: new Uint32Array(base) }],
+			patches: [
+				{
+					layerId: layer.id,
+					frame: 0,
+					cel: createCel(new Uint32Array(base), 2, 2),
+				},
+			],
 		},
 		{
 			kind: "cels" as const,
 			patches: [
-				{ layerId: layer.id, frame: 0, pixels: new Uint32Array(afterFirst) },
+				{
+					layerId: layer.id,
+					frame: 0,
+					cel: createCel(new Uint32Array(afterFirst), 2, 2),
+				},
 			],
 		},
 	];
@@ -2776,8 +2882,8 @@ function assertTimelapse(): void {
 
 	// A structural entry restores the whole earlier document.
 	const fullDoc = createDoc(2, 2);
-	fullDoc.layers[0]!.cels[0]!.fill(packColor("#0000ff"));
-	doc.layers[0]!.cels[0]!.set(afterSecond);
+	fullDoc.layers[0]!.cels[0]!.pixels.fill(packColor("#0000ff"));
+	doc.layers[0]!.cels[0]!.pixels.set(afterSecond);
 	const withFull = buildTimelapseDoc(
 		doc,
 		[{ kind: "full", doc: fullDoc }],
@@ -2796,7 +2902,8 @@ function assertTimelapse(): void {
 	// Canvas resizes create states with other dimensions; earlier frames are
 	// normalized into the current canvas instead of shrinking the video.
 	const smallDoc = createDoc(1, 1);
-	smallDoc.layers[0]!.cels[0]!.fill(packColor("#00ffff"));
+	smallDoc.layers[0]!.cels[0]!.pixels.fill(packColor("#00ffff"));
+
 	const resized = buildTimelapseDoc(doc, [{ kind: "full", doc: smallDoc }], 0);
 	if (resized.frames[0]!.length !== 4 || resized.doc.width !== 2) {
 		throw new Error("timelapse: resized earlier state was not normalized");

@@ -431,6 +431,27 @@ export interface TilemapCel {
 	transforms?: Uint8Array;
 }
 
+/**
+ * One layer/frame cel. Cels may be sparse (a missing entry in `Layer.cels`),
+ * and their pixel buffer covers only `width × height` pixels placed at
+ * `x, y` in document coordinates. Linked cels share one `Cel` object (and
+ * therefore their pixels and bounds) and carry an explicit link set id.
+ */
+export interface Cel {
+	/** Packed RGBA pixels, row-major, `width × height`. */
+	pixels: Uint32Array;
+	/** Cell width in pixels (at least 1). */
+	width: number;
+	/** Cell height in pixels (at least 1). */
+	height: number;
+	/** Top-left X offset in document pixels; may be negative. */
+	x: number;
+	/** Top-left Y offset in document pixels; may be negative. */
+	y: number;
+	/** Explicit link-group identity, shared by all linked cels on a layer. */
+	linkSetId?: string;
+}
+
 export interface Layer {
 	id: string;
 	name: string;
@@ -438,8 +459,8 @@ export interface Layer {
 	locked: boolean;
 	/** 0..1 */
 	opacity: number;
-	/** One pixel buffer per animation frame. Empty for group nodes. */
-	cels: Uint32Array[];
+	/** One cel per animation frame; null is a sparse/empty cel. Empty for groups. */
+	cels: (Cel | null)[];
 	/** Optional timeline identity tint, stored as a normalized `#rrggbb` hex. */
 	color?: string;
 	/** Optional single-line user metadata. */

@@ -710,7 +710,9 @@
 			{@const activeCel = activeRow && activeFrame}
 			{@const selectedFrame = editor.isFrameSelected(index)}
 			{@const selectedCel = selectedRow || selectedFrame}
+			{@const cel = layer.cels[index] ?? null}
 			{@const celProps = editor.getCelProps(layer.id, index)}
+			{@const celLink = editor.getCelLinkInfo(layer.id, index)}
 			{@const linkedLeft = editor.isCelLinkedTo(layer.id, index, -1)}
 			{@const linkedRight = editor.isCelLinkedTo(layer.id, index, 1)}
 
@@ -725,12 +727,14 @@
 				{#if linkedLeft}
 					<span
 						class="pointer-events-none absolute left-0 top-1/2 h-0.5 w-2 -translate-y-1/2 rounded-full bg-blue-500"
+						style:background={celLink?.color ?? undefined}
 						aria-hidden="true"
 					></span>
 				{/if}
 				{#if linkedRight}
 					<span
 						class="pointer-events-none absolute right-0 top-1/2 h-0.5 w-2 -translate-y-1/2 rounded-full bg-blue-500"
+						style:background={celLink?.color ?? undefined}
 						aria-hidden="true"
 					></span>
 				{/if}
@@ -754,12 +758,21 @@
 						oncontextmenu={(event) => onCelContextMenu(event, layer.id, index)}
 						aria-label={`${layer.name}, frame ${index + 1}`}
 						aria-pressed={activeCel}
-						title={`${layer.name} · frame ${index + 1}${editor.tagsAtFrame(index).length ? ` · ${editor.tagsAtFrame(index).map((tag) => tag.name).join(", ")}` : ""} · ${Math.round(editor.frameDurationAt(index))} ms`}
+						title={`${layer.name} · frame ${index + 1}${editor.tagsAtFrame(index).length ? ` · ${editor.tagsAtFrame(index).map((tag) => tag.name).join(", ")}` : ""} · ${Math.round(editor.frameDurationAt(index))} ms${cel && (cel.x !== 0 || cel.y !== 0 || cel.width !== editor.doc.width || cel.height !== editor.doc.height) ? ` · offset ${cel.x}, ${cel.y} · ${cel.width}×${cel.height}` : ""}${celLink ? ` · linked with frame${celLink.members.length === 2 ? "" : "s"} ${celLink.members.map((member) => member + 1).join(", ")}` : ""}`}
 					>
 						<CelThumb {layer} frame={index} />
 					</button>
 				</div>
 
+				{#if celLink}
+					<span
+						class="pointer-events-none absolute right-0 top-0 z-10 flex size-4 items-center justify-center rounded-bl border border-border bg-background/90 shadow-sm"
+						style:color={celLink.color}
+						title={`Linked with frames ${celLink.members.map((member) => member + 1).join(", ")}`}
+					>
+						<Link2 class="size-3" aria-label="Linked cel" />
+					</span>
+				{/if}
 				{#if celProps?.opacity !== undefined}
 					<span
 						class="pointer-events-none absolute bottom-0 left-0 z-10 flex size-4 items-center justify-center rounded border bg-background/90 shadow-sm"

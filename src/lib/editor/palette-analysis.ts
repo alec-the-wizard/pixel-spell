@@ -85,8 +85,8 @@ export function unusedPaletteColors(
 	for (const layer of doc.layers) {
 		for (const cel of layer.cels) {
 			if (!cel) continue;
-			for (let index = 0; index < cel.length; index++) {
-				const value = cel[index]!;
+			for (let index = 0; index < cel.pixels.length; index++) {
+				const value = cel.pixels[index]!;
 				if (!isPainted(value)) continue;
 				const key = value & 0x00ffffff;
 				if (remaining.delete(key) && remaining.size === 0) return [];
@@ -127,8 +127,8 @@ export function analyzePaletteCoverage(
 	for (const layer of doc.layers) {
 		for (const cel of layer.cels) {
 			if (!cel) continue;
-			for (let index = 0; index < cel.length; index++) {
-				const value = cel[index]!;
+			for (let index = 0; index < cel.pixels.length; index++) {
+				const value = cel.pixels[index]!;
 				if (!isPainted(value)) continue;
 				paintedPixels++;
 				const key = value & 0x00ffffff;

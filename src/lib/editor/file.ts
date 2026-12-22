@@ -1,6 +1,12 @@
 import { MAX_CANVAS_SIZE } from "./canvas.js";
 import { normalizeBlendMode } from "./blend.js";
 import {
+	MAX_CEL_DIMENSION,
+	createCel,
+	normalizeCelBounds,
+	resizeCelBounds,
+} from "./cel.js";
+import {
 	MAX_FRAME_DURATION,
 	MIN_FRAME_DURATION,
 	celKey,
@@ -32,6 +38,7 @@ import {
 } from "./tilemap.js";
 import type {
 	AnimationTag,
+	Cel,
 	Frame,
 	GroupEffect,
 	Layer,
@@ -55,7 +62,7 @@ export interface LoadedProject {
 
 const MAGIC = [0x50, 0x58, 0x53, 0x50]; // "PXSP"
 /** Only the current format is accepted; this app has no released legacy files. */
-const FORMAT_VERSION = 10;
+const FORMAT_VERSION = 11;
 const METHOD_RAW = 0;
 const METHOD_RLE = 1;
 const HEADER_SIZE = 4 + 1 + 1 + 2 + 2 + 1 + 2 + 2 + 4;
@@ -115,8 +122,22 @@ interface ProjectMeta {
 	}[];
 	/** Rectangular slice metadata regions. */
 	slices?: Slice[];
-	/** Linked cel pairs, by frame index. */
-	celLinks?: { layerId: string; a: number; b: number }[];
+	/**
+	 * Sparse/offset cel definitions by frame index. Absent entries are empty
+	 * cels; entries sharing `linkSet` share one pixel buffer and geometry. Only
+	 * the first cel of a link set stores pixel data in the cel section.
+	 */
+	cels?: CelMeta[];
+}
+
+interface CelMeta {
+	layerId: string;
+	frame: number;
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+	linkSet?: string;
 }
 
 interface TilesetMeta {
@@ -407,33 +428,69 @@ export function serializeProject(
 		}
 		if (celProps.length > 0) meta.celProps = celProps;
 	}
-	// Linked cels share a pixel buffer; persist adjacent shared-buffer pairs as
-	// frame-index links so they can be re-shared on load.
-	const celLinks: NonNullable<ProjectMeta["celLinks"]> = [];
-	for (const layer of doc.layers) {
-		if (isGroupLayer(layer)) continue;
-		for (let frame = 1; frame < frameCount; frame++) {
-			const cel = layer.cels[frame];
-			if (cel && cel === layer.cels[frame - 1]) {
-				celLinks.push({ layerId: layer.id, a: frame - 1, b: frame });
-			}
-		}
-	}
-	if (celLinks.length > 0) meta.celLinks = celLinks;
 	if (doc.slices?.length) {
 		meta.slices = doc.slices.map((slice) => cloneSlice(slice));
 	}
-	const metaBytes = new TextEncoder().encode(JSON.stringify(meta));
 
+	// Sparse/offset cel metadata. Linked cels are stored once as the first
+	// member of an explicit link set; the rest reference it by `linkSet`.
+	const celMetas: CelMeta[] = [];
 	const cels: EncodedCel[] = [];
 	for (const layer of doc.layers) {
 		if (isGroupLayer(layer)) continue;
+		const sharedCounts = new Map<Cel, number>();
+		for (const cel of layer.cels) {
+			if (cel) sharedCounts.set(cel, (sharedCounts.get(cel) ?? 0) + 1);
+		}
+		const derivedLinkIds = new Map<Cel, string>();
+		const seenLinkKeys = new Set<string>();
 		for (let frame = 0; frame < frameCount; frame++) {
-			const cel =
-				layer.cels[frame] ?? new Uint32Array(doc.width * doc.height);
-			cels.push(encodeCel(cel));
+			const cel = layer.cels[frame];
+			if (!cel) continue;
+			const bounds = normalizeCelBounds(cel, {
+				x: 0,
+				y: 0,
+				width: doc.width,
+				height: doc.height,
+			});
+			let safeCel = cel;
+			if (
+				bounds.x !== cel.x ||
+				bounds.y !== cel.y ||
+				bounds.width !== cel.width ||
+				bounds.height !== cel.height
+			) {
+				safeCel = resizeCelBounds(cel, bounds);
+			}
+			let linkSet = cel.linkSetId;
+			if (!linkSet && (sharedCounts.get(cel) ?? 0) > 1) {
+				let derived = derivedLinkIds.get(cel);
+				if (!derived) {
+					derived = `linkset-${layer.id}-${frame}`;
+					derivedLinkIds.set(cel, derived);
+				}
+				linkSet = derived;
+			}
+			celMetas.push({
+				layerId: layer.id,
+				frame,
+				x: safeCel.x,
+				y: safeCel.y,
+				width: safeCel.width,
+				height: safeCel.height,
+				...(linkSet ? { linkSet } : {}),
+			});
+			if (linkSet) {
+				const linkKey = `${layer.id}\u0000${linkSet}`;
+				if (seenLinkKeys.has(linkKey)) continue;
+				seenLinkKeys.add(linkKey);
+			}
+			cels.push(encodeCel(safeCel.pixels));
 		}
 	}
+	if (celMetas.length > 0) meta.cels = celMetas;
+
+	const metaBytes = new TextEncoder().encode(JSON.stringify(meta));
 
 	// Tile pixels live in their own section so the metadata stays small and
 	// repeated tiles are still stored exactly once per tileset entry.
@@ -657,35 +714,15 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 		return null;
 	}
 
-	const pixelCount = width * height;
-	if (pixelCount * 4 * frameCount * layerCount > MAX_TOTAL_CEL_BYTES) {
-		return null;
-	}
 	const layers: Layer[] = [];
 	const usedLayerIds = new Set<string>();
 	for (let layerIndex = 0; layerIndex < layerCount; layerIndex++) {
 		const rawLayer = meta.layers[layerIndex];
 		if (!rawLayer || typeof rawLayer !== "object") return null;
 		const isGroup = rawLayer.isGroup === true;
-		const cels: Uint32Array[] = [];
-		if (!isGroup) {
-			for (let frame = 0; frame < frameCount; frame++) {
-				if (offset + 5 > bytes.length) return null;
-				const method = view.getUint8(offset++);
-				const length = view.getUint32(offset, true);
-				offset += 4;
-				if (length > bytes.length - offset) return null;
-				const decoded = decodeCel(
-					bytes,
-					offset,
-					length,
-					method,
-					pixelCount,
-				);
-				cels.push(decoded.pixels);
-				offset = decoded.nextOffset;
-			}
-		}
+		const cels: (Cel | null)[] = isGroup
+			? []
+			: Array.from({ length: frameCount }, () => null);
 
 		let id =
 			typeof rawLayer.id === "string" && rawLayer.id ? rawLayer.id : uid("layer");
@@ -764,6 +801,90 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 				? { tileHexOrientation: rawLayer.tileHexOrientation }
 				: {}),
 		});
+	}
+
+	// Decode sparse/offset cels and explicit link sets. Entries are stored in
+	// layer/frame order; only the first cel of each layer-local link set carries
+	// pixel data, later members share its Cel object.
+	const layerById = new Map(layers.map((layer) => [layer.id, layer]));
+	const rawCels = Array.isArray(meta.cels) ? meta.cels : [];
+	if (rawCels.length > layerCount * frameCount) return null;
+	const seenCelPositions = new Set<string>();
+	const linkSetCels = new Map<string, Cel>();
+	let totalCelBytes = 0;
+	for (const rawCel of rawCels) {
+		if (!rawCel || typeof rawCel !== "object") return null;
+		const layerId = typeof rawCel.layerId === "string" ? rawCel.layerId : "";
+		const layer = layerById.get(layerId);
+		const frame = Number(rawCel.frame);
+		if (
+			!layer ||
+			isGroupLayer(layer) ||
+			!Number.isInteger(frame) ||
+			frame < 0 ||
+			frame >= frameCount
+		) {
+			return null;
+		}
+		const positionKey = `${layerId}\u0000${frame}`;
+		if (seenCelPositions.has(positionKey)) return null;
+		seenCelPositions.add(positionKey);
+		const rawWidth = Number(rawCel.width);
+		const rawHeight = Number(rawCel.height);
+		if (
+			!Number.isFinite(rawWidth) ||
+			!Number.isFinite(rawHeight) ||
+			rawWidth < 1 ||
+			rawHeight < 1 ||
+			rawWidth > MAX_CEL_DIMENSION ||
+			rawHeight > MAX_CEL_DIMENSION
+		) {
+			return null;
+		}
+		const bounds = normalizeCelBounds({
+			x: Number(rawCel.x),
+			y: Number(rawCel.y),
+			width: Math.round(rawWidth),
+			height: Math.round(rawHeight),
+		});
+		const linkSet =
+			typeof rawCel.linkSet === "string" && rawCel.linkSet
+				? rawCel.linkSet.slice(0, 128)
+				: undefined;
+		const linkKey = linkSet ? `${layerId}\u0000${linkSet}` : "";
+		if (linkSet) {
+			const existing = linkSetCels.get(linkKey);
+			if (existing) {
+				layer.cels[frame] = existing;
+				continue;
+			}
+		}
+		const pixelCount = bounds.width * bounds.height;
+		if (
+			pixelCount <= 0 ||
+			pixelCount * 4 > MAX_TOTAL_CEL_BYTES ||
+			offset + 5 > bytes.length
+		) {
+			return null;
+		}
+		const method = view.getUint8(offset++);
+		const length = view.getUint32(offset, true);
+		offset += 4;
+		if (length > bytes.length - offset) return null;
+		const decoded = decodeCel(bytes, offset, length, method, pixelCount);
+		totalCelBytes += decoded.pixels.byteLength;
+		if (totalCelBytes > MAX_TOTAL_CEL_BYTES) return null;
+		offset = decoded.nextOffset;
+		const cel = createCel(
+			decoded.pixels,
+			bounds.width,
+			bounds.height,
+			bounds.x,
+			bounds.y,
+			linkSet,
+		);
+		layer.cels[frame] = cel;
+		if (linkSet) linkSetCels.set(linkKey, cel);
 	}
 
 	if (offset + 4 > bytes.length) return null;
@@ -1025,10 +1146,8 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 	const colorMode = meta.colorMode === "indexed" ? "indexed" : "rgba";
 	const guides = normalizeGuides(meta.guides, width, height);
 
-	// Reconstruct per-cel properties and links from frame-index metadata (frame
-	// ids are regenerated on load, so links store indices in the file).
-	const layerById = new Map(layers.map((layer) => [layer.id, layer]));
-
+	// Reconstruct per-cel properties from frame-index metadata (frame ids are
+	// regenerated on load, so properties store indices in the file).
 	let celProps:
 		| Record<string, { opacity?: number; zIndex?: number; userData?: string }>
 		| undefined;
@@ -1075,38 +1194,6 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 		slices.push(slice);
 	}
 	const projectUserData = normalizeUserData(meta.userData);
-
-	// Re-share linked cel buffers so write-through editing survives a load.
-	// Links are stored as adjacent frame-index pairs and re-applied in frame
-	// order, which transitively re-shares whole continuous chains.
-	if (Array.isArray(meta.celLinks)) {
-		const links = meta.celLinks
-			.map((raw) => {
-				if (!raw || typeof raw !== "object") return null;
-				return {
-					layer: layerById.get(String(raw.layerId)),
-					a: Number(raw.a),
-					b: Number(raw.b),
-				};
-			})
-			.filter(
-				(link): link is { layer: Layer; a: number; b: number } =>
-					!!link &&
-					!!link.layer &&
-					!isGroupLayer(link.layer) &&
-					Number.isInteger(link.a) &&
-					Number.isInteger(link.b) &&
-					link.a !== link.b &&
-					link.a >= 0 &&
-					link.b >= 0 &&
-					link.a < frameCount &&
-					link.b < frameCount,
-			)
-			.sort((x, y) => x.a - y.a || x.b - y.b);
-		for (const link of links) {
-			if (link.layer.cels[link.a]) link.layer.cels[link.b] = link.layer.cels[link.a]!;
-		}
-	}
 
 	return {
 		doc: {

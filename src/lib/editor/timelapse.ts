@@ -1,5 +1,6 @@
+import { cloneCel, copyCelInto, createCel } from "./cel.js";
 import { cloneDoc, compositeFrame, uid } from "./doc.js";
-import type { Layer, PixelDoc } from "./types.js";
+import type { Cel, Layer, PixelDoc } from "./types.js";
 
 /**
  * The slice of an undo entry the timelapse builder needs. History entries
@@ -13,7 +14,7 @@ export type TimelapseEntry =
 			patches: readonly {
 				layerId: string;
 				frame: number;
-				pixels: Uint32Array;
+				cel: Cel | null;
 			}[];
 	  };
 
@@ -33,8 +34,15 @@ function applyHistoryState(doc: PixelDoc, entry: TimelapseEntry): PixelDoc {
 
 	for (const patch of entry.patches) {
 		const layer = doc.layers.find((item) => item.id === patch.layerId);
-		const cel = layer?.cels[patch.frame];
-		if (cel && cel.length === patch.pixels.length) cel.set(patch.pixels);
+		if (!layer) continue;
+		const current = layer.cels[patch.frame] ?? null;
+		if (!patch.cel) {
+			layer.cels[patch.frame] = null;
+		} else if (current) {
+			copyCelInto(current, patch.cel, { keepLinkSetId: true });
+		} else {
+			layer.cels[patch.frame] = cloneCel(patch.cel);
+		}
 	}
 	return doc;
 }
@@ -94,7 +102,7 @@ export function buildTimelapseDoc(
 		visible: true,
 		locked: false,
 		opacity: 1,
-		cels: states,
+		cels: states.map((pixels) => createCel(pixels, width, height)),
 	};
 
 	const doc: PixelDoc = {

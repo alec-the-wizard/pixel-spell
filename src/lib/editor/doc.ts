@@ -1,4 +1,9 @@
 import { blendPixelPacked, normalizeBlendMode } from "./blend.js";
+import {
+	celPixelAt,
+	cloneCel,
+	createCanvasCel,
+} from "./cel.js";
 import { packColor } from "./color.js";
 import { uid } from "./ids.js";
 import { applyGroupEffectChain, cloneGroupEffects } from "./group-effects.js";
@@ -12,6 +17,7 @@ import type {
 	AnimationMode,
 	BackgroundKind,
 	BlendMode,
+	Cel,
 	CelProps,
 	ColorMode,
 	Layer,
@@ -32,7 +38,9 @@ export function createLayer(
 		visible: true,
 		locked: false,
 		opacity: 1,
-		cels: Array.from({ length: frameCount }, () => new Uint32Array(width * height)),
+		cels: Array.from({ length: frameCount }, () =>
+			createCanvasCel(width, height),
+		),
 	};
 }
 
@@ -172,7 +180,7 @@ export function createDoc(
 	);
 
 	if (background !== "transparent") {
-		layer.cels[0]!.fill(
+		layer.cels[0]!.pixels.fill(
 			packColor(background === "white" ? "#ffffff" : "#000000"),
 		);
 	}
@@ -253,9 +261,9 @@ export function cloneDoc(doc: PixelDoc): PixelDoc {
 	}));
 
 	const layers = doc.layers.map((layer) => {
-		// Linked cels share one buffer; clone each distinct buffer once so
-		// write-through editing survives history snapshots and project switches.
-		const buffers = new Map<Uint32Array, Uint32Array>();
+		// Linked cels share one Cel object; clone each distinct cel once so
+		// write-through editing and explicit link sets survive snapshots.
+		const celClones = new Map<Cel, Cel>();
 		// Continuous tilemaps can share one grid object across frames.
 		const grids = new Map<
 			NonNullable<Layer["tilemaps"]>[number],
@@ -268,10 +276,11 @@ export function cloneDoc(doc: PixelDoc): PixelDoc {
 			locked: layer.locked,
 			opacity: layer.opacity,
 			cels: layer.cels.map((cel) => {
-				let clone = buffers.get(cel);
+				if (!cel) return null;
+				let clone = celClones.get(cel);
 				if (!clone) {
-					clone = new Uint32Array(cel);
-					buffers.set(cel, clone);
+					clone = cloneCel(cel);
+					celClones.set(cel, clone);
 				}
 				return clone;
 			}),
@@ -411,7 +420,7 @@ function blendPixelSlow(
 /** One visible layer participating in a flat composite, pre-resolved to its cel. */
 interface CompositeLayer {
 	id: string;
-	cel: Uint32Array;
+	cel: Cel;
 	opacityByte: number;
 }
 
@@ -539,6 +548,78 @@ function blendLayerInto(
 	}
 }
 
+/**
+ * Blends one sparse/offset cel over `output` in place. Full-canvas cels take
+ * the existing flat fast path; smaller or offset cels iterate only their
+ * clipped rectangle.
+ */
+function blendCelInto(
+	output: Uint32Array,
+	cel: Cel,
+	docWidth: number,
+	docHeight: number,
+	opacityByte: number,
+	mode: BlendMode = "normal",
+	clipping = false,
+): void {
+	const count = docWidth * docHeight;
+	if (
+		cel.x === 0 &&
+		cel.y === 0 &&
+		cel.width === docWidth &&
+		cel.height === docHeight &&
+		cel.pixels.length === count
+	) {
+		blendLayerInto(
+			output,
+			cel.pixels,
+			count,
+			opacityByte,
+			mode,
+			clipping,
+		);
+		return;
+	}
+	const x0 = Math.max(0, cel.x);
+	const y0 = Math.max(0, cel.y);
+	const x1 = Math.min(docWidth, cel.x + cel.width);
+	const y1 = Math.min(docHeight, cel.y + cel.height);
+	if (x1 <= x0 || y1 <= y0) return;
+	const plain = mode === "normal" && !clipping;
+	for (let y = y0; y < y1; y++) {
+		const celRow = (y - cel.y) * cel.width;
+		const outputRow = y * docWidth;
+		for (let x = x0; x < x1; x++) {
+			const source = cel.pixels[celRow + (x - cel.x)]!;
+			const sourceAlpha = source >>> 24;
+			if (sourceAlpha === 0) continue;
+			let sa = ALPHA_PRODUCT[(sourceAlpha << 8) | opacityByte]!;
+			if (sa === 0) continue;
+			const index = outputRow + x;
+			const destination = output[index]!;
+			if (plain) {
+				const destinationAlpha = destination >>> 24;
+				if (destinationAlpha === 0) {
+					output[index] = ((sa << 24) | (source & 0x00ffffff)) >>> 0;
+					continue;
+				}
+				if (sa === 255) {
+					output[index] =
+						(0xff000000 | (source & 0x00ffffff)) >>> 0;
+					continue;
+				}
+				output[index] = blendPixelSlow(source, destination, sa);
+				continue;
+			}
+			if (clipping) {
+				sa = ALPHA_PRODUCT[(sa << 8) | (destination >>> 24)]!;
+				if (sa === 0) continue;
+			}
+			output[index] = blendPixelPacked(mode, source, destination, sa);
+		}
+	}
+}
+
 /** Composites one node (and its subtree) into `output` in place. */
 function compositeNodeInto(
 	node: LayerNode,
@@ -588,10 +669,11 @@ function compositeNodeInto(
 	if (!layer.visible || layer.opacity <= 0) return;
 	const cel = layer.cels[frameIndex];
 	if (!cel) return;
-	blendLayerInto(
+	blendCelInto(
 		output,
 		cel,
-		count,
+		doc.width,
+		doc.height,
 		effectiveOpacityByte(doc, layer, frameIndex),
 		layer.blendMode ?? "normal",
 		layer.clipping === true,
@@ -665,8 +747,10 @@ function blendNodePixelInto(
 	if (!layer.visible || layer.opacity <= 0) return output;
 	const cel = layer.cels[frameIndex];
 	if (!cel) return output;
-	const source = cel[index];
-	if (source === undefined) return output;
+	const x = index % doc.width;
+	const y = Math.floor(index / doc.width);
+	const source = celPixelAt(cel, x, y);
+	if (source === 0) return output;
 	return blendPixelInto(
 		layer,
 		source,
@@ -785,7 +869,13 @@ function buildFramePrefixes(
 	for (let index = 0; index < layers.length; index++) {
 		const layer = layers[index]!;
 		layerIds[index] = layer.id;
-		blendLayerInto(output, layer.cel, count, layer.opacityByte);
+		blendCelInto(
+			output,
+			layer.cel,
+			doc.width,
+			doc.height,
+			layer.opacityByte,
+		);
 		prefixes[index] = new Uint32Array(output);
 	}
 
@@ -797,14 +887,17 @@ function recomputePrefixesFrom(
 	layers: readonly CompositeLayer[],
 	fromIndex: number,
 	count: number,
+	docWidth: number,
+	docHeight: number,
 ): void {
 	for (let index = fromIndex; index < layers.length; index++) {
 		const destination = new Uint32Array(count);
 		if (index > 0) destination.set(entry.prefixes[index - 1]!);
-		blendLayerInto(
+		blendCelInto(
 			destination,
 			layers[index]!.cel,
-			count,
+			docWidth,
+			docHeight,
 			layers[index]!.opacityByte,
 		);
 		entry.prefixes[index] = destination;
@@ -876,7 +969,14 @@ export function compositeFrameCachedIncremental(
 		entry = buildFramePrefixes(doc, frameIndex);
 		state.frames.set(key, entry);
 	} else {
-		recomputePrefixesFrom(entry, layers, editedIndex, count);
+		recomputePrefixesFrom(
+			entry,
+			layers,
+			editedIndex,
+			count,
+			doc.width,
+			doc.height,
+		);
 	}
 
 	return entry.prefixes[entry.prefixes.length - 1] ?? new Uint32Array(count);

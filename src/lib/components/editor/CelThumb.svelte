@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { celToCanvas } from "$lib/editor/cel.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
-	import { drawThumbnail } from "$lib/editor/render.js";
+	import { clearThumbnail, drawThumbnail } from "$lib/editor/render.js";
 	import type { Layer } from "$lib/editor/types.js";
 
 	let { layer, frame }: { layer: Layer; frame: number } = $props();
@@ -22,15 +23,20 @@
 		const revision = isActiveCel ? editor.revision : drawnRevision;
 
 		if (!canvas) return;
-		const cel = layer.cels[frame];
-		if (!cel) return;
 		if (structure === drawnStructure && revision === drawnRevision) return;
+		const cel = layer.cels[frame] ?? null;
 
 		pending = requestAnimationFrame(() => {
 			pending = 0;
 			drawnStructure = structure;
 			drawnRevision = revision;
-			if (canvas) drawThumbnail(canvas, cel, doc.width, doc.height, 44);
+			if (!canvas) return;
+			if (!cel) {
+				clearThumbnail(canvas, 44);
+				return;
+			}
+			const pixels = celToCanvas(cel, doc.width, doc.height);
+			drawThumbnail(canvas, pixels, doc.width, doc.height, 44);
 		});
 		return () => {
 			if (pending) {

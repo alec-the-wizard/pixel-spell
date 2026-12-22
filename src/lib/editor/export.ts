@@ -1,5 +1,6 @@
 import type { PixelBounds } from "./canvas.js";
 import { scalePixelsNearest } from "./canvas.js";
+import { createCel } from "./cel.js";
 import { cloneDoc, compositeFrame, frameDurationMs } from "./doc.js";
 import { fileBase } from "./file.js";
 import { encodeGrayscalePng } from "./grayscale-png.js";
@@ -407,7 +408,11 @@ export function cropExportDocToRect(doc: PixelDoc, rect: PixelBounds): PixelDoc 
 
 	const crop: PixelBounds = { x, y, width, height };
 	const cels = doc.frames.map((_, frameIndex) =>
-		cropPixelsToRect(compositeFrame(doc, frameIndex), doc.width, crop),
+		createCel(
+			cropPixelsToRect(compositeFrame(doc, frameIndex), doc.width, crop),
+			width,
+			height,
+		),
 	);
 	const layer: Layer = {
 		id: "export-area",
@@ -1859,11 +1864,13 @@ export function exportGifBytes(
 function gifWorkerPayload(doc: PixelDoc): { doc: PixelDoc; buffers: ArrayBuffer[] } {
 	const clone = cloneDoc(doc);
 	clone.references = [];
-	const buffers: ArrayBuffer[] = [];
+	const buffers = new Set<ArrayBuffer>();
 	for (const layer of clone.layers) {
-		for (const cel of layer.cels) buffers.push(cel.buffer as ArrayBuffer);
+		for (const cel of layer.cels) {
+			if (cel) buffers.add(cel.pixels.buffer as ArrayBuffer);
+		}
 	}
-	return { doc: clone, buffers };
+	return { doc: clone, buffers: [...buffers] };
 }
 
 /** True when the doc's composite needs a WebGL context to render. */

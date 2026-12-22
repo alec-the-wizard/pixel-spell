@@ -196,16 +196,17 @@ export function snapDocToPalette(
 
 	for (const layer of doc.layers) {
 		for (const cel of layer.cels) {
-			if (!cel || seen.has(cel)) continue;
-			seen.add(cel);
-			for (let index = 0; index < cel.length; index++) {
-				const value = cel[index]!;
+			if (!cel || seen.has(cel.pixels)) continue;
+			seen.add(cel.pixels);
+			const pixels = cel.pixels;
+			for (let index = 0; index < pixels.length; index++) {
+				const value = pixels[index]!;
 				const alpha = value >>> 24;
 				if (alpha === 0) continue;
 				const key = value & 0x00ffffff;
 				const nearest = matcher.nearestKey(key);
 				if (nearest < 0 || nearest === key) continue;
-				cel[index] = ((alpha << 24) | nearest) >>> 0;
+				pixels[index] = ((alpha << 24) | nearest) >>> 0;
 				changed++;
 			}
 		}

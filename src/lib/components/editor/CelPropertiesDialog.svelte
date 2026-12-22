@@ -5,6 +5,7 @@
 	import { Input } from "$lib/components/ui/input/index.js";
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { Slider } from "$lib/components/ui/slider/index.js";
+	import { MAX_CEL_DIMENSION } from "$lib/editor/cel.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
 
 	let {
@@ -18,6 +19,12 @@
 	let opacity = $state(100);
 	let zIndex = $state<string | number>("");
 	let userData = $state("");
+	let offsetX = $state<string | number>(0);
+	let offsetY = $state<string | number>(0);
+	let celWidth = $state<string | number>(1);
+	let celHeight = $state<string | number>(1);
+	let hasCel = $state(false);
+	let linkCount = $state(0);
 	let error = $state<string | null>(null);
 	let wasOpen = false;
 
@@ -38,6 +45,14 @@
 				props?.opacity !== undefined ? Math.round(props.opacity * 100) : 100;
 			zIndex = props?.zIndex !== undefined ? props.zIndex : "";
 			userData = props?.userData ?? "";
+			const bounds = editor.getCelBounds(target.layerId, target.frameIndex);
+			hasCel = bounds !== null;
+			offsetX = bounds?.x ?? 0;
+			offsetY = bounds?.y ?? 0;
+			celWidth = bounds?.width ?? editor.doc.width;
+			celHeight = bounds?.height ?? editor.doc.height;
+			linkCount =
+				editor.getCelLinkMembers(target.layerId, target.frameIndex).length;
 			error = null;
 		}
 		wasOpen = open;
@@ -51,6 +66,34 @@
 		zIndex = "";
 	}
 
+	function fitToContent(): void {
+		if (!target) return;
+		const bounds = editor.getCelContentBounds(target.layerId, target.frameIndex);
+		if (!bounds) {
+			error = "This cel has no painted pixels to trim to.";
+			return;
+		}
+		offsetX = bounds.x;
+		offsetY = bounds.y;
+		celWidth = bounds.width;
+		celHeight = bounds.height;
+		error = null;
+	}
+
+	function fullCanvasBounds(): void {
+		offsetX = 0;
+		offsetY = 0;
+		celWidth = editor.doc.width;
+		celHeight = editor.doc.height;
+		error = null;
+	}
+
+	function deleteCel(): void {
+		if (!target) return;
+		editor.deleteCel(target.layerId, target.frameIndex);
+		open = false;
+	}
+
 	function apply(): void {
 		if (!target) return;
 
@@ -61,6 +104,51 @@
 				error = "Z-index must be a whole number.";
 				return;
 			}
+		}
+
+		const x = Number(offsetX);
+		const y = Number(offsetY);
+		const width = Number(celWidth);
+		const height = Number(celHeight);
+		if (![x, y, width, height].every((value) => Number.isFinite(value))) {
+			error = "Cel bounds must be whole pixel values.";
+			return;
+		}
+		if (
+			!Number.isInteger(x) ||
+			!Number.isInteger(y) ||
+			!Number.isInteger(width) ||
+			!Number.isInteger(height)
+		) {
+			error = "Cel bounds must be whole pixel values.";
+			return;
+		}
+		if (width < 1 || height < 1 || width > MAX_CEL_DIMENSION || height > MAX_CEL_DIMENSION) {
+			error = `Cel width and height must be between 1 and ${MAX_CEL_DIMENSION}.`;
+			return;
+		}
+
+		const current = editor.getCelBounds(target.layerId, target.frameIndex);
+		const changed =
+			!current ||
+			current.x !== x ||
+			current.y !== y ||
+			current.width !== width ||
+			current.height !== height;
+		if (
+			changed &&
+			(current !== null ||
+				x !== 0 ||
+				y !== 0 ||
+				width !== editor.doc.width ||
+				height !== editor.doc.height)
+		) {
+			editor.setCelBounds(target.layerId, target.frameIndex, {
+				x,
+				y,
+				width,
+				height,
+			});
 		}
 
 		editor.setCelOpacity(
@@ -83,11 +171,47 @@
 		<Dialog.Header>
 			<Dialog.Title>Cel properties</Dialog.Title>
 			<Dialog.Description>
-				Set the opacity and stacking order for {layerName}, frame {frameNumber}.
+				Set the bounds, opacity, and stacking order for {layerName}, frame {frameNumber}.
 			</Dialog.Description>
 		</Dialog.Header>
 
 		<div class="grid gap-4">
+			<div class="grid gap-1.5">
+				<div class="flex items-center justify-between gap-2">
+					<Label>Bounds &amp; offset</Label>
+					<span class="text-[0.625rem] text-muted-foreground">
+						{hasCel ? "Sparse cel" : "Empty cell"}{#if linkCount >= 2}
+							· linked with {linkCount} frames{/if}
+					</span>
+				</div>
+				<div class="grid grid-cols-2 gap-2">
+					<div class="grid gap-1">
+						<Label for="cel-offset-x" class="text-[0.625rem] text-muted-foreground">X offset</Label>
+						<Input id="cel-offset-x" type="number" step={1} bind:value={offsetX} class="tabular-nums" />
+					</div>
+					<div class="grid gap-1">
+						<Label for="cel-offset-y" class="text-[0.625rem] text-muted-foreground">Y offset</Label>
+						<Input id="cel-offset-y" type="number" step={1} bind:value={offsetY} class="tabular-nums" />
+					</div>
+					<div class="grid gap-1">
+						<Label for="cel-width" class="text-[0.625rem] text-muted-foreground">Width</Label>
+						<Input id="cel-width" type="number" min={1} step={1} bind:value={celWidth} class="tabular-nums" />
+					</div>
+					<div class="grid gap-1">
+						<Label for="cel-height" class="text-[0.625rem] text-muted-foreground">Height</Label>
+						<Input id="cel-height" type="number" min={1} step={1} bind:value={celHeight} class="tabular-nums" />
+					</div>
+				</div>
+				<div class="flex items-center gap-2">
+					<Button variant="outline" size="sm" onclick={fitToContent}>Fit to content</Button>
+					<Button variant="outline" size="sm" onclick={fullCanvasBounds}>Full canvas</Button>
+				</div>
+				<p class="text-[0.625rem] text-muted-foreground">
+					Bounds and offsets are in document pixels and may extend outside the
+					canvas. Linked cels share the same bounds.
+				</p>
+			</div>
+
 			<div class="grid gap-1.5">
 				<div class="flex items-center justify-between">
 					<Label for="cel-opacity">Opacity</Label>
@@ -162,6 +286,15 @@
 		</div>
 
 		<Dialog.Footer>
+			{#if hasCel}
+				<Button
+					variant="outline"
+					class="mr-auto text-destructive"
+					onclick={deleteCel}
+				>
+					Delete cel
+				</Button>
+			{/if}
 			<Button variant="outline" onclick={() => (open = false)}>Cancel</Button>
 			<Button onclick={apply}>Apply</Button>
 		</Dialog.Footer>

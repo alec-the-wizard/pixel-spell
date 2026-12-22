@@ -16,6 +16,29 @@ import {
 } from "./canvas.js";
 import { isTransparent, normalizeHex, packColor, rgbToHex, unpackColor } from "./color.js";
 import {
+	MAX_CEL_DIMENSION,
+	celContentBounds,
+	celDocumentBytes,
+	celContentBoundsInCanvas,
+	celFromCanvas,
+	celPixelAt,
+	celToCanvas,
+	cloneCel,
+	copyCelInto,
+	createCanvasCel,
+	createCel,
+	duplicateCelWithOffset,
+	isCelLinked,
+	linkSetColor,
+	normalizeCelBounds,
+	replaceCel,
+	resizeCelBounds,
+	resizeCelToCanvas,
+	scaleCelToCanvas,
+	setCelFullCanvas,
+	writeCelFromCanvas,
+} from "./cel.js";
+import {
 	MAX_FRAME_DURATION,
 	MIN_FRAME_DURATION,
 	animationSequence,
@@ -174,6 +197,7 @@ import type {
 	AnimationTag,
 	BackgroundKind,
 	BlendMode,
+	Cel,
 	CelProps,
 	ColorMode,
 	ColorSlot,
@@ -384,7 +408,8 @@ const initialTextSettings = loadTextSettings();
 interface CelPatch {
 	layerId: string;
 	frame: number;
-	pixels: Uint32Array;
+	/** Full cel snapshot (own pixels copy, bounds, link identity), or null. */
+	cel: Cel | null;
 }
 
 /** Partial update applied to one slice by the canvas, options, or dialog. */
@@ -462,7 +487,7 @@ interface FrameClipboard {
 	frames: {
 		duration?: number;
 		userData?: string;
-		cels: Map<string, Uint32Array>;
+		cels: Map<string, Cel | null>;
 		tilemaps: Map<string, TilemapCel>;
 	}[];
 	/** Tags overlapping the copied range, stored relative to the copied range. */
@@ -1139,9 +1164,9 @@ export class EditorState {
 		if (!this.indexedMode) return false;
 		const cel = this.activeLayer?.cels[this.activeFrame];
 		if (!cel) return false;
-		const next = snapPixelsToPalette(cel, this.activePalette.colors);
-		if (next === cel) return false;
-		cel.set(next);
+		const next = snapPixelsToPalette(cel.pixels, this.activePalette.colors);
+		if (next === cel.pixels) return false;
+		cel.pixels.set(next);
 		this.touch();
 		return true;
 	}
@@ -1158,17 +1183,32 @@ export class EditorState {
 		if (!this.indexedMode) return false;
 		const cel = this.activeLayer?.cels[this.activeFrame];
 		if (!cel) return false;
+		const width = this.doc.width;
+		const height = this.doc.height;
+		const full = celToCanvas(cel, width, height);
 		const changed = snapRegionToPalette(
-			cel,
-			this.doc.width,
-			this.doc.height,
+			full,
+			width,
+			height,
 			centerX,
 			centerY,
 			radius,
 			this.activePalette.colors,
 		);
-		if (changed) this.touch();
-		return changed;
+		if (!changed) return false;
+		const x0 = Math.max(0, cel.x);
+		const y0 = Math.max(0, cel.y);
+		const x1 = Math.min(width, cel.x + cel.width);
+		const y1 = Math.min(height, cel.y + cel.height);
+		for (let y = y0; y < y1; y++) {
+			const celRow = (y - cel.y) * cel.width + (x0 - cel.x);
+			const fullRow = y * width + x0;
+			for (let x = 0; x < x1 - x0; x++) {
+				cel.pixels[celRow + x] = full[fullRow + x] ?? 0;
+			}
+		}
+		this.touch();
+		return true;
 	}
 
 	/** Selects a brush and optionally loads its saved size/opacity defaults. */
@@ -1921,14 +1961,15 @@ export class EditorState {
 		const clipMask = new Uint8Array(bounds.width * bounds.height);
 
 		for (let y = 0; y < bounds.height; y++) {
-			const sourceRow = (bounds.y + y) * this.doc.width + bounds.x;
+			const sourceY = bounds.y + y;
 			const targetRow = y * bounds.width;
 			for (let x = 0; x < bounds.width; x++) {
-				const sourceIndex = sourceRow + x;
+				const sourceX = bounds.x + x;
+				const sourceIndex = sourceY * this.doc.width + sourceX;
 				if (!mask[sourceIndex]) continue;
 				clipMask[targetRow + x] = 1;
 
-				const value = cel[sourceIndex]!;
+				const value = celPixelAt(cel, sourceX, sourceY);
 				// Transparent pixels are ignored so they can never erase a
 				// destination pixel when the content is applied.
 				if (!isTransparent(value)) pixels[targetRow + x] = value;
@@ -1991,11 +2032,11 @@ export class EditorState {
 		const cel = layer?.cels[this.activeFrame];
 		if (!layer || !cel) return null;
 
-		const pixels = new Uint32Array(cel);
-		if (!pixels.some((value) => value >>> 24 !== 0)) return null;
-
 		const width = this.doc.width;
 		const height = this.doc.height;
+		const pixels = celToCanvas(cel, width, height);
+		if (!pixels.some((value) => value >>> 24 !== 0)) return null;
+
 		const mask = new Uint8Array(width * height);
 		mask.fill(1);
 
@@ -2024,23 +2065,26 @@ export class EditorState {
 	): boolean {
 		const layer = this.doc.layers.find((item) => item.id === floating.layerId);
 		const cel = layer?.cels[floating.frame];
-		if (!cel) return false;
+		if (!layer) return false;
 
 		this.pushHistoryCel(floating.layerId, floating.frame, label);
 
-		const width = this.doc.width;
-		const height = this.doc.height;
-		const sourceX = floating.originX;
-		const sourceY = floating.originY;
-
-		for (let y = 0; y < floating.height; y++) {
-			const pixelY = sourceY + y;
-			if (pixelY < 0 || pixelY >= height) continue;
-			for (let x = 0; x < floating.width; x++) {
-				if (!floating.mask[y * floating.width + x]) continue;
-				const pixelX = sourceX + x;
-				if (pixelX < 0 || pixelX >= width) continue;
-				cel[pixelY * width + pixelX] = 0;
+		if (cel) {
+			const width = this.doc.width;
+			const height = this.doc.height;
+			const sourceX = floating.originX;
+			const sourceY = floating.originY;
+			for (let y = 0; y < floating.height; y++) {
+				const pixelY = sourceY + y;
+				if (pixelY < cel.y || pixelY >= cel.y + cel.height) continue;
+				for (let x = 0; x < floating.width; x++) {
+					if (!floating.mask[y * floating.width + x]) continue;
+					const pixelX = sourceX + x;
+					if (pixelX < cel.x || pixelX >= cel.x + cel.width) continue;
+					cel.pixels[
+						(pixelY - cel.y) * cel.width + (pixelX - cel.x)
+					] = 0;
+				}
 			}
 		}
 
@@ -2098,14 +2142,14 @@ export class EditorState {
 		this.floating = null;
 
 		const layer = this.doc.layers.find((item) => item.id === floating.layerId);
-		const cel = layer?.cels[floating.frame];
-		if (!cel) {
+		if (!layer) {
 			this.selectionRevision++;
 			return false;
 		}
-
+		const cel = layer.cels[floating.frame] ?? null;
 		const width = this.doc.width;
 		const height = this.doc.height;
+		const full = cel ? celToCanvas(cel, width, height) : new Uint32Array(width * height);
 		// Pasted/transformed content may carry off-palette colors into an
 		// indexed document; snap once so the destination stays palette-only.
 		const pixels = this.#indexedPixels(floating.pixels);
@@ -2119,7 +2163,7 @@ export class EditorState {
 				if (destX < 0 || destX >= width) continue;
 				const value = pixels[y * floating.width + x]!;
 				if (isTransparent(value)) continue;
-				if (cel[destY * width + destX] !== value) {
+				if (full[destY * width + destX] !== value) {
 					changed = true;
 					break;
 				}
@@ -2142,8 +2186,20 @@ export class EditorState {
 					if (destX < 0 || destX >= width) continue;
 					const value = pixels[y * floating.width + x]!;
 					if (isTransparent(value)) continue;
-					cel[destY * width + destX] = value;
+					full[destY * width + destX] = value;
 				}
+			}
+			if (cel) {
+				writeCelFromCanvas(cel, full, width, height, {
+					trim: true,
+					keepEmpty: true,
+				});
+			} else {
+				const next = celFromCanvas(full, width, height, {
+					trim: true,
+					keepEmpty: true,
+				});
+				if (next) layer.cels[floating.frame] = next;
 			}
 			this.touch();
 		}
@@ -2202,7 +2258,6 @@ export class EditorState {
 
 		const layer = this.activeLayer;
 		if (!layer || layer.locked || !layer.visible) return false;
-		if (!layer.cels[this.activeFrame]) return false;
 
 		if (this.floating) this.commitFloatingSelection();
 
@@ -2489,10 +2544,14 @@ export class EditorState {
 		}
 		this.pushHistoryCels(patches, "Bake color cycle");
 
+		const seenCels = new Set<Cel>();
 		for (const frame of targets) {
 			for (const layer of layers) {
 				const cel = layer.cels[frame];
-				if (cel) layer.cels[frame] = remapPalettePixels(cel, map);
+				if (!cel || seenCels.has(cel)) continue;
+				seenCels.add(cel);
+				const next = remapPalettePixels(cel.pixels, map);
+				if (next !== cel.pixels) cel.pixels = next;
 			}
 		}
 		// Baking edits every visible layer of the affected frames, so this is a
@@ -2534,8 +2593,6 @@ export class EditorState {
 			MAX_FRAME_DURATION,
 		);
 		const tagName = options.tag?.trim().slice(0, MAX_TAG_NAME) || undefined;
-		const width = this.doc.width;
-		const height = this.doc.height;
 
 		this.pushHistory("Generate color cycle");
 		this.doc.tags = shiftTagsForInsert(this.tags, insertAt, count);
@@ -2566,15 +2623,24 @@ export class EditorState {
 			for (const layer of this.doc.layers) {
 				if (isGroupLayer(layer)) continue;
 				const source = layer.cels[sourceIndex];
-				let pixels: Uint32Array;
 				if (!source) {
-					pixels = new Uint32Array(width * height);
-				} else if (!map) {
-					pixels = new Uint32Array(source);
-				} else {
-					pixels = remapPalettePixels(source, map);
+					layer.cels.splice(target, 0, null);
+					continue;
 				}
-				layer.cels.splice(target, 0, pixels);
+				const pixels = map
+					? remapPalettePixels(source.pixels, map)
+					: new Uint32Array(source.pixels);
+				layer.cels.splice(
+					target,
+					0,
+					createCel(
+						pixels,
+						source.width,
+						source.height,
+						source.x,
+						source.y,
+					),
+				);
 			}
 		}
 
@@ -3088,12 +3154,12 @@ export class EditorState {
 		this.revision++;
 		this.dirty = true;
 		this.modified = true;
-		// Editing a linked cel writes through to another frame, so that frame's
-		// thumbnail and composite must refresh even though it is not active.
-		if (
-			this.isCelLinkedTo(this.activeLayerId, this.activeFrame, -1) ||
-			this.isCelLinkedTo(this.activeLayerId, this.activeFrame, 1)
-		) {
+		// Editing a linked cel writes through to every frame in its link set, so
+		// those thumbnails and composite caches must refresh too (including
+		// non-adjacent explicit link groups).
+		const layer = this.doc.layers.find((item) => item.id === this.activeLayerId);
+		const cel = layer?.cels[this.activeFrame] ?? null;
+		if (layer && cel && isCelLinked(layer, cel)) {
 			this.structureRevision++;
 		}
 	}
@@ -3239,15 +3305,12 @@ export class EditorState {
 	#entryBytes(entry: HistoryEntry): number {
 		if (entry.kind === "cels") {
 			let bytes = 0;
-			for (const patch of entry.patches) bytes += patch.pixels.byteLength;
+			for (const patch of entry.patches) {
+				bytes += patch.cel?.pixels.byteLength ?? 0;
+			}
 			return bytes;
 		}
-		let bytes =
-			entry.doc.width *
-			entry.doc.height *
-			4 *
-			entry.doc.frames.length *
-			entry.doc.layers.length;
+		let bytes = celDocumentBytes(entry.doc);
 		for (const tileset of entry.doc.tilesets ?? []) {
 			bytes += tileset.tileWidth * tileset.tileHeight * 4 * tileset.tiles.length;
 		}
@@ -3315,10 +3378,10 @@ export class EditorState {
 	): void {
 		if (this.floating) this.commitFloatingSelection();
 		const layer = this.doc.layers.find((item) => item.id === layerId);
-		const cel = layer?.cels[frame];
-		if (!cel) return;
+		if (!layer) return;
+		const cel = layer.cels[frame] ?? null;
 		const patches: CelPatch[] = [
-			{ layerId, frame, pixels: new Uint32Array(cel) },
+			{ layerId, frame, cel: cel ? cloneCel(cel) : null },
 		];
 		this.#recordHistory({
 			kind: "cels",
@@ -3338,12 +3401,12 @@ export class EditorState {
 		const captured: CelPatch[] = [];
 		for (const patch of patches) {
 			const layer = this.doc.layers.find((item) => item.id === patch.layerId);
-			const cel = layer?.cels[patch.frame];
-			if (!cel) continue;
+			if (!layer) continue;
+			const cel = layer.cels[patch.frame] ?? null;
 			captured.push({
 				layerId: patch.layerId,
 				frame: patch.frame,
-				pixels: new Uint32Array(cel),
+				cel: cel ? cloneCel(cel) : null,
 			});
 		}
 		if (captured.length === 0) return;
@@ -3382,11 +3445,11 @@ export class EditorState {
 		const patches: CelPatch[] = [];
 		for (const patch of entry.patches) {
 			const layer = this.doc.layers.find((item) => item.id === patch.layerId);
-			const cel = layer?.cels[patch.frame];
+			const cel = layer?.cels[patch.frame] ?? null;
 			patches.push({
 				layerId: patch.layerId,
 				frame: patch.frame,
-				pixels: cel ? new Uint32Array(cel) : new Uint32Array(patch.pixels),
+				cel: cel ? cloneCel(cel) : null,
 			});
 		}
 		return {
@@ -3405,8 +3468,15 @@ export class EditorState {
 		}
 		for (const patch of entry.patches) {
 			const layer = this.doc.layers.find((item) => item.id === patch.layerId);
-			const cel = layer?.cels[patch.frame];
-			if (cel) cel.set(patch.pixels);
+			if (!layer) continue;
+			const current = layer.cels[patch.frame] ?? null;
+			if (!patch.cel) {
+				layer.cels[patch.frame] = null;
+			} else if (current) {
+				copyCelInto(current, patch.cel, { keepLinkSetId: true });
+			} else {
+				layer.cels[patch.frame] = cloneCel(patch.cel);
+			}
 		}
 	}
 
@@ -4009,6 +4079,10 @@ export class EditorState {
 		pixels.set(image.pixels.subarray(0, Math.min(image.pixels.length, pixels.length)));
 
 		const defaultPalette = createDefaultPalette();
+		const importedCel = celFromCanvas(pixels, width, height, {
+			trim: true,
+			keepEmpty: true,
+		});
 		const doc: PixelDoc = {
 			width,
 			height,
@@ -4024,7 +4098,7 @@ export class EditorState {
 					visible: true,
 					locked: false,
 					opacity: 1,
-					cels: [pixels],
+					cels: [importedCel],
 				},
 			],
 			references: [],
@@ -4082,17 +4156,20 @@ export class EditorState {
 			this.doc.height,
 			this.doc.frames.length,
 		);
-		const cel = layer.cels[this.activeFrame]!;
-		cel.set(
-			this.#indexedPixels(
-				cropPixelsToCanvas(
-					image.pixels,
-					imageWidth,
-					imageHeight,
-					this.doc.width,
-					this.doc.height,
-				),
+		const imported = this.#indexedPixels(
+			cropPixelsToCanvas(
+				image.pixels,
+				imageWidth,
+				imageHeight,
+				this.doc.width,
+				this.doc.height,
 			),
+		);
+		layer.cels[this.activeFrame] = celFromCanvas(
+			imported,
+			this.doc.width,
+			this.doc.height,
+			{ trim: true, keepEmpty: true },
 		);
 		this.doc.layers.push(layer);
 		this.#setActiveLayer(layer.id);
@@ -4152,21 +4229,36 @@ export class EditorState {
 			layer.cels.splice(
 				index,
 				0,
-				new Uint32Array(this.doc.width * this.doc.height),
+				createCanvasCel(this.doc.width, this.doc.height),
 			);
+			if (isTilemapLayer(layer)) {
+				const sourceGrid = layer.tilemaps?.[this.activeFrame];
+				if (!layer.tilemaps) layer.tilemaps = [];
+				layer.tilemaps.splice(
+					index,
+					0,
+					createTilemapCel(
+						sourceGrid?.cols ?? 1,
+						sourceGrid?.rows ?? 1,
+					),
+				);
+			}
 		}
 
-		const cel = target.cels[index]!;
-		cel.set(
-			this.#indexedPixels(
-				cropPixelsToCanvas(
-					image.pixels,
-					imageWidth,
-					imageHeight,
-					this.doc.width,
-					this.doc.height,
-				),
+		const imported = this.#indexedPixels(
+			cropPixelsToCanvas(
+				image.pixels,
+				imageWidth,
+				imageHeight,
+				this.doc.width,
+				this.doc.height,
 			),
+		);
+		target.cels[index] = celFromCanvas(
+			imported,
+			this.doc.width,
+			this.doc.height,
+			{ trim: true, keepEmpty: true },
 		);
 		const targetFrame = this.doc.frames[index];
 		if (targetFrame) {
@@ -5007,7 +5099,29 @@ export class EditorState {
 		this.modified = true;
 	}
 
-	/** Whether a cel shares its pixel buffer with its `direction` neighbor. */
+	/** Returns a layer's cel at a frame, or null when sparse/missing. */
+	getCel(layerId: string, frameIndex: number): Cel | null {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		return layer?.cels[frameIndex] ?? null;
+	}
+
+	/** Returns a cel's current bounds, or null when the cel is sparse/empty. */
+	getCelBounds(layerId: string, frameIndex: number): PixelBounds | null {
+		const cel = this.getCel(layerId, frameIndex);
+		if (!cel) return null;
+		return { x: cel.x, y: cel.y, width: cel.width, height: cel.height };
+	}
+
+	/** Tight opaque bounds of a cel in document coordinates, or null. */
+	getCelContentBounds(
+		layerId: string,
+		frameIndex: number,
+	): PixelBounds | null {
+		const cel = this.getCel(layerId, frameIndex);
+		return cel ? celContentBounds(cel) : null;
+	}
+
+	/** Whether a cel shares its pixels/identity with its `direction` neighbor. */
 	isCelLinkedTo(
 		layerId: string,
 		frameIndex: number,
@@ -5015,9 +5129,50 @@ export class EditorState {
 	): boolean {
 		const layer = this.doc.layers.find((item) => item.id === layerId);
 		if (!layer) return false;
-		const cel = layer.cels[frameIndex];
-		const other = layer.cels[frameIndex + direction];
-		return !!cel && cel === other;
+		const cel = layer.cels[frameIndex] ?? null;
+		const other = layer.cels[frameIndex + direction] ?? null;
+		if (!cel || !other) return false;
+		if (cel === other) return true;
+		return (
+			!!cel.linkSetId &&
+			cel.linkSetId === other.linkSetId
+		);
+	}
+
+	/** Explicit link set id for a cel when it belongs to a multi-cel link set. */
+	getCelLinkSetId(layerId: string, frameIndex: number): string | undefined {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		const cel = layer?.cels[frameIndex] ?? null;
+		if (!layer || !cel || !isCelLinked(layer, cel)) return undefined;
+		return cel.linkSetId;
+	}
+
+	/** Frame indices that belong to the same explicit link set as a cel. */
+	getCelLinkMembers(layerId: string, frameIndex: number): number[] {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		const cel = layer?.cels[frameIndex] ?? null;
+		if (!layer || !cel) return [];
+		const members: number[] = [];
+		layer.cels.forEach((item, index) => {
+			if (
+				item === cel ||
+				(cel.linkSetId && item?.linkSetId === cel.linkSetId)
+			) {
+				members.push(index);
+			}
+		});
+		return members.length > 1 ? members : [];
+	}
+
+	/** Timeline link-group presentation info for a cel, or null. */
+	getCelLinkInfo(
+		layerId: string,
+		frameIndex: number,
+	): { id: string; color: string; members: number[] } | null {
+		const id = this.getCelLinkSetId(layerId, frameIndex);
+		const members = this.getCelLinkMembers(layerId, frameIndex);
+		if (!id || members.length < 2) return null;
+		return { id, color: linkSetColor(id), members };
 	}
 
 	/** Returns the cel's stored properties, or undefined when none are set. */
@@ -5037,6 +5192,23 @@ export class EditorState {
 		return this.selectedFrameCount >= 1;
 	}
 
+	/** Recomputes explicit link-set ids after membership changes. */
+	#normalizeLayerLinkSets(layer: Layer): void {
+		const counts = new Map<string, number>();
+		for (const cel of layer.cels) {
+			if (!cel?.linkSetId) continue;
+			counts.set(cel.linkSetId, (counts.get(cel.linkSetId) ?? 0) + 1);
+		}
+		const seen = new Set<Cel>();
+		for (const cel of layer.cels) {
+			if (!cel || seen.has(cel)) continue;
+			seen.add(cel);
+			if (cel.linkSetId && (counts.get(cel.linkSetId) ?? 0) < 2) {
+				delete cel.linkSetId;
+			}
+		}
+	}
+
 	/** Selected layers that own cels; group nodes have no pixels. */
 	#selectedCelLayers(): Layer[] {
 		const selected = new Set(this.layerSelection);
@@ -5045,8 +5217,62 @@ export class EditorState {
 		);
 	}
 
+	#linkPlan(
+		layer: Layer,
+		frames: readonly number[],
+		selectedFrames: Set<number>,
+	): {
+		layer: Layer;
+		source: Cel | null;
+		alreadyLinked: boolean;
+	} {
+		const preferred = selectedFrames.has(this.activeFrame)
+			? this.activeFrame
+			: frames[0]!;
+		const sourceFrame = layer.cels[preferred]
+			? preferred
+			: frames.find((frame) => layer.cels[frame]);
+		const source =
+			sourceFrame === undefined ? null : (layer.cels[sourceFrame] ?? null);
+		const alreadyLinked =
+			!!source &&
+			frames.every((frame) => layer.cels[frame] === source) &&
+			layer.cels.every(
+				(cel, index) => selectedFrames.has(index) || cel !== source,
+			);
+		return { layer, source, alreadyLinked };
+	}
+
+	#applyLinkPlan(
+		plan: { layer: Layer; source: Cel | null },
+		frames: readonly number[],
+		selectedFrames: Set<number>,
+	): void {
+		const shared = plan.source
+			? cloneCel(plan.source)
+			: createCanvasCel(this.doc.width, this.doc.height);
+		shared.linkSetId = uid("linkset");
+		for (const frame of frames) plan.layer.cels[frame] = shared;
+		if (isTilemapLayer(plan.layer) && plan.layer.tilemaps) {
+			const preferred = selectedFrames.has(this.activeFrame)
+				? this.activeFrame
+				: frames[0]!;
+			const sourceGrid =
+				plan.layer.tilemaps[preferred] ??
+				frames
+					.map((frame) => plan.layer.tilemaps?.[frame])
+					.find((grid) => !!grid);
+			if (sourceGrid) {
+				for (const frame of frames) {
+					plan.layer.tilemaps[frame] = sourceGrid;
+				}
+			}
+		}
+		this.#normalizeLayerLinkSets(plan.layer);
+	}
+
 	/**
-	 * Links every selected cel on each selected layer to one shared buffer.
+	 * Links every selected cel on each selected layer to one shared cel.
 	 * The active frame's pixels overwrite the rest of the selected cels.
 	 */
 	linkSelectedCels(): void {
@@ -5056,51 +5282,48 @@ export class EditorState {
 		if (layers.length === 0) return;
 
 		const selectedFrames = new Set(frames);
-		const plans = layers.map((layer) => {
-			const preferred = selectedFrames.has(this.activeFrame)
-				? this.activeFrame
-				: frames[0]!;
-			const sourceFrame = layer.cels[preferred]
-				? preferred
-				: frames.find((frame) => layer.cels[frame]);
-			const source =
-				sourceFrame === undefined ? undefined : layer.cels[sourceFrame];
-			const alreadyLinked =
-				!!source &&
-				frames.every((frame) => layer.cels[frame] === source) &&
-				layer.cels.every(
-					(cel, index) => selectedFrames.has(index) || cel !== source,
-				);
-			return { layer, source, alreadyLinked };
-		});
+		const plans = layers.map((layer) =>
+			this.#linkPlan(layer, frames, selectedFrames),
+		);
 		if (plans.every((plan) => plan.alreadyLinked)) return;
 
 		this.pushHistory("Link cels");
-		const size = this.doc.width * this.doc.height;
 		for (const plan of plans) {
 			if (plan.alreadyLinked) continue;
-			const shared = plan.source
-				? new Uint32Array(plan.source)
-				: new Uint32Array(size);
-			for (const frame of frames) plan.layer.cels[frame] = shared;
-			if (isTilemapLayer(plan.layer) && plan.layer.tilemaps) {
-				const preferred = selectedFrames.has(this.activeFrame)
-					? this.activeFrame
-					: frames[0]!;
-				const sourceGrid = plan.layer.tilemaps[preferred];
-				if (sourceGrid) {
-					for (const frame of frames) {
-						plan.layer.tilemaps[frame] = sourceGrid;
-					}
-				}
-			}
+			this.#applyLinkPlan(plan, frames, selectedFrames);
 		}
 		this.structureRevision++;
 		this.revision++;
 	}
 
 	/**
-	 * Gives every selected cel its own buffer, breaking its links to any other
+	 * Links an arbitrary set of frame indices on one layer into one explicit
+	 * link set (non-contiguous groups are supported).
+	 */
+	linkCels(layerId: string, frameIndices: readonly number[]): boolean {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		if (!layer || isGroupLayer(layer)) return false;
+		const frames = [...new Set(frameIndices)]
+			.filter(
+				(frame) =>
+					Number.isInteger(frame) &&
+					frame >= 0 &&
+					frame < this.doc.frames.length,
+			)
+			.sort((a, b) => a - b);
+		if (frames.length < 2) return false;
+		const selectedFrames = new Set(frames);
+		const plan = this.#linkPlan(layer, frames, selectedFrames);
+		if (plan.alreadyLinked) return false;
+		this.pushHistory("Link cels");
+		this.#applyLinkPlan(plan, frames, selectedFrames);
+		this.structureRevision++;
+		this.revision++;
+		return true;
+	}
+
+	/**
+	 * Gives every selected cel its own cel, breaking its links to any other
 	 * cel on the same layer. The operation runs for every selected layer.
 	 */
 	unlinkSelectedCels(): void {
@@ -5110,13 +5333,11 @@ export class EditorState {
 		if (layers.length === 0) return;
 
 		const plans = layers.map((layer) => {
-			const counts = new Map<Uint32Array, number>();
-			for (const cel of layer.cels) {
-				if (cel) counts.set(cel, (counts.get(cel) ?? 0) + 1);
-			}
 			const targets = frames.filter((frame) => {
-				const cel = layer.cels[frame];
-				return !!cel && (counts.get(cel) ?? 0) > 1;
+				const cel = layer.cels[frame] ?? null;
+				if (!cel) return false;
+				if (isCelLinked(layer, cel)) return true;
+				return false;
 			});
 			return { layer, targets };
 		});
@@ -5126,13 +5347,225 @@ export class EditorState {
 		for (const plan of plans) {
 			for (const frame of plan.targets) {
 				const cel = plan.layer.cels[frame];
-				if (cel) plan.layer.cels[frame] = new Uint32Array(cel);
+				if (cel) plan.layer.cels[frame] = cloneCel(cel, null);
 				const grid = plan.layer.tilemaps?.[frame];
 				if (grid) plan.layer.tilemaps![frame] = cloneTilemapCel(grid);
 			}
+			this.#normalizeLayerLinkSets(plan.layer);
 		}
 		this.structureRevision++;
 		this.revision++;
+	}
+
+	/** Unlinks an arbitrary set of frame indices on one layer. */
+	unlinkCels(layerId: string, frameIndices: readonly number[]): boolean {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		if (!layer || isGroupLayer(layer)) return false;
+		const frames = [...new Set(frameIndices)].filter(
+			(frame) =>
+				Number.isInteger(frame) &&
+				frame >= 0 &&
+				frame < this.doc.frames.length,
+		);
+		const targets = frames.filter((frame) => {
+			const cel = layer.cels[frame] ?? null;
+			return !!cel && isCelLinked(layer, cel);
+		});
+		if (targets.length === 0) return false;
+		this.pushHistory("Unlink cels");
+		for (const frame of targets) {
+			const cel = layer.cels[frame];
+			if (cel) layer.cels[frame] = cloneCel(cel, null);
+			const grid = layer.tilemaps?.[frame];
+			if (grid) layer.tilemaps![frame] = cloneTilemapCel(grid);
+		}
+		this.#normalizeLayerLinkSets(layer);
+		this.structureRevision++;
+		this.revision++;
+		return true;
+	}
+
+	/**
+	 * Changes a cel's sparse bounds/offset. Linked cels share the same Cel, so
+	 * all members move or resize together.
+	 */
+	setCelBounds(
+		layerId: string,
+		frameIndex: number,
+		patch: Partial<PixelBounds>,
+		label = "Change cel bounds",
+	): boolean {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		const frame = this.doc.frames[frameIndex];
+		if (!layer || isGroupLayer(layer) || !frame) return false;
+		const current = layer.cels[frameIndex] ?? null;
+		const next = normalizeCelBounds(
+			patch,
+			current
+				? {
+						x: current.x,
+						y: current.y,
+						width: current.width,
+						height: current.height,
+					}
+				: {
+						x: 0,
+						y: 0,
+						width: this.doc.width,
+						height: this.doc.height,
+					},
+		);
+		if (
+			current &&
+			current.x === next.x &&
+			current.y === next.y &&
+			current.width === next.width &&
+			current.height === next.height
+		) {
+			return false;
+		}
+		this.pushHistory(label);
+		if (current) {
+			const resized = resizeCelBounds(current, next);
+			current.pixels = resized.pixels;
+			current.width = resized.width;
+			current.height = resized.height;
+			current.x = resized.x;
+			current.y = resized.y;
+		} else {
+			layer.cels[frameIndex] = createCel(
+				new Uint32Array(next.width * next.height),
+				next.width,
+				next.height,
+				next.x,
+				next.y,
+			);
+		}
+		this.structureRevision++;
+		this.revision++;
+		this.dirty = true;
+		this.modified = true;
+		return true;
+	}
+
+	setCelOffset(
+		layerId: string,
+		frameIndex: number,
+		x: number,
+		y: number,
+	): boolean {
+		return this.setCelBounds(
+			layerId,
+			frameIndex,
+			{ x, y },
+			"Offset cel",
+		);
+	}
+
+	resetCelBounds(layerId: string, frameIndex: number): boolean {
+		return this.setCelBounds(
+			layerId,
+			frameIndex,
+			{
+				x: 0,
+				y: 0,
+				width: this.doc.width,
+				height: this.doc.height,
+			},
+			"Reset cel bounds",
+		);
+	}
+
+	trimCelToContent(layerId: string, frameIndex: number): boolean {
+		const cel = this.getCel(layerId, frameIndex);
+		if (!cel) return false;
+		const bounds = celContentBounds(cel);
+		if (!bounds) return false;
+		return this.setCelBounds(layerId, frameIndex, bounds, "Trim cel");
+	}
+
+	/** Deletes a cel from its frame, making the cell sparse/empty. */
+	deleteCel(layerId: string, frameIndex: number): boolean {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		const frame = this.doc.frames[frameIndex];
+		if (
+			!layer ||
+			isGroupLayer(layer) ||
+			isTilemapLayer(layer) ||
+			!frame
+		) {
+			return false;
+		}
+		const cel = layer.cels[frameIndex] ?? null;
+		if (!cel) return false;
+		this.pushHistory("Delete cel");
+		layer.cels[frameIndex] = null;
+		this.#normalizeLayerLinkSets(layer);
+		const key = celKey(layer.id, frame.id);
+		const props = this.doc.celProps;
+		if (props?.[key]) {
+			const remaining = { ...props[key] };
+			delete remaining.opacity;
+			delete remaining.zIndex;
+			delete remaining.userData;
+			if (Object.keys(remaining).length === 0) delete props[key];
+		}
+		this.structureRevision++;
+		this.revision++;
+		return true;
+	}
+
+	/** Ensures a full-canvas cel exists for direct editing and returns it. */
+	ensureCel(layerId: string, frameIndex: number): Cel | null {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		if (
+			!layer ||
+			isGroupLayer(layer) ||
+			frameIndex < 0 ||
+			frameIndex >= this.doc.frames.length
+		) {
+			return null;
+		}
+		let cel = layer.cels[frameIndex] ?? null;
+		if (!cel) {
+			cel = createCanvasCel(this.doc.width, this.doc.height);
+			layer.cels[frameIndex] = cel;
+		}
+		return cel;
+	}
+
+	/**
+	 * Materializes the active cel into a full-canvas working buffer. Used by
+	 * canvas tools so offset/sparse cels edit through the same coordinates as
+	 * full-canvas cels; returns a zeroed buffer when the cel is sparse.
+	 */
+	activeCelCanvasPixels(): Uint32Array {
+		const cel = this.activeLayer?.cels[this.activeFrame] ?? null;
+		const width = this.doc.width;
+		const height = this.doc.height;
+		return cel
+			? celToCanvas(cel, width, height)
+			: new Uint32Array(width * height);
+	}
+
+	/**
+	 * Writes a full-canvas working buffer back into the active cel. Mutates the
+	 * existing Cel object in place so linked cels stay linked; creates a cel
+	 * when the active cell was sparse.
+	 */
+	syncActiveCelCanvas(pixels: Uint32Array): Cel | null {
+		const layer = this.activeLayer;
+		if (!layer || isGroupLayer(layer)) return null;
+		const width = this.doc.width;
+		const height = this.doc.height;
+		let cel = layer.cels[this.activeFrame] ?? null;
+		if (!cel) {
+			cel = createCel(pixels, width, height);
+			layer.cels[this.activeFrame] = cel;
+		} else {
+			setCelFullCanvas(cel, pixels, width, height);
+		}
+		return cel;
 	}
 
 	/** Sets or clears a cel's custom opacity (null or >= 1 clears it). */
@@ -5439,9 +5872,8 @@ export class EditorState {
 			visible: true,
 			locked: false,
 			opacity: 1,
-			cels: Array.from(
-				{ length: frameCount },
-				() => new Uint32Array(this.doc.width * this.doc.height),
+			cels: Array.from({ length: frameCount }, () =>
+				createCanvasCel(this.doc.width, this.doc.height),
 			),
 			isTilemap: true,
 			tilesetId: tileset.id,
@@ -5554,15 +5986,32 @@ export class EditorState {
 	/** Re-rasterizes one tilemap frame into its existing cel buffer. */
 	refreshTilemapFrame(layer: Layer, frameIndex: number): void {
 		const tileset = layerTileset(this.doc, layer);
-		const cel = layer.cels[frameIndex];
-		if (!tileset || !cel) return;
+		if (!tileset) return;
+		let cel = layer.cels[frameIndex] ?? null;
+		if (!cel) {
+			cel = createCanvasCel(this.doc.width, this.doc.height);
+			layer.cels[frameIndex] = cel;
+		} else if (
+			cel.x !== 0 ||
+			cel.y !== 0 ||
+			cel.width !== this.doc.width ||
+			cel.height !== this.doc.height ||
+			cel.pixels.length !== this.doc.width * this.doc.height
+		) {
+			setCelFullCanvas(
+				cel,
+				new Uint32Array(this.doc.width * this.doc.height),
+				this.doc.width,
+				this.doc.height,
+			);
+		}
 		rasterizeTilemap(
 			layer,
 			frameIndex,
 			tileset,
 			this.doc.width,
 			this.doc.height,
-			cel,
+			cel.pixels,
 		);
 	}
 
@@ -5628,7 +6077,7 @@ export class EditorState {
 		if (!layer || !isTilemapLayer(layer) || !tileset || !grid || !cel) {
 			return 0;
 		}
-		if (before.length !== cel.length) return 0;
+		if (before.length !== cel.pixels.length) return 0;
 		const geometry = geometryFor(tileset, layer);
 		const width = this.doc.width;
 		const height = this.doc.height;
@@ -5656,7 +6105,7 @@ export class EditorState {
 		for (let y = 0; y < height; y++) {
 			for (let x = 0; x < width; x++) {
 				const index = y * width + x;
-				const next = cel[index] ?? 0;
+				const next = cel.pixels[index] ?? 0;
 				if (next === (before[index] ?? 0)) continue;
 				const cell = tileCellAt(geometry, x, y);
 				const cellIndex = tilemapCellIndex(grid, cell.col, cell.row);
@@ -6160,15 +6609,45 @@ export class EditorState {
 			const nextParentId = item.parentId
 				? (idMap.get(item.parentId) ?? item.parentId)
 				: item.parentId;
+			let cels: (Cel | null)[] = [];
+			if (!isGroupLayer(item)) {
+				const celClones = new Map<Cel, Cel>();
+				const linkClones = new Map<string, string>();
+				cels = item.cels.map((cel) => {
+					if (!cel) return null;
+					let clone = celClones.get(cel);
+					if (!clone) {
+						let nextLink: string | undefined;
+						if (cel.linkSetId) {
+							nextLink = linkClones.get(cel.linkSetId);
+							if (!nextLink) {
+								nextLink = uid("linkset");
+								linkClones.set(cel.linkSetId, nextLink);
+							}
+						}
+						clone = cloneCel(cel, nextLink ?? null);
+						celClones.set(cel, clone);
+					}
+					return clone;
+				});
+			}
+			const grids = new Map<TilemapCel, TilemapCel>();
 			return {
 				...item,
 				id: nextId,
 				name: item.id === source.id ? `${item.name} copy` : item.name,
-				cels: isGroupLayer(item)
-					? []
-					: item.cels.map((cel) => new Uint32Array(cel)),
+				cels,
 				...(item.tilemaps
-					? { tilemaps: item.tilemaps.map((grid) => cloneTilemapCel(grid)) }
+					? {
+							tilemaps: item.tilemaps.map((grid) => {
+								let clone = grids.get(grid);
+								if (!clone) {
+									clone = cloneTilemapCel(grid);
+									grids.set(grid, clone);
+								}
+								return clone;
+							}),
+						}
 					: {}),
 				...(nextParentId ? { parentId: nextParentId } : {}),
 			};
@@ -6558,23 +7037,25 @@ export class EditorState {
 
 		this.pushHistory("Bake group effect");
 		let changed = 0;
+		const width = this.doc.width;
+		const height = this.doc.height;
 		for (const layer of targets) {
-			const transformed = new Map<Uint32Array, Uint32Array>();
+			const seen = new Set<Cel>();
 			layer.cels = layer.cels.map((cel) => {
-				const cached = transformed.get(cel);
-				if (cached) return cached;
+				if (!cel) return null;
+				if (seen.has(cel)) return cel;
+				seen.add(cel);
+				const full = celToCanvas(cel, width, height);
 				const next = this.#indexedPixels(
-					applyGroupEffect(
-						cel,
-						this.doc.width,
-						this.doc.height,
-						bakeEffect,
-					),
+					applyGroupEffect(full, width, height, bakeEffect),
 				);
-				const result = this.#sameCelPixels(cel, next) ? cel : next;
-				if (result !== cel) changed++;
-				transformed.set(cel, result);
-				return result;
+				if (this.#sameCelPixels(full, next)) return cel;
+				writeCelFromCanvas(cel, next, width, height, {
+					trim: true,
+					keepEmpty: true,
+				});
+				changed++;
+				return cel;
 			});
 		}
 
@@ -6603,21 +7084,34 @@ export class EditorState {
 
 		const layer = this.activeLayer;
 		if (!layer || layer.locked || !layer.visible) return;
-		const cel = layer.cels[this.activeFrame];
+		const cel = layer.cels[this.activeFrame] ?? null;
 		if (!cel) return;
-
+		const width = this.doc.width;
+		const height = this.doc.height;
+		const x0 = Math.max(0, cel.x);
+		const y0 = Math.max(0, cel.y);
+		const x1 = Math.min(width, cel.x + cel.width);
+		const y1 = Math.min(height, cel.y + cel.height);
 		let changed = false;
-		for (let i = 0; i < cel.length; i++) {
-			if (mask[i] && cel[i] !== 0) {
-				changed = true;
-				break;
+		for (let y = y0; y < y1 && !changed; y++) {
+			const docRow = y * width;
+			const celRow = (y - cel.y) * cel.width;
+			for (let x = x0; x < x1; x++) {
+				if (mask[docRow + x] && cel.pixels[celRow + (x - cel.x)] !== 0) {
+					changed = true;
+					break;
+				}
 			}
 		}
 		if (!changed) return;
 
 		this.pushHistoryCel(layer.id, this.activeFrame, "Delete selection");
-		for (let i = 0; i < cel.length; i++) {
-			if (mask[i]) cel[i] = 0;
+		for (let y = y0; y < y1; y++) {
+			const docRow = y * width;
+			const celRow = (y - cel.y) * cel.width;
+			for (let x = x0; x < x1; x++) {
+				if (mask[docRow + x]) cel.pixels[celRow + (x - cel.x)] = 0;
+			}
 		}
 		this.touch();
 	}
@@ -6636,9 +7130,10 @@ export class EditorState {
 			this.touch();
 			return;
 		}
+		const cel = layer.cels[this.activeFrame] ?? null;
+		if (!cel) return;
 		this.pushHistoryCel(layer.id, this.activeFrame, "Clear layer");
-		const cel = layer.cels[this.activeFrame];
-		if (cel) this.#clearCel(cel);
+		this.#clearCel(cel);
 		this.revision++;
 	}
 
@@ -6675,14 +7170,24 @@ export class EditorState {
 		this.revision++;
 	}
 
-	#clearCel(cel: Uint32Array): void {
+	#clearCel(cel: Cel): void {
 		const mask = this.selection;
 		if (!mask) {
-			cel.fill(0);
+			cel.pixels.fill(0);
 			return;
 		}
-		for (let i = 0; i < cel.length; i++) {
-			if (mask[i]) cel[i] = 0;
+		const width = this.doc.width;
+		const height = this.doc.height;
+		const x0 = Math.max(0, cel.x);
+		const y0 = Math.max(0, cel.y);
+		const x1 = Math.min(width, cel.x + cel.width);
+		const y1 = Math.min(height, cel.y + cel.height);
+		for (let y = y0; y < y1; y++) {
+			const docRow = y * width;
+			const celRow = (y - cel.y) * cel.width;
+			for (let x = x0; x < x1; x++) {
+				if (mask[docRow + x]) cel.pixels[celRow + (x - cel.x)] = 0;
+			}
 		}
 	}
 
@@ -6743,12 +7248,17 @@ export class EditorState {
 		if (this.floating) this.commitFloatingSelection();
 
 		const frame = this.activeFrame;
-		const pending: { layer: Layer; cel: Uint32Array; next: Uint32Array }[] = [];
+		const width = this.doc.width;
+		const height = this.doc.height;
+		const pending: { layer: Layer; cel: Cel; next: Uint32Array }[] = [];
+		const seen = new Set<Cel>();
 		for (const layer of this.effectTargetLayers(scope)) {
-			const cel = layer.cels[frame];
-			if (!cel) continue;
-			const next = this.#indexedPixels(transform(cel));
-			if (next === cel || this.#sameCelPixels(cel, next)) continue;
+			const cel = layer.cels[frame] ?? null;
+			if (!cel || seen.has(cel)) continue;
+			seen.add(cel);
+			const full = celToCanvas(cel, width, height);
+			const next = this.#indexedPixels(transform(full));
+			if (next === full || this.#sameCelPixels(full, next)) continue;
 			pending.push({ layer, cel, next });
 		}
 		if (pending.length === 0) return 0;
@@ -6757,7 +7267,12 @@ export class EditorState {
 			pending.map((entry) => ({ layerId: entry.layer.id, frame })),
 			label,
 		);
-		for (const entry of pending) entry.cel.set(entry.next);
+		for (const entry of pending) {
+			writeCelFromCanvas(entry.cel, entry.next, width, height, {
+				trim: true,
+				keepEmpty: true,
+			});
+		}
 		// An effect can rewrite every visible layer at once, so every cel
 		// thumbnail needs a refresh, not just the active one.
 		this.structureRevision++;
@@ -6774,17 +7289,29 @@ export class EditorState {
 		transform: (pixels: Uint32Array) => Uint32Array,
 	): Uint32Array {
 		const frame = this.activeFrame;
+		const width = this.doc.width;
+		const height = this.doc.height;
 		const targetIds = new Set(
 			this.effectTargetLayers(scope).map((layer) => layer.id),
 		);
 		const layers = this.doc.layers.map((layer) => {
 			if (!targetIds.has(layer.id)) return layer;
-			const cel = layer.cels[frame];
+			const cel = layer.cels[frame] ?? null;
 			if (!cel) return layer;
+			const full = celToCanvas(cel, width, height);
+			const next = this.#indexedPixels(transform(full));
+			const previewCel =
+				next === full
+					? cloneCel(cel)
+					: celFromCanvas(next, width, height, {
+							trim: true,
+							keepEmpty: true,
+							linkSetId: cel.linkSetId,
+						}) ?? createCanvasCel(width, height);
 			return {
 				...layer,
 				cels: layer.cels.map((item, index) =>
-					index === frame ? this.#indexedPixels(transform(item)) : item,
+					index === frame ? previewCel : item,
 				),
 			};
 		});
@@ -6805,7 +7332,7 @@ export class EditorState {
 	#applyCanvasTransform(
 		width: number,
 		height: number,
-		transform: (cel: Uint32Array) => Uint32Array,
+		transform: (cel: Cel) => Cel | null,
 		label: string,
 		tilemapTransform?: (grid: TilemapCel, layer: Layer) => TilemapCel,
 		sliceTransform?: (
@@ -6820,14 +7347,13 @@ export class EditorState {
 		const oldHeight = this.doc.height;
 		this.pushHistory(label);
 		for (const layer of this.doc.layers) {
-			// Transform each distinct buffer once so linked cels stay linked.
-			const transformed = new Map<Uint32Array, Uint32Array>();
+			// Transform each distinct cel once so linked cels stay linked.
+			const transformed = new Map<Cel, Cel | null>();
 			layer.cels = layer.cels.map((cel) => {
-				let result = transformed.get(cel);
-				if (!result) {
-					result = transform(cel);
-					transformed.set(cel, result);
-				}
+				if (!cel) return null;
+				if (transformed.has(cel)) return transformed.get(cel) ?? null;
+				const result = transform(cel);
+				transformed.set(cel, result);
 				return result;
 			});
 			if (tilemapTransform && isTilemapLayer(layer)) {
@@ -6896,7 +7422,13 @@ export class EditorState {
 			nextWidth,
 			nextHeight,
 			(cel) =>
-				scalePixelsNearest(cel, oldWidth, oldHeight, nextWidth, nextHeight),
+				scaleCelToCanvas(
+					cel,
+					oldWidth,
+					oldHeight,
+					nextWidth,
+					nextHeight,
+				),
 			"Scale canvas",
 			(grid, layer) => {
 				const geometry = this.tileGeometryFor(layer);
@@ -6952,7 +7484,7 @@ export class EditorState {
 			nextWidth,
 			nextHeight,
 			(cel) =>
-				resizePixels(
+				resizeCelToCanvas(
 					cel,
 					oldWidth,
 					oldHeight,
@@ -7023,7 +7555,7 @@ export class EditorState {
 			cropWidth,
 			cropHeight,
 			(cel) =>
-				resizePixels(
+				resizeCelToCanvas(
 					cel,
 					oldWidth,
 					oldHeight,
@@ -7161,46 +7693,40 @@ export class EditorState {
 		return frameDurationMs(this.doc, index);
 	}
 
-	#shiftFramePixels(
-		source: Uint32Array,
-		dx: number,
-		dy: number,
-	): Uint32Array {
-		const width = this.doc.width;
-		const height = this.doc.height;
-		const output = new Uint32Array(width * height);
-		if (dx === 0 && dy === 0) {
-			output.set(source);
-			return output;
-		}
-		for (let y = 0; y < height; y++) {
-			const targetY = y + dy;
-			if (targetY < 0 || targetY >= height) continue;
-			for (let x = 0; x < width; x++) {
-				const targetX = x + dx;
-				if (targetX < 0 || targetX >= width) continue;
-				output[targetY * width + targetX] = source[y * width + x]!;
-			}
-		}
-		return output;
-	}
-
 	copyFrames(): boolean {
 		const indices = this.selectedFrameIndices;
 		if (indices.length === 0) return false;
 		const first = indices[0]!;
 		const last = indices[indices.length - 1]!;
+		const celClones = new Map<Cel, Cel>();
+		const tilemapClones = new Map<TilemapCel, TilemapCel>();
 
 		this.#frameClipboard = {
 			frames: indices.map((index) => {
 				const frame = this.doc.frames[index]!;
-				const cels = new Map<string, Uint32Array>();
+				const cels = new Map<string, Cel | null>();
 				const tilemaps = new Map<string, TilemapCel>();
 				for (const layer of this.doc.layers) {
-					const cel = layer.cels[index];
-					if (cel) cels.set(layer.id, new Uint32Array(cel));
+					const cel = layer.cels[index] ?? null;
+					if (cel) {
+						let clone = celClones.get(cel);
+						if (!clone) {
+							clone = cloneCel(cel);
+							celClones.set(cel, clone);
+						}
+						cels.set(layer.id, clone);
+					} else {
+						cels.set(layer.id, null);
+					}
 					const grid = layer.tilemaps?.[index];
-					if (grid) tilemaps.set(layer.id, cloneTilemapCel(grid));
+					if (grid) {
+						let clone = tilemapClones.get(grid);
+						if (!clone) {
+							clone = cloneTilemapCel(grid);
+							tilemapClones.set(grid, clone);
+						}
+						tilemaps.set(layer.id, clone);
+					}
 				}
 				return {
 					...(frame.duration !== undefined
@@ -7232,9 +7758,6 @@ export class EditorState {
 			(selected.length > 0
 				? selected[selected.length - 1]!
 				: this.activeFrame) + 1;
-		const width = this.doc.width;
-		const height = this.doc.height;
-
 		this.pushHistory("Paste frames");
 		this.doc.tags = shiftTagsForInsert(
 			this.tags,
@@ -7251,6 +7774,8 @@ export class EditorState {
 			this.doc.tags = [...this.tags, ...pastedTags].slice(0, MAX_TAGS);
 		}
 		const pasted: Frame[] = [];
+		const pastedCelClones = new Map<Cel, Cel>();
+		const linkIdMap = new Map<string, string>();
 		for (const [offset, source] of clipboard.frames.entries()) {
 			const target = insertAt + offset;
 			const frame: Frame = {
@@ -7264,12 +7789,25 @@ export class EditorState {
 			this.doc.frames.splice(target, 0, frame);
 			for (const layer of this.doc.layers) {
 				if (isGroupLayer(layer)) continue;
-				const sourceCel = source.cels.get(layer.id);
-				let pixels: Uint32Array = sourceCel
-					? new Uint32Array(sourceCel)
-					: new Uint32Array(width * height);
-				pixels = this.#indexedPixels(pixels);
-				layer.cels.splice(target, 0, pixels);
+				const sourceCel = source.cels.get(layer.id) ?? null;
+				let cel: Cel | null = null;
+				if (sourceCel) {
+					cel = pastedCelClones.get(sourceCel) ?? null;
+					if (!cel) {
+						let nextLinkId: string | undefined;
+						if (sourceCel.linkSetId) {
+							nextLinkId = linkIdMap.get(sourceCel.linkSetId);
+							if (!nextLinkId) {
+								nextLinkId = uid("linkset");
+								linkIdMap.set(sourceCel.linkSetId, nextLinkId);
+							}
+						}
+						cel = cloneCel(sourceCel, nextLinkId ?? null);
+						cel.pixels = this.#indexedPixels(cel.pixels);
+						pastedCelClones.set(sourceCel, cel);
+					}
+				}
+				layer.cels.splice(target, 0, cel);
 				if (isTilemapLayer(layer)) {
 					const sourceGrid = source.tilemaps.get(layer.id);
 					const grid = sourceGrid
@@ -7344,13 +7882,13 @@ export class EditorState {
 			this.doc.frames.splice(target, 0, frame);
 			for (const layer of this.doc.layers) {
 				if (isGroupLayer(layer)) continue;
-				const sourceCel = layer.cels[sourceIndex];
+				const sourceCel = layer.cels[sourceIndex] ?? null;
 				layer.cels.splice(
 					target,
 					0,
 					sourceCel
-						? this.#shiftFramePixels(sourceCel, dx, dy)
-						: new Uint32Array(this.doc.width * this.doc.height),
+						? duplicateCelWithOffset(sourceCel, dx, dy)
+						: null,
 				);
 				if (isTilemapLayer(layer)) {
 					const sourceGrid = layer.tilemaps?.[sourceIndex];
@@ -7747,20 +8285,22 @@ export class EditorState {
 		for (const layer of this.doc.layers) {
 			if (isGroupLayer(layer)) continue;
 			// A continuous layer links its new cel to the active frame so the two
-			// stay in sync.
+			// stay in sync. If both cells were sparse, create one shared empty cel.
 			const continuous = layer.continuous === true;
-			const source = continuous ? layer.cels[sourceIndex] : undefined;
-			layer.cels.splice(
-				index,
-				0,
-				source
-					? new Uint32Array(source)
-					: new Uint32Array(this.doc.width * this.doc.height),
-			);
 			if (continuous) {
-				// Share the active frame's buffer directly so a continuous layer's
-				// whole chain stays linked as more frames are added.
-				layer.cels[index] = layer.cels[sourceIndex]!;
+				let source = layer.cels[sourceIndex] ?? null;
+				if (!source) {
+					source = createCanvasCel(this.doc.width, this.doc.height);
+					layer.cels[sourceIndex] = source;
+				}
+				if (!source.linkSetId) source.linkSetId = uid("linkset");
+				layer.cels.splice(index, 0, source);
+			} else {
+				layer.cels.splice(
+					index,
+					0,
+					createCanvasCel(this.doc.width, this.doc.height),
+				);
 			}
 			if (isTilemapLayer(layer)) {
 				const sourceGrid = layer.tilemaps?.[sourceIndex];

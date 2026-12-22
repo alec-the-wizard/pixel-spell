@@ -117,6 +117,18 @@ export function drawScaled(
 	context.restore();
 }
 
+/** Clears a thumbnail canvas, used for sparse/empty cels. */
+export function clearThumbnail(canvas: HTMLCanvasElement, box = 64): void {
+	const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+	const size = Math.max(1, Math.round(box * dpr));
+	if (canvas.width !== size) canvas.width = size;
+	if (canvas.height !== size) canvas.height = size;
+	const context = canvas.getContext("2d");
+	if (!context) return;
+	context.setTransform(1, 0, 0, 1, 0, 0);
+	context.clearRect(0, 0, size, size);
+}
+
 /** Draws a buffer centered in a square thumbnail box, preserving aspect ratio. */
 export function drawThumbnail(
 	canvas: HTMLCanvasElement,

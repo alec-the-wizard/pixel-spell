@@ -13,6 +13,7 @@
 	import { Button } from "$lib/components/ui/button/index.js";
 	import { Separator } from "$lib/components/ui/separator/index.js";
 	import { blendPixelPacked } from "$lib/editor/blend.js";
+	import { celPixelAt, celToCanvas } from "$lib/editor/cel.js";
 	import { packColor, unpackColor } from "$lib/editor/color.js";
 	import {
 		ensureTextFontLoaded,
@@ -148,6 +149,18 @@
 	let start: Point | null = null;
 	let last: Point | null = null;
 	let backup: Uint32Array | null = null;
+	/** Full-canvas working buffer for the active cel during a gesture. */
+	let strokeBuffer: Uint32Array | null = null;
+
+	function syncStrokeBuffer(): void {
+		if (strokeBuffer) editor.syncActiveCelCanvas(strokeBuffer);
+	}
+
+	function beginStrokeBuffer(): Uint32Array {
+		const buffer = editor.activeCelCanvasPixels();
+		strokeBuffer = buffer;
+		return buffer;
+	}
 	/** Packed color captured on pointer down, so the whole stroke stays consistent. */
 	let strokeColor = 0;
 	/** Tool running for the active pointer gesture, resolved from the button. */
@@ -444,7 +457,7 @@
 		const lockAlpha = editor.lockAlpha;
 		const docWidth = editor.doc.width;
 		const docHeight = editor.doc.height;
-		const cel = editor.activeLayer.cels[editor.activeFrame];
+		const cel = editor.activeLayer.cels[editor.activeFrame] ?? null;
 		const pixels = new Uint32Array(bitmap.width * bitmap.height);
 		const rgb = color & 0x00ffffff;
 		let any = false;
@@ -459,7 +472,9 @@
 				if (x < 0 || x >= docWidth) continue;
 				const index = y * docWidth + x;
 				if (selection && !selection[index]) continue;
-				if (lockAlpha && cel && ((cel[index] ?? 0) >>> 24) === 0) continue;
+				if (lockAlpha && cel && (celPixelAt(cel, x, y) >>> 24) === 0) {
+					continue;
+				}
 				const alpha = Math.round((colorAlpha * coverage) / 255);
 				if (alpha === 0) continue;
 				pixels[by * bitmap.width + bx] = ((alpha << 24) | rgb) >>> 0;
@@ -1806,6 +1821,7 @@
 			// Blur mixes neighbors into new colors; indexed documents snap the
 			// softened area back onto the palette.
 			if (changed) {
+				syncStrokeBuffer();
 				editor.snapActiveCelRegionToPalette(
 					point.x,
 					point.y,
@@ -1815,7 +1831,7 @@
 			return changed;
 		}
 		if (strokeTool === "jumble") {
-			return jumblePixels(
+			const changed = jumblePixels(
 				cel,
 				editor.doc.width,
 				editor.doc.height,
@@ -1826,6 +1842,8 @@
 				editor.selection,
 				editor.lockAlpha,
 			);
+			if (changed) syncStrokeBuffer();
+			return changed;
 		}
 		if (strokeTool === "shading") {
 			const changed = shadingPixels(
@@ -1843,6 +1861,7 @@
 			// Shading interpolates toward white or black; indexed documents snap
 			// the shaded disk back onto the palette.
 			if (changed) {
+				syncStrokeBuffer();
 				editor.snapActiveCelRegionToPalette(
 					point.x,
 					point.y,
@@ -1872,7 +1891,7 @@
 			}
 
 			const point = last;
-			const cel = editor.activeLayer.cels[editor.activeFrame];
+			const cel = strokeBuffer;
 			if (!point || !cel) return;
 
 			const now = performance.now();
@@ -1883,7 +1902,10 @@
 			if (count < 1) return;
 			sprayAccumulator -= count;
 
-			if (sprayAt(cel, point, Math.min(count, 128))) editor.touch();
+			if (sprayAt(cel, point, Math.min(count, 128))) {
+				syncStrokeBuffer();
+				editor.touch();
+			}
 		}, 30);
 	}
 
@@ -1978,7 +2000,10 @@
 		);
 		// A gradient interpolates between two colors; indexed documents snap
 		// every resulting step back onto the palette.
-		if (changed) editor.snapActiveCelToPalette();
+		if (changed) {
+			syncStrokeBuffer();
+			editor.snapActiveCelToPalette();
+		}
 		return changed;
 	}
 
@@ -1987,8 +2012,7 @@
 		if (!bitmap) return;
 		if (editor.floating) editor.commitFloatingSelection();
 		const layer = editor.activeLayer;
-		const cel = layer.cels[editor.activeFrame];
-		if (!cel) return;
+		const cel = beginStrokeBuffer();
 		startTilemapPixelSession(cel);
 
 		const color = secondary ? editor.secondaryCurrentColor : editor.currentColor;
@@ -2041,6 +2065,7 @@
 		if (!changed) return;
 		editor.pushPaintHistory(layer.id, editor.activeFrame, TOOL_BY_ID.text.label);
 		cel.set(trial);
+		syncStrokeBuffer();
 		if (editor.indexedMode) editor.snapActiveCelToPalette();
 		else editor.touch();
 	}
@@ -2072,16 +2097,16 @@
 				? filterPixelPerfectPath(rawPath)
 				: rawPath;
 		for (const point of path) stroke(point.x, point.y);
+		syncStrokeBuffer();
 		editor.touch();
 	}
 
 	function resetCurveState(restorePreview: boolean): void {
 		if (restorePreview && curveBackup) {
-			const cel = editor.activeLayer.cels[editor.activeFrame];
-			if (cel) {
-				cel.set(curveBackup);
-				editor.touch();
-			}
+			const cel = strokeBuffer ?? beginStrokeBuffer();
+			cel.set(curveBackup);
+			syncStrokeBuffer();
+			editor.touch();
 			// The preview was never committed to tiles, so discard the session.
 			tilemapPaintSession = null;
 		}
@@ -2133,8 +2158,7 @@
 	function commitIsoBox(controls: [Point, Point, Point, Point]): void {
 		const origin = isoOrigin;
 		if (!origin) return;
-		const cel = editor.activeLayer.cels[editor.activeFrame];
-		if (!cel) return;
+		const cel = beginStrokeBuffer();
 
 		const width = editor.doc.width;
 		const height = editor.doc.height;
@@ -2219,6 +2243,7 @@
 			TOOL_BY_ID["isometric-box"].label,
 		);
 		for (const [index, color] of writes) cel[index] = color;
+		syncStrokeBuffer();
 		if (editor.indexedMode) editor.snapActiveCelToPalette();
 		else editor.touch();
 		commitTilemapPixelSession();
@@ -2507,9 +2532,12 @@
 
 	function pickColor(point: Point, slot: "primary" | "secondary"): void {
 		const frame = editor.activeFrame;
+		const layerCel = editor.activeLayer.cels[frame] ?? null;
 		const value = editor.sampleAllLayers
 			? compositePixel(editor.doc, frame, point.x, point.y)
-			: editor.activeLayer.cels[frame]?.[point.y * editor.doc.width + point.x];
+			: layerCel
+				? celPixelAt(layerCel, point.x, point.y)
+				: undefined;
 		if (value === undefined) return;
 		editor.setColorFromPacked(value, slot);
 	}
@@ -2769,10 +2797,11 @@
 		subtractive: boolean,
 	): void {
 		clearRotationPivot();
-		const cel = editor.activeLayer.cels[editor.activeFrame];
+		const cel = editor.activeLayer.cels[editor.activeFrame] ?? null;
 		if (!cel) return;
+		const pixels = celToCanvas(cel, editor.doc.width, editor.doc.height);
 		const mask = magicWandMask(
-			cel,
+			pixels,
 			editor.doc.width,
 			editor.doc.height,
 			point.x,
@@ -2790,10 +2819,11 @@
 		subtractive: boolean,
 	): void {
 		clearRotationPivot();
-		const cel = editor.activeLayer.cels[editor.activeFrame];
+		const cel = editor.activeLayer.cels[editor.activeFrame] ?? null;
 		if (!cel) return;
-		const color = cel[point.y * editor.doc.width + point.x] ?? 0;
-		const mask = colorSelectionMask(cel, color);
+		const pixels = celToCanvas(cel, editor.doc.width, editor.doc.height);
+		const color = pixels[point.y * editor.doc.width + point.x] ?? 0;
+		const mask = colorSelectionMask(pixels, color);
 		editor.setSelection(
 			combineSelection(editor.selection, mask, additive, subtractive),
 		);
@@ -2881,7 +2911,7 @@
 			return;
 		}
 
-		const cel = editor.activeLayer.cels[editor.activeFrame];
+		const cel = editor.activeLayer.cels[editor.activeFrame] ?? null;
 		if (!cel) return;
 
 		const content = editor.createFloatingSelection();
@@ -5146,13 +5176,12 @@
 		}
 
 		const layer = editor.activeLayer;
-		const cel = layer.cels[editor.activeFrame];
-		if (!cel) return;
 		if (tool === "text") {
 			placeText(point, secondary);
 			commitTilemapPixelSession();
 			return;
 		}
+		const cel = beginStrokeBuffer();
 		startTilemapPixelSession(cel);
 
 		if (tool === "curve") {
@@ -5216,7 +5245,10 @@
 					),
 				strokeDither,
 			);
-			if (changed) editor.touch();
+			if (changed) {
+				syncStrokeBuffer();
+				editor.touch();
+			}
 			commitTilemapPixelSession();
 			return;
 		}
@@ -5253,15 +5285,20 @@
 				: null;
 
 		if (tool === "spray") {
-			if (sprayAt(cel, point, 1)) editor.touch();
+			if (sprayAt(cel, point, 1)) {
+				syncStrokeBuffer();
+				editor.touch();
+			}
 			startSpray();
 		} else if (tool === "blur" || tool === "jumble" || tool === "shading") {
 			if (applyAreaTool(cel, point)) editor.touch();
 		} else if (tool === "pencil" || tool === "eraser") {
 			paintAt(cel, point.x, point.y);
+			syncStrokeBuffer();
 			editor.touch();
 		} else {
 			drawShape(cel, point);
+			syncStrokeBuffer();
 			editor.touch();
 		}
 	}
@@ -5404,8 +5441,7 @@
 						);
 						curveHistoryPushed = true;
 					}
-					const cel = editor.activeLayer.cels[editor.activeFrame];
-					if (cel) drawCurvePreview(cel);
+					if (strokeBuffer) drawCurvePreview(strokeBuffer);
 				}
 				return;
 			}
@@ -5416,8 +5452,7 @@
 				} else if (curvePhase === "adjust2") {
 					curveControl2 = point;
 				}
-				const cel = editor.activeLayer.cels[editor.activeFrame];
-				if (cel) drawCurvePreview(cel);
+				if (strokeBuffer) drawCurvePreview(strokeBuffer);
 			}
 			return;
 		}
@@ -5430,8 +5465,7 @@
 		}
 
 		if (!drawing || !point) return;
-		const layer = editor.activeLayer;
-		const cel = layer.cels[editor.activeFrame];
+		const cel = strokeBuffer;
 		if (!cel) return;
 
 		let changed = false;
@@ -5469,7 +5503,10 @@
 			drawShape(cel, point);
 			changed = true;
 		}
-		if (changed) editor.touch();
+		if (changed) {
+			syncStrokeBuffer();
+			editor.touch();
+		}
 	}
 
 	function handlePointerUp(event: PointerEvent): void {
@@ -5597,6 +5634,7 @@
 			strokeRadial = null;
 			strokeAffected = null;
 			if (commit) editor.touch();
+			strokeBuffer = null;
 		}
 		commitTilemapPixelSession();
 		releasePointer(event);

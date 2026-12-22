@@ -7,6 +7,7 @@
 	import ChevronDown from "@lucide/svelte/icons/chevron-down";
 	import Columns2PlusRight from "@lucide/svelte/icons/columns-2-plus-right";
 	import Copy from "@lucide/svelte/icons/copy";
+	import Crop from "@lucide/svelte/icons/crop";
 	import Eye from "@lucide/svelte/icons/eye";
 	import EyeOff from "@lucide/svelte/icons/eye-off";
 	import Film from "@lucide/svelte/icons/film";
@@ -1600,6 +1601,32 @@
 	>
 		<Settings2 class="size-3.5 text-muted-foreground" />
 		Cel properties…
+	</button>
+	<button
+		type="button"
+		role="menuitem"
+		class={MENU_ITEM_CLASS}
+		disabled={!editor.getCel(layerId, frameIndex) ||
+			editor.doc.layers.find((layer) => layer.id === layerId)?.isTilemap === true}
+		onclick={() =>
+			runMenuAction(() => editor.trimCelToContent(layerId, frameIndex))}
+	>
+		<Crop class="size-3.5 text-muted-foreground" />
+		Trim cel to content
+	</button>
+
+	<div class="my-1 h-px bg-border"></div>
+
+	<button
+		type="button"
+		role="menuitem"
+		class={MENU_DANGER_CLASS}
+		disabled={!editor.getCel(layerId, frameIndex) ||
+			editor.doc.layers.find((layer) => layer.id === layerId)?.isTilemap === true}
+		onclick={() => runMenuAction(() => editor.deleteCel(layerId, frameIndex))}
+	>
+		<Trash2 class="size-3.5" />
+		Delete cel
 	</button>
 {/snippet}
 
