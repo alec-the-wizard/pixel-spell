@@ -34,6 +34,7 @@ export interface CommandHost {
 	openGrayscale: () => void;
 	openColorBlindness: () => void;
 	openCustomShader: () => void;
+	openTweening: () => void;
 	openEffectFx: (kind: GroupEffectKind) => void;
 	openShortcuts: () => void;
 	openPreferences: () => void;
@@ -59,6 +60,7 @@ const NOOP_HOST: CommandHost = {
 	openGrayscale: () => {},
 	openColorBlindness: () => {},
 	openCustomShader: () => {},
+	openTweening: () => {},
 	openEffectFx: () => {},
 	openShortcuts: () => {},
 	openPreferences: () => {},
@@ -753,6 +755,15 @@ const ACTION_COMMANDS: CommandDef[] = [
 		keywords:
 			"webgl glsl gl fragment shader gpu custom filter scanlines posterize vignette",
 		run: () => host.openCustomShader(),
+	},
+	{
+		id: "effects.tweening",
+		label: "Tweening…",
+		group: "Effects",
+		keywords:
+			"tween inbetween in-between animation frames move scale rotate skew ease interpolate",
+		enabled: () => editor.selectedFrameCount === 1,
+		run: () => host.openTweening(),
 	},
 	{
 		id: "brush.new-from-selection",

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import ArrowLeftRight from "@lucide/svelte/icons/arrow-left-right";
 	import Asterisk from "@lucide/svelte/icons/asterisk";
+	import BetweenHorizontalStart from "@lucide/svelte/icons/between-horizontal-start";
 	import Blend from "@lucide/svelte/icons/blend";
 	import Blocks from "@lucide/svelte/icons/blocks";
 	import Box from "@lucide/svelte/icons/box";
@@ -108,6 +109,7 @@
 		onGrayscale,
 		onColorBlindness,
 		onCustomShader,
+		onTweening,
 		onEffectFx,
 		onHistory,
 	}: {
@@ -133,6 +135,7 @@
 		onGrayscale: () => void;
 		onColorBlindness: () => void;
 		onCustomShader: () => void;
+		onTweening: () => void;
 		onEffectFx: (kind: GroupEffectKind) => void;
 		onHistory: () => void;
 	} = $props();
@@ -547,6 +550,17 @@
 				<DropdownMenu.Item onSelect={onCustomShader}>
 					<CodeXml class="size-4" />
 					Custom shader…
+				</DropdownMenu.Item>
+				<DropdownMenu.Separator />
+				<DropdownMenu.Item
+					onSelect={onTweening}
+					disabled={editor.selectedFrameCount !== 1}
+					title={editor.selectedFrameCount === 1
+						? "Generate transformed in-between frames from the selected frame."
+						: "Select exactly one frame to enable tweening."}
+				>
+					<BetweenHorizontalStart class="size-4" />
+					Tweening…
 				</DropdownMenu.Item>
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>

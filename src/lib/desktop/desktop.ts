@@ -5,6 +5,7 @@ export interface DesktopMenuState {
 	canRedo: boolean;
 	hasSelection: boolean;
 	hasClipboard: boolean;
+	singleFrameSelected: boolean;
 	colorMode: "rgba" | "indexed";
 	showGrid: boolean;
 	showPixelGrid: boolean;

@@ -5,6 +5,7 @@ export interface DesktopMenuState {
 	canRedo: boolean;
 	hasSelection: boolean;
 	hasClipboard: boolean;
+	singleFrameSelected: boolean;
 	colorMode: "rgba" | "indexed";
 	showGrid: boolean;
 	showPixelGrid: boolean;
@@ -63,6 +64,7 @@ export const DEFAULT_MENU_STATE: DesktopMenuState = {
 	canRedo: false,
 	hasSelection: false,
 	hasClipboard: false,
+	singleFrameSelected: false,
 	colorMode: "rgba",
 	showGrid: false,
 	showPixelGrid: false,

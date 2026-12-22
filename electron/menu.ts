@@ -266,6 +266,10 @@ function template(): MenuItemConstructorOptions[] {
 				},
 				{ type: "separator" },
 				command("effects.custom-shader", "Custom Shader…"),
+				{ type: "separator" },
+				command("effects.tweening", "Tweening…", undefined, {
+					enabled: menuState.singleFrameSelected,
+				}),
 			],
 		},
 		{
@@ -429,6 +433,7 @@ export function updateMenuState(next: Partial<DesktopMenuState>): void {
 	setEnabled("edit.paste-selection", menuState.hasClipboard);
 	setEnabled("edit.delete-selection", menuState.hasSelection);
 	setEnabled("project.crop-selection", menuState.hasSelection);
+	setEnabled("effects.tweening", menuState.singleFrameSelected);
 	setEnabled("file.show-in-folder", menuState.hasFile);
 	setChecked("file.toggle-autosave", menuState.desktopAutosave);
 	setChecked("view.toggle-grid", menuState.showGrid);

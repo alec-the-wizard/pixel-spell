@@ -21,6 +21,7 @@
 	import PreferencesDialog from "$lib/components/editor/PreferencesDialog.svelte";
 	import RecoveryDialog from "$lib/components/editor/RecoveryDialog.svelte";
 	import TimelineDock from "$lib/components/editor/TimelineDock.svelte";
+	import TweeningDialog from "$lib/components/editor/TweeningDialog.svelte";
 	import TilesetDock from "$lib/components/editor/TilesetDock.svelte";
 	import TilePropertiesDialog from "$lib/components/editor/TilePropertiesDialog.svelte";
 	import TilesetExportDialog from "$lib/components/editor/TilesetExportDialog.svelte";
@@ -496,6 +497,7 @@
 			canRedo: editor.canRedo,
 			hasSelection: editor.canCopySelection,
 			hasClipboard: editor.canPasteSelection,
+			singleFrameSelected: editor.selectedFrameCount === 1,
 			colorMode: editor.colorMode,
 			showGrid: editor.showGrid,
 			showPixelGrid: editor.showPixelGrid,
@@ -591,6 +593,7 @@
 		openGrayscale: () => (editor.effectGrayscaleOpen = true),
 		openColorBlindness: () => (editor.effectColorBlindnessOpen = true),
 		openCustomShader: () => (editor.effectCustomShaderOpen = true),
+		openTweening: () => (editor.tweeningOpen = true),
 		openEffectFx: (kind) => editor.openEffectFx(kind),
 		openShortcuts: () => (shortcutsOpen = true),
 		openPreferences: () => (preferencesOpen = true),
@@ -763,6 +766,7 @@
 			onGrayscale={() => (editor.effectGrayscaleOpen = true)}
 			onColorBlindness={() => (editor.effectColorBlindnessOpen = true)}
 			onCustomShader={() => (editor.effectCustomShaderOpen = true)}
+			onTweening={() => (editor.tweeningOpen = true)}
 			onEffectFx={(kind) => editor.openEffectFx(kind)}
 			onHistory={() => (editor.historyOpen = true)}
 		/>
@@ -824,6 +828,7 @@
 	<GrayscaleDialog bind:open={editor.effectGrayscaleOpen} />
 	<ColorBlindnessDialog bind:open={editor.effectColorBlindnessOpen} />
 	<CustomShaderDialog bind:open={editor.effectCustomShaderOpen} />
+	<TweeningDialog bind:open={editor.tweeningOpen} />
 	<EffectFxDialog bind:open={editor.effectFxOpen} kind={editor.effectFxKind} />
 	<HistoryDialog bind:open={editor.historyOpen} />
 	<ProjectPropertiesDialog bind:open={editor.projectPropertiesOpen} />

@@ -180,6 +180,16 @@ import {
 	warpScaleSkew,
 } from "../src/lib/editor/transform.js";
 import { buildTimelapseDoc } from "../src/lib/editor/timelapse.js";
+import {
+	computeTweenSourceRect,
+	normalizeTweenOptions,
+	overlayTweenCel,
+	parseTweenEasing,
+	transformCelForTween,
+	tweenEasedProgress,
+	tweenEasingId,
+	tweenPoses,
+} from "../src/lib/editor/tween.js";
 import type { BlendMode, MirrorAxis, PixelDoc } from "../src/lib/editor/types.js";
 
 function mulberry32(seed: number): () => number {
@@ -2212,6 +2222,138 @@ function assertSelectionTransform(): void {
 	if (rotated.width <= 0 || rotated.height <= 0 || rotated.pixels.length === 0) {
 		throw new Error("selection transform arbitrary rotation empty");
 	}
+
+	const affine = transformSelection(source, {
+		scaleX: 1.25,
+		scaleY: 0.8,
+		skewX: 0.2,
+		skewY: -0.15,
+		angle: 0.35,
+	});
+	if (
+		affine.width <= 0 ||
+		affine.height <= 0 ||
+		affine.pixels.every((pixel) => pixel === 0) ||
+		affine.pixels.some(
+			(pixel) => pixel !== 0 && ![A, B, C, D, E, F].includes(pixel),
+		)
+	) {
+		throw new Error("selection Rotsprite affine transform changed");
+	}
+}
+
+function assertTweening(): void {
+	const defaults = normalizeTweenOptions(undefined);
+	if (
+		defaults.frames !== 4 ||
+		defaults.placement !== "future" ||
+		defaults.easing !== "linear" ||
+		defaults.scaleX !== 100
+	) {
+		throw new Error("tween defaults changed");
+	}
+
+	const future = tweenPoses(
+		normalizeTweenOptions({ frames: 4, moveX: 9, placement: "future" }),
+	);
+	if (future.length !== 3 || future[2]!.moveX !== 9) {
+		throw new Error("future tween poses changed");
+	}
+	if (Math.abs(future[0]!.moveX - 3) > 1e-9) {
+		throw new Error("future tween linear progress changed");
+	}
+
+	const before = tweenPoses(
+		normalizeTweenOptions({ frames: 4, moveX: 9, placement: "before" }),
+	);
+	if (before.length !== 3 || before[0]!.moveX !== 9) {
+		throw new Error("before tween poses changed");
+	}
+	if (Math.abs(before[2]!.moveX - 3) > 1e-9) {
+		throw new Error("before tween linear progress changed");
+	}
+
+	const red = packColor("#ff0000");
+	const blue = packColor("#0000ff");
+	const cel = createCel(new Uint32Array([red, blue]), 2, 1, 4, 5);
+	const moved = transformCelForTween(cel, computeTweenSourceRect([cel]), {
+		moveX: 2,
+		moveY: -1,
+		transform: { scaleX: 1, scaleY: 1, skewX: 0, skewY: 0, angle: 0 },
+	});
+	if (
+		moved.x !== 6 ||
+		moved.y !== 4 ||
+		moved.width !== 2 ||
+		moved.height !== 1 ||
+		moved.pixels.join() !== [red, blue].join()
+	) {
+		throw new Error("tween movement changed");
+	}
+
+	const rotated = transformCelForTween(
+		cel,
+		computeTweenSourceRect([cel]),
+		{
+			moveX: 0,
+			moveY: 0,
+			transform: {
+				scaleX: 1,
+				scaleY: 1,
+				skewX: 0,
+				skewY: 0,
+				angle: Math.PI / 2,
+			},
+		},
+	);
+	if (
+		rotated.width !== 1 ||
+		rotated.height !== 2 ||
+		rotated.pixels.join() !== [red, blue].join()
+	) {
+		throw new Error("tween quarter rotation changed");
+	}
+
+	const base = createCel(new Uint32Array([red, red]), 2, 1, 0, 0);
+	const overlay = createCel(new Uint32Array([blue]), 1, 1, 1, 0);
+	const merged = overlayTweenCel(base, overlay);
+	if (
+		!merged.changed ||
+		!merged.cel ||
+		merged.cel.pixels.join() !== [red, blue].join()
+	) {
+		throw new Error("tween overlay changed");
+	}
+	const emptyOverlay = overlayTweenCel(base, createCel(new Uint32Array([0]), 1, 1, 0, 0));
+	if (emptyOverlay.changed || emptyOverlay.cel !== base) {
+		throw new Error("tween transparent overlay changed destination");
+	}
+
+	if (normalizeTweenOptions({ easing: "ease-in" }).easing !== "quad-in") {
+		throw new Error("tween legacy easing normalization changed");
+	}
+	const parsed = parseTweenEasing("sine-out-in");
+	if (
+		parsed.family !== "sine" ||
+		parsed.direction !== "out-in" ||
+		tweenEasingId(parsed.family, parsed.direction) !== "sine-out-in"
+	) {
+		throw new Error("tween easing parsing changed");
+	}
+	if (
+		Math.abs(tweenEasedProgress("quad-out-in", 0.25) - 0.375) > 1e-9 ||
+		Math.abs(tweenEasedProgress("quart-in", 0.5) - 1 / 16) > 1e-9 ||
+		Math.abs(tweenEasedProgress("sine-in", 0.5) - (1 - Math.SQRT1_2)) >
+			1e-9
+	) {
+		throw new Error("tween easing curve changed");
+	}
+	if (
+		tweenEasedProgress("quad-out-in", 0) !== 0 ||
+		tweenEasedProgress("quad-out-in", 1) !== 1
+	) {
+		throw new Error("tween easing endpoints changed");
+	}
 }
 
 function assertBrushAndDither(): void {
@@ -2838,6 +2980,7 @@ assertSheetMetadata();
 assertSliceExport();
 assertLayerGroups();
 assertSelectionTransform();
+assertTweening();
 assertBrushAndDither();
 assertFilters();
 assertGradientMap();

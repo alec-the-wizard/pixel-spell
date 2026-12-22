@@ -133,6 +133,14 @@ import {
 } from "./indexed.js";
 import { buildTimelapseDoc, type TimelapseBuild } from "./timelapse.js";
 import {
+	computeTweenSourceRect,
+	normalizeTweenOptions,
+	overlayTweenCel,
+	transformCelForTween,
+	tweenPoses,
+	type TweenOptions,
+} from "./tween.js";
+import {
 	activeBrushPreset,
 	brushLibrary,
 	createBrushFromImportedPixels,
@@ -598,6 +606,8 @@ export class EditorState {
 	effectGrayscaleOpen = $state(false);
 	effectColorBlindnessOpen = $state(false);
 	effectCustomShaderOpen = $state(false);
+	/** Tweening dialog (animation frames from one transformed source frame). */
+	tweeningOpen = $state(false);
 	/** Shared destructive dialog for the Pixelorama-style effect kinds. */
 	effectFxOpen = $state(false);
 	effectFxKind = $state<GroupEffectKind>("gradient");
@@ -1478,6 +1488,11 @@ export class EditorState {
 
 	get selectedFrameCount(): number {
 		return this.selectedFrameIndices.length;
+	}
+
+	/** True when exactly one frame is selected (the Tweening requirement). */
+	get singleFrameSelected(): boolean {
+		return this.selectedFrameIndices.length === 1;
 	}
 
 	get selectedLayerCount(): number {
@@ -7422,6 +7437,320 @@ export class EditorState {
 		});
 		const previewDoc: PixelDoc = { ...this.doc, layers };
 		return compositeFrame(previewDoc, frame);
+	}
+
+	/**
+	 * Layers tweening may modify: selected paint layers that are visible and
+	 * unlocked. Groups, tilemaps, hidden layers, and locked layers are skipped.
+	 */
+	tweenTargetLayers(): Layer[] {
+		const selected = new Set(this.layerSelection);
+		return this.doc.layers.filter(
+			(layer) =>
+				selected.has(layer.id) &&
+				!isGroupLayer(layer) &&
+				!isTilemapLayer(layer) &&
+				layer.visible &&
+				!layer.locked,
+		);
+	}
+
+	/**
+	 * Composites the tween animation preview without touching the document.
+	 * Returns one frame buffer per animation frame in timeline order.
+	 */
+	previewTween(rawOptions: TweenOptions): Uint32Array[] {
+		const selected = this.selectedFrameIndices;
+		if (selected.length !== 1) return [];
+		const frameIndex = selected[0]!;
+		const options = normalizeTweenOptions(rawOptions);
+		const layers = this.tweenTargetLayers();
+		if (layers.length === 0) return [];
+
+		const doc = this.doc;
+		const targetIds = new Set(layers.map((layer) => layer.id));
+		const sourceCels = new Map<string, Cel | null>();
+		for (const layer of layers) {
+			sourceCels.set(layer.id, layer.cels[frameIndex] ?? null);
+		}
+		const rect = computeTweenSourceRect([...sourceCels.values()]);
+		const poses = tweenPoses(options);
+
+		const compositeVirtual = (
+			frame: Frame,
+			celForLayer: (layer: Layer) => Cel | null,
+		): Uint32Array => {
+			const previewLayers = doc.layers.map((layer) =>
+				isGroupLayer(layer)
+					? layer
+					: { ...layer, cels: [celForLayer(layer)] },
+			);
+			const previewDoc: PixelDoc = {
+				...doc,
+				frames: [frame],
+				layers: previewLayers,
+			};
+			return compositeFrame(previewDoc, 0);
+		};
+
+		const output: Uint32Array[] = [];
+		if (options.placement === "future") {
+			output.push(compositeFrame(doc, frameIndex));
+			for (const [step, pose] of poses.entries()) {
+				const targetIndex = frameIndex + 1 + step;
+				const exists = targetIndex < doc.frames.length;
+				const frame: Frame = exists
+					? doc.frames[targetIndex]!
+					: { id: `tween-preview-frame-${step}` };
+				const transformed = new Map<string, Cel>();
+				for (const layer of layers) {
+					const overlayCel = transformCelForTween(
+						sourceCels.get(layer.id) ?? null,
+						rect,
+						pose,
+					);
+					if (exists) {
+						const base = layer.cels[targetIndex] ?? null;
+						const merged = overlayTweenCel(base, overlayCel);
+						if (merged.cel) transformed.set(layer.id, merged.cel);
+					} else {
+						transformed.set(layer.id, overlayCel);
+					}
+				}
+				output.push(
+					compositeVirtual(frame, (layer) => {
+						if (isGroupLayer(layer)) return null;
+						const next = transformed.get(layer.id);
+						if (next) return next;
+						if (exists) return layer.cels[targetIndex] ?? null;
+						return layer.cels[frameIndex] ?? null;
+					}),
+				);
+			}
+			return output;
+		}
+
+		for (const [step, pose] of poses.entries()) {
+			const transformed = new Map<string, Cel>();
+			for (const layer of layers) {
+				transformed.set(
+					layer.id,
+					transformCelForTween(
+						sourceCels.get(layer.id) ?? null,
+						rect,
+						pose,
+					),
+				);
+			}
+			output.push(
+				compositeVirtual(
+					{ id: `tween-preview-frame-${step}` },
+					(layer) => {
+						if (isGroupLayer(layer)) return null;
+						const next = transformed.get(layer.id);
+						if (next) return next;
+						return layer.cels[frameIndex] ?? null;
+					},
+				),
+			);
+		}
+		output.push(compositeFrame(doc, frameIndex));
+		return output;
+	}
+
+	/**
+	 * Applies a tween to the selected layers of the single selected frame.
+	 *
+	 * `future` placement overwrites the non-transparent transformed pixels onto
+	 * future frames (creating frames at the end when needed). `before` placement
+	 * inserts new frames before the selected frame so the current frame remains
+	 * the final pose. Returns the number of generated frames, or 0 if nothing
+	 * could be applied.
+	 */
+	applyTween(rawOptions: TweenOptions): number {
+		if (this.floating) this.commitFloatingSelection();
+		const selected = this.selectedFrameIndices;
+		if (selected.length !== 1) return 0;
+		const frameIndex = selected[0]!;
+		const options = normalizeTweenOptions(rawOptions);
+		const generatedCount = options.frames - 1;
+		const layers = this.tweenTargetLayers();
+		if (generatedCount < 1 || layers.length === 0) return 0;
+
+		const doc = this.doc;
+		const before = options.placement === "before";
+		if (before) {
+			if (doc.frames.length + generatedCount > MAX_PROJECT_FRAMES) return 0;
+		} else {
+			const requiredFrames = Math.max(
+				doc.frames.length,
+				frameIndex + 1 + generatedCount,
+			);
+			if (requiredFrames > MAX_PROJECT_FRAMES) return 0;
+		}
+
+		const targetIds = new Set(layers.map((layer) => layer.id));
+		const sourceCels = new Map<string, Cel | null>();
+		for (const layer of layers) {
+			sourceCels.set(layer.id, layer.cels[frameIndex] ?? null);
+		}
+		const rect = computeTweenSourceRect([...sourceCels.values()]);
+		const poses = tweenPoses(options);
+		const sourceFrame = doc.frames[frameIndex]!;
+		const sourceDuration = sourceFrame.duration;
+
+		this.pushHistory("Tweening");
+
+		if (before) {
+			const oldFrameCount = doc.frames.length;
+			const mapping: number[] = [];
+			for (let index = 0; index < oldFrameCount + generatedCount; index++) {
+				if (index < frameIndex) mapping.push(index);
+				else if (index < frameIndex + generatedCount) mapping.push(frameIndex);
+				else mapping.push(index - generatedCount);
+			}
+			const nextSlices = remapSlicesForFrameMapping(doc.slices, mapping);
+			if (doc.slices?.length) doc.slices = nextSlices;
+			doc.tags = shiftTagsForInsert(this.tags, frameIndex, generatedCount);
+
+			const allSourceCels = new Map<string, Cel | null>();
+			const allSourceGrids = new Map<string, TilemapCel | null>();
+			for (const layer of doc.layers) {
+				if (isGroupLayer(layer)) continue;
+				allSourceCels.set(layer.id, layer.cels[frameIndex] ?? null);
+				if (isTilemapLayer(layer)) {
+					allSourceGrids.set(
+						layer.id,
+						layer.tilemaps?.[frameIndex] ?? null,
+					);
+				}
+			}
+
+			for (let step = 0; step < generatedCount; step++) {
+				const frame: Frame = {
+					id: uid("frame"),
+					...(sourceDuration !== undefined
+						? { duration: sourceDuration }
+						: {}),
+				};
+				doc.frames.splice(frameIndex + step, 0, frame);
+			}
+
+			for (const layer of doc.layers) {
+				if (isGroupLayer(layer)) continue;
+				const sourceCel = allSourceCels.get(layer.id) ?? null;
+				const insertedCels: Cel[] = [];
+				if (targetIds.has(layer.id)) {
+					for (const pose of poses) {
+						insertedCels.push(transformCelForTween(sourceCel, rect, pose));
+					}
+				} else {
+					for (let step = 0; step < generatedCount; step++) {
+						insertedCels.push(
+							sourceCel
+								? cloneCel(sourceCel, null)
+								: createEmptyCel(),
+						);
+					}
+				}
+				layer.cels.splice(frameIndex, 0, ...insertedCels);
+				if (isTilemapLayer(layer)) {
+					const sourceGrid = allSourceGrids.get(layer.id) ?? null;
+					const insertedGrids: TilemapCel[] = [];
+					for (let step = 0; step < generatedCount; step++) {
+						insertedGrids.push(
+							sourceGrid
+								? cloneTilemapCel(sourceGrid)
+								: createTilemapCel(
+										layer.tilemaps?.[0]?.cols ?? 1,
+										layer.tilemaps?.[0]?.rows ?? 1,
+									),
+						);
+					}
+					if (!layer.tilemaps) layer.tilemaps = [];
+					layer.tilemaps.splice(frameIndex, 0, ...insertedGrids);
+				}
+			}
+		} else {
+			const oldFrameCount = doc.frames.length;
+			const requiredTotal = Math.max(
+				oldFrameCount,
+				frameIndex + 1 + generatedCount,
+			);
+			const appendCount = requiredTotal - oldFrameCount;
+			if (appendCount > 0) {
+				const mapping = [
+					...Array.from({ length: oldFrameCount }, (_, index) => index),
+					...Array.from(
+						{ length: appendCount },
+						() => Math.max(0, oldFrameCount - 1),
+					),
+				];
+				const nextSlices = remapSlicesForFrameMapping(doc.slices, mapping);
+				if (doc.slices?.length) doc.slices = nextSlices;
+				for (let extra = 0; extra < appendCount; extra++) {
+					const frame: Frame = {
+						id: uid("frame"),
+						...(sourceDuration !== undefined
+							? { duration: sourceDuration }
+							: {}),
+					};
+					doc.frames.push(frame);
+				}
+				for (const layer of doc.layers) {
+					if (isGroupLayer(layer)) continue;
+					const currentCel = layer.cels[frameIndex] ?? null;
+					const isTarget = targetIds.has(layer.id);
+					for (let extra = 0; extra < appendCount; extra++) {
+						layer.cels.push(
+							isTarget
+								? createEmptyCel()
+								: currentCel
+									? cloneCel(currentCel, null)
+									: createEmptyCel(),
+						);
+					}
+					if (isTilemapLayer(layer)) {
+						const currentGrid = layer.tilemaps?.[frameIndex] ?? null;
+						if (!layer.tilemaps) layer.tilemaps = [];
+						for (let extra = 0; extra < appendCount; extra++) {
+							layer.tilemaps.push(
+								currentGrid
+									? cloneTilemapCel(currentGrid)
+									: createTilemapCel(1, 1),
+							);
+						}
+					}
+				}
+			}
+
+			for (const [step, pose] of poses.entries()) {
+				const targetIndex = frameIndex + 1 + step;
+				for (const layer of layers) {
+					const overlayCel = transformCelForTween(
+						sourceCels.get(layer.id) ?? null,
+						rect,
+						pose,
+					);
+					const existing = layer.cels[targetIndex] ?? null;
+					const merged = overlayTweenCel(existing, overlayCel);
+					if (merged.changed) {
+						layer.cels[targetIndex] = merged.cel ?? createEmptyCel();
+					}
+				}
+			}
+		}
+
+		const rangeIds = doc.frames
+			.slice(frameIndex, frameIndex + generatedCount + 1)
+			.map((frame) => frame.id);
+		this.activeTagId = null;
+		this.activeFrame = frameIndex;
+		this.frameSelection = rangeIds;
+		this.#frameAnchorId = rangeIds[0] ?? null;
+		this.structureRevision++;
+		this.revision++;
+		return generatedCount;
 	}
 
 	/** Tight bounds of painted pixels across all frames and layers. */
