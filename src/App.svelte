@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from "svelte";
+	import { onMount, untrack } from "svelte";
 	import FileUp from "@lucide/svelte/icons/file-up";
 	import * as Tooltip from "$lib/components/ui/tooltip/index.js";
 	import AboutDialog from "$lib/components/editor/AboutDialog.svelte";
@@ -23,6 +23,8 @@
 	import TimelineDock from "$lib/components/editor/TimelineDock.svelte";
 	import TweeningDialog from "$lib/components/editor/TweeningDialog.svelte";
 	import TilesetDock from "$lib/components/editor/TilesetDock.svelte";
+	import Object3DDock from "$lib/components/editor/Object3DDock.svelte";
+	import TextureEditorDialog from "$lib/components/editor/TextureEditorDialog.svelte";
 	import TilePropertiesDialog from "$lib/components/editor/TilePropertiesDialog.svelte";
 	import TilesetExportDialog from "$lib/components/editor/TilesetExportDialog.svelte";
 	import TilesetImportDialog from "$lib/components/editor/TilesetImportDialog.svelte";
@@ -52,6 +54,11 @@
 		type PixelSpellDesktopApi,
 	} from "$lib/desktop/desktop.js";
 	import { COMMAND_BY_ID, setCommandHost } from "$lib/editor/commands.js";
+	import {
+		is3dLayer,
+		isGroupLayer,
+	} from "$lib/editor/doc.js";
+	import { isTilemapLayer } from "$lib/editor/tilemap.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
 	import { layout } from "$lib/editor/layout.svelte.js";
 	import {
@@ -415,6 +422,32 @@
 		if (file) showImport(file);
 	}
 
+	type ActiveLayerKind = "pixel" | "group" | "tilemap" | "3d";
+	let lastLayerKind: ActiveLayerKind | null = null;
+
+	$effect(() => {
+		// Switching to a 3D layer selects the 3D Shape Edit tool; leaving one
+		// restores a paint tool when the 3D tool is no longer appropriate.
+		const layer = editor.activeLayer;
+		const kind: ActiveLayerKind = !layer
+			? "pixel"
+			: isGroupLayer(layer)
+				? "group"
+				: is3dLayer(layer)
+					? "3d"
+					: isTilemapLayer(layer)
+						? "tilemap"
+						: "pixel";
+		if (lastLayerKind === null) {
+			lastLayerKind = kind;
+			return;
+		}
+		if (lastLayerKind === kind) return;
+		const previous = lastLayerKind;
+		lastLayerKind = kind;
+		untrack(() => editor.handleActiveLayerKindChange(previous, kind));
+	});
+
 	$effect(() => {
 		// Workspace appearance preferences: UI scale, light/dark/custom theme
 		// tokens, and checkerboard colors. Reading them here tracks edits.
@@ -509,6 +542,7 @@
 			showReferenceBoard: editor.showReferenceBoard,
 			showTimeline: editor.showTimeline,
 			showTileset: editor.showTileset,
+			show3dObjects: editor.show3dObjects,
 			doubleTool: editor.doubleToolEnabled,
 			playing: editor.playing,
 			desktopAutosave: editor.desktopAutosave,
@@ -717,9 +751,11 @@
 	</div>
 {/snippet}
 
-{#snippet tilesetPanel(side: "left" | "right" | "bottom")}
+{#snippet sidePanel(side: "left" | "right" | "bottom")}
 	{#if editor.showTileset}
 		<TilesetDock {side} />
+	{:else if editor.show3dObjects}
+		<Object3DDock {side} />
 	{/if}
 {/snippet}
 
@@ -731,11 +767,11 @@
 		{@render projectTabs()}
 		<div class="flex min-h-0 min-w-0 flex-1">
 			{#if tilesetFirst}
-				{@render tilesetPanel(tilesetSide)}
+				{@render sidePanel(tilesetSide)}
 			{/if}
 			{@render canvasTimelineColumn()}
 			{#if !tilesetFirst}
-				{@render tilesetPanel(tilesetSide)}
+				{@render sidePanel(tilesetSide)}
 			{/if}
 		</div>
 	</main>
@@ -786,6 +822,8 @@
 							<CanvasStage />
 							{#if editor.showTileset}
 								<TilesetDock side="bottom" />
+							{:else if editor.show3dObjects}
+								<Object3DDock side="bottom" />
 							{/if}
 						</div>
 						{#if editor.showTimeline}
@@ -837,6 +875,7 @@
 	<TilePropertiesDialog bind:open={editor.tilePropertiesOpen} />
 	<TilesetImportDialog bind:open={editor.tilesetImportOpen} />
 	<TilesetExportDialog bind:open={editor.tilesetExportOpen} />
+	<TextureEditorDialog bind:open={editor.textureEditorOpen} />
 	<RecoveryDialog
 		bind:open={recoveryOpen}
 		projects={recoveredProjects}

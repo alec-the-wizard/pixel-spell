@@ -116,6 +116,29 @@ import {
 } from "../src/lib/editor/isometric-box.js";
 import { parseProject, serializeProject } from "../src/lib/editor/file.js";
 import {
+	clearTrackValue,
+	cloneScene3d,
+	createObject3d,
+	createScene3d,
+	hasExplicitTrackKey,
+	isValidTargetProperty,
+	parseScene3d,
+	remapScene3dFrames,
+	resolveObject3d,
+	serializeScene3d,
+	setSceneBaseProperty,
+	setTrackValue,
+	shiftScene3dTracksForInsert,
+	type Scene3DData,
+} from "../src/lib/editor/scene3d.js";
+import { renderScene3dFrame, raycastScene3d } from "../src/lib/editor/render3d.js";
+import {
+	createSolidTexture3d,
+	stampTextureAtUV,
+} from "../src/lib/editor/mesh3d.js";
+import { parseGltfDocument, parseObjText } from "../src/lib/editor/model3d-import.js";
+import { buildGizmoGeometry, hitTestGizmo } from "../src/lib/editor/gizmo3d.js";
+import {
 	centerRectToNineSlice,
 	nineSliceToCenterRect,
 	remapSlicesForFrameMapping,
@@ -3566,6 +3589,253 @@ function assertIsometricBox(): void {
 		throw new Error("isometric box: adjusted average edge color is missing");
 	}
 }
+
+// --- 3D layers ------------------------------------------------------------
+function assertScene3d(): void {
+	const scene = createScene3d();
+	if (scene.objects.length !== 1 || scene.objects[0]!.type !== "directional-light") {
+		throw new Error("3d: new scenes should seed a directional light");
+	}
+	const box = createObject3d("box", "BoxMesh");
+	scene.objects.push(box);
+	if (!isValidTargetProperty(scene, box.id, "mesh:material:albedo_color")) {
+		throw new Error("3d: material property path was rejected");
+	}
+	if (!isValidTargetProperty(scene, box.id, "mesh:material:albedo_texture")) {
+		throw new Error("3d: unset texture path should still be valid");
+	}
+	if (isValidTargetProperty(scene, box.id, "mesh:surface_0/material:albedo_color")) {
+		throw new Error("3d: primitive accepted a custom surface material path");
+	}
+	setSceneBaseProperty(scene, box.id, "mesh:material:shading_mode", "unshaded");
+	setSceneBaseProperty(scene, box.id, "mesh:material:albedo_color", "#ff0000ff");
+	const frame = renderScene3dFrame(scene, 0, 64, 64);
+	if (frame[32 * 64 + 32] !== 0xff0000ff) {
+		throw new Error(`3d: unshaded red box rendered ${frame[32 * 64 + 32]?.toString(16)}`);
+	}
+	const hit = raycastScene3d(scene, 0, 64, 64, 32.5, 32.5);
+	if (!hit || hit.objectId !== box.id || hit.surfaceIndex !== null) {
+		throw new Error("3d: raycast did not hit the box primitive");
+	}
+
+	// Supported primitive types all rasterize something.
+	for (const type of ["sphere", "capsule", "cylinder", "prism", "torus", "plane"] as const) {
+		const testScene = createScene3d();
+		testScene.objects = [];
+		const object = createObject3d(type);
+		testScene.objects.push(object);
+		setSceneBaseProperty(testScene, object.id, "mesh:material:shading_mode", "unshaded");
+		let opaque = 0;
+		for (const pixel of renderScene3dFrame(testScene, 0, 48, 48)) {
+			if ((pixel >>> 24) > 0) opaque++;
+		}
+		if (opaque === 0) throw new Error(`3d: ${type} rendered empty`);
+	}
+
+	// Track resolution follows Godot value-track hold semantics.
+	setTrackValue(scene, box.id, "position", 2, [1, 0, 0]);
+	if (resolveObject3d(scene, box, 0).position[0] !== 1) {
+		throw new Error("3d: before-first-key hold changed");
+	}
+	setTrackValue(scene, box.id, "position", 0, [0, 0, 0]);
+	if (resolveObject3d(scene, box, 1).position[0] !== 0) {
+		throw new Error("3d: interpolation between value keys changed");
+	}
+	if (resolveObject3d(scene, box, 5).position[0] !== 1) {
+		throw new Error("3d: after-last-key hold changed");
+	}
+	if (!hasExplicitTrackKey(scene, box.id, "position", 2) || hasExplicitTrackKey(scene, box.id, "position", 1)) {
+		throw new Error("3d: explicit key detection changed");
+	}
+	clearTrackValue(scene, box.id, "position", 0);
+	if (resolveObject3d(scene, box, 1).position[0] !== 1) {
+		throw new Error("3d: clearing a key did not fall back");
+	}
+
+	// Frame remapping / insertion shifts keys and copies explicit keys.
+	const remapScene = createScene3d();
+	const remapBox = createObject3d("box");
+	remapScene.objects.push(remapBox);
+	setTrackValue(remapScene, remapBox.id, "position", 0, [0, 0, 0]);
+	setTrackValue(remapScene, remapBox.id, "position", 2, [2, 0, 0]);
+	remapScene3dFrames(remapScene, [0, null, 1]);
+	if (!hasExplicitTrackKey(remapScene, remapBox.id, "position", 0) || !hasExplicitTrackKey(remapScene, remapBox.id, "position", 1)) {
+		throw new Error("3d: frame remap lost keys");
+	}
+	if (hasExplicitTrackKey(remapScene, remapBox.id, "position", 2)) {
+		throw new Error("3d: frame remap left a dropped key");
+	}
+	const insertScene = createScene3d();
+	const insertBox = createObject3d("box");
+	insertScene.objects.push(insertBox);
+	setTrackValue(insertScene, insertBox.id, "position", 0, [0, 0, 0]);
+	setTrackValue(insertScene, insertBox.id, "position", 1, [1, 0, 0]);
+	shiftScene3dTracksForInsert(insertScene, 1, 1, [1]);
+	if (resolveObject3d(insertScene, insertBox, 1).position[0] !== 1 || resolveObject3d(insertScene, insertBox, 2).position[0] !== 1) {
+		throw new Error("3d: frame insertion did not shift/copy keys");
+	}
+	setTrackValue(insertScene, insertBox.id, "position", 0, [0, 0, 0]);
+	// Explicit frame 0 key holds until shifted frame 1? both are 1 in the copy;
+	// change copied frame 1 value to verify independent keys.
+	const cloned = cloneScene3d(insertScene);
+	if (cloned.objects.length !== insertScene.objects.length) {
+		throw new Error("3d: scene clone lost objects");
+	}
+
+	// Texture stamping is copy-on-write.
+	const texture = createSolidTexture3d(4, 4, "#00000000");
+	const stamped = stampTextureAtUV(texture, 0.1, 0.1, 0xffffffff, 1).texture;
+	if (texture.pixels[0] !== 0 || stamped.pixels[0] !== 0xffffffff) {
+		throw new Error("3d: texture stamp mutated its source or skipped painting");
+	}
+
+	// State serialization round-trips textures and tracks.
+	const serialized = JSON.parse(JSON.stringify(serializeScene3d(scene))) as unknown;
+	const parsedScene = parseScene3d(serialized);
+	if (!parsedScene || parsedScene.objects.length !== scene.objects.length) {
+		throw new Error("3d: scene serialization round-trip failed");
+	}
+	if (resolveObject3d(parsedScene, parsedScene.objects[1]!, 2).position[0] !== 1) {
+		throw new Error("3d: scene serialization lost track frames");
+	}
+
+	// Gizmo geometry is hittable for a selected box.
+	const gizmoScene = createScene3d();
+	const gizmoBox = createObject3d("box");
+	gizmoScene.objects.push(gizmoBox);
+	const gizmo = buildGizmoGeometry(gizmoScene, 0, 64, 64, 4, gizmoBox.id, null);
+	const arrow = gizmo.arrows.find((entry) => entry.handle === "x-pos");
+	if (!arrow || hitTestGizmo(gizmo, arrow.to.x, arrow.to.y) !== "x-pos") {
+		throw new Error("3d: gizmo arrow hit test failed");
+	}
+
+	// OBJ parser groups materials and triangulates quads.
+	const objText = [
+		"mtllib cube.mtl",
+		"v -0.5 -0.5 0.5",
+		"v 0.5 -0.5 0.5",
+		"v 0.5 0.5 0.5",
+		"v -0.5 0.5 0.5",
+		"vt 0 0",
+		"vt 1 0",
+		"vt 1 1",
+		"vt 0 1",
+		"usemtl red",
+		"f 1/1 2/2 3/3 4/4",
+	].join("\n");
+	const objSurfaces = parseObjText(
+		objText,
+		new Map([["cube.mtl", "newmtl red\nKd 1 0 0\n"]]),
+		new Map(),
+	);
+	const mtlText = "usemtl red";
+	void mtlText;
+	if (objSurfaces.length !== 1 || objSurfaces[0]!.indices.length !== 6) {
+		throw new Error("3d: OBJ parser did not triangulate the quad");
+	}
+	if (objSurfaces[0]!.material.albedoColor !== "#ff0000ff") {
+		throw new Error("3d: OBJ material color was not applied");
+	}
+
+	// Minimal glTF triangle parsing.
+	const positions = new Float32Array([
+		-0.5, -0.5, 0.5,
+		0.5, -0.5, 0.5,
+		0.0, 0.5, 0.5,
+	]);
+	const indices = new Uint16Array([0, 1, 2]);
+	const bytes = new Uint8Array(positions.byteLength + indices.byteLength + 4);
+	new Uint8Array(bytes.buffer).set(new Uint8Array(positions.buffer), 0);
+	new Uint8Array(bytes.buffer).set(
+		new Uint8Array(indices.buffer),
+		positions.byteLength + (positions.byteLength % 4),
+	);
+	const indexOffset = positions.byteLength + (positions.byteLength % 4);
+	const gltfJson = {
+		asset: { version: "2.0" },
+		scene: 0,
+		scenes: [{ nodes: [0] }],
+		nodes: [{ mesh: 0, name: "Triangle", translation: [0, 0, 0] }],
+		meshes: [{ name: "Tri", primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+		buffers: [{ byteLength: bytes.byteLength }],
+		bufferViews: [
+			{ buffer: 0, byteOffset: 0, byteLength: positions.byteLength },
+			{ buffer: 0, byteOffset: indexOffset, byteLength: indices.byteLength },
+		],
+		accessors: [
+			{
+				bufferView: 0,
+				componentType: 5126,
+				count: 3,
+				type: "VEC3",
+			},
+			{
+				bufferView: 1,
+				componentType: 5123,
+				count: 3,
+				type: "SCALAR",
+			},
+		],
+	};
+	const gltfObjects = parseGltfDocument(gltfJson, new Map([[0, bytes]]), new Map(), "Triangle");
+	if (
+		gltfObjects.length !== 1 ||
+		gltfObjects[0]!.type !== "mesh" ||
+		gltfObjects[0]!.surfaces?.[0]?.indices.length !== 3
+	) {
+		throw new Error("3d: glTF document parser failed");
+	}
+
+	// Project file round-trip includes the scene, tracks, textures, and generated cel.
+	const doc = createDoc(32, 32);
+	const layer = createLayer("3D Layer 1", 32, 32, 1);
+	layer.is3d = true;
+	layer.scene3d = createScene3d();
+	const layerBox = createObject3d("box", "BoxMesh");
+	layer.scene3d.objects.push(layerBox);
+	setTrackValue(layer.scene3d, layerBox.id, "mesh:material:albedo_color", 0, "#ff0000ff");
+	setTrackValue(
+		layer.scene3d,
+		layerBox.id,
+		"mesh:material:albedo_texture",
+		0,
+		createSolidTexture3d(4, 4, "#ffffffff"),
+	);
+	setTrackValue(layer.scene3d, "camera", "fov", 0, 80);
+	doc.layers.push(layer);
+	const projectBytes = serializeProject(doc, "3D round-trip", 0, layer.id);
+	const parsedProject = parseProject(projectBytes);
+	if (!parsedProject) throw new Error("3d: project round-trip parse failed");
+	const parsedLayer = parsedProject.doc.layers.find((entry) => entry.is3d);
+	if (!parsedLayer?.scene3d) throw new Error("3d: project round-trip lost the scene");
+	const parsedBox = parsedLayer.scene3d.objects.find((entry) => entry.type === "box");
+	const parsedTexture = parsedLayer.scene3d.tracks?.[parsedBox?.id ?? ""]?.[
+		"mesh:material:albedo_texture"
+	]?.["0"];
+	const parsedCel = parsedLayer.cels[0];
+	if (
+		!parsedBox ||
+		!parsedTexture ||
+		typeof parsedTexture !== "object" ||
+		!parsedCel ||
+		parsedCel.pixels.every((pixel) => (pixel >>> 24) === 0)
+	) {
+		throw new Error("3d: project round-trip lost texture/scene/raster data");
+	}
+	// The 3D layer must not leak its rendered pixels into the cel section; a
+	// clean parse still regenerates a visible cel from the scene.
+	if (parsedCel.width > 32 || parsedCel.height > 32) {
+		throw new Error("3d: regenerated 3D cel exceeded the canvas");
+	}
+	const sceneWithoutObjects = createScene3d();
+	sceneWithoutObjects.objects = [];
+	const emptyFrame = renderScene3dFrame(sceneWithoutObjects, 0, 8, 8);
+	if (emptyFrame.some((pixel) => pixel !== 0)) {
+		throw new Error("3d: empty scene rendered non-transparent pixels");
+	}
+	void (null as unknown as Scene3DData);
+}
+assertScene3d();
 
 // --- Report ---------------------------------------------------------------
 const report = {

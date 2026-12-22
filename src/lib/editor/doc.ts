@@ -9,6 +9,7 @@ import { packColor } from "./color.js";
 import { uid } from "./ids.js";
 import { applyGroupEffectChain, cloneGroupEffects } from "./group-effects.js";
 import { createDefaultPalette, DEFAULT_PALETTE_ID } from "./palette.js";
+import { cloneScene3d } from "./scene3d.js";
 import { cloneSlice } from "./slice.js";
 import {
 	cloneTilemapCel,
@@ -46,6 +47,11 @@ export function createLayer(
 /** True for group container nodes, which hold no pixels of their own. */
 export function isGroupLayer(layer: Layer): boolean {
 	return layer.isGroup === true;
+}
+
+/** True for 3D layers whose raster cels are rendered from a shared scene. */
+export function is3dLayer(layer: Layer | null | undefined): boolean {
+	return !!layer && layer.is3d === true;
 }
 
 /** Creates a group container node. Groups store no cels of their own. */
@@ -321,6 +327,8 @@ export function cloneDoc(doc: PixelDoc): PixelDoc {
 			...(layer.tileHexOrientation
 				? { tileHexOrientation: layer.tileHexOrientation }
 				: {}),
+			...(layer.is3d ? { is3d: true } : {}),
+			...(layer.scene3d ? { scene3d: cloneScene3d(layer.scene3d) } : {}),
 		};
 	});
 

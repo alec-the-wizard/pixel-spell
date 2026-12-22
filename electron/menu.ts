@@ -191,6 +191,7 @@ function template(): MenuItemConstructorOptions[] {
 				},
 				{ type: "separator" },
 				command("layer.add-tilemap", "New Tilemap Layer"),
+				command("layer.add-3d", "New 3D Layer"),
 				command("tileset.import", "Import Tileset…"),
 				command("tileset.export", "Export Tileset…"),
 			],
@@ -355,6 +356,13 @@ function template(): MenuItemConstructorOptions[] {
 					checked: menuState.showTileset,
 					click: () => sendCommand("view.toggle-tileset"),
 				},
+				{
+					id: "view.toggle-3d-objects",
+					label: "Show 3D Objects",
+					type: "checkbox",
+					checked: menuState.show3dObjects,
+					click: () => sendCommand("view.toggle-3d-objects"),
+				},
 				{ type: "separator" },
 				{
 					id: "view.toggle-double-tool",
@@ -446,6 +454,7 @@ export function updateMenuState(next: Partial<DesktopMenuState>): void {
 	setChecked("view.toggle-reference-board", menuState.showReferenceBoard);
 	setChecked("view.toggle-timeline", menuState.showTimeline);
 	setChecked("view.toggle-tileset", menuState.showTileset);
+	setChecked("view.toggle-3d-objects", menuState.show3dObjects);
 	setChecked("view.toggle-double-tool", menuState.doubleTool);
 	setChecked("project.color-mode-rgba", menuState.colorMode === "rgba");
 	setChecked("project.color-mode-indexed", menuState.colorMode === "indexed");

@@ -179,7 +179,31 @@ export const TOOLS: ToolDef[] = [
 		shortcut: "",
 		enabledByDefault: false,
 	},
+	{
+		id: "3d-shape-edit",
+		label: "3D Shape Edit",
+		description:
+			"Select 3D objects and drag gizmos to move, rotate, and scale them",
+		shortcut: "",
+		enabledByDefault: false,
+	},
 ];
+
+/** Tools owned by layer-specific panels rather than the main tool strip. */
+const LAYER_SPECIFIC_TOOL_IDS = new Set<ToolId>([
+	"tile-pencil",
+	"tile-eraser",
+	"tile-picker",
+	"3d-shape-edit",
+]);
+
+export function isLayerSpecificTool(tool: ToolId): boolean {
+	return LAYER_SPECIFIC_TOOL_IDS.has(tool);
+}
+
+export function is3dTool(tool: ToolId): boolean {
+	return tool === "3d-shape-edit";
+}
 
 export const TOOL_BY_ID = Object.fromEntries(
 	TOOLS.map((tool) => [tool.id, tool]),

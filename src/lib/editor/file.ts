@@ -2,7 +2,9 @@ import { MAX_CANVAS_SIZE } from "./canvas.js";
 import { normalizeBlendMode } from "./blend.js";
 import {
 	MAX_CEL_DIMENSION,
+	celFromCanvas,
 	createCel,
+	createEmptyCel,
 	normalizeCelBounds,
 	resizeCelBounds,
 } from "./cel.js";
@@ -10,10 +12,18 @@ import {
 	MAX_FRAME_DURATION,
 	MIN_FRAME_DURATION,
 	celKey,
+	is3dLayer,
 	isGroupLayer,
 	normalizeAnimationMode,
 	uid,
 } from "./doc.js";
+import {
+	createScene3d,
+	parseScene3d,
+	serializeScene3d,
+	type Scene3DData,
+} from "./scene3d.js";
+import { renderScene3dFrame } from "./render3d.js";
 import { normalizeLayerColor } from "./layer-color.js";
 import { normalizeGroupEffects } from "./group-effects.js";
 import { createDefaultPalette, normalizePaletteState } from "./palette.js";
@@ -62,7 +72,7 @@ export interface LoadedProject {
 
 const MAGIC = [0x50, 0x58, 0x53, 0x50]; // "PXSP"
 /** Only the current format is accepted; this app has no released legacy files. */
-const FORMAT_VERSION = 11;
+const FORMAT_VERSION = 12;
 const METHOD_RAW = 0;
 const METHOD_RLE = 1;
 const HEADER_SIZE = 4 + 1 + 1 + 2 + 2 + 1 + 2 + 2 + 4;
@@ -111,6 +121,8 @@ interface ProjectMeta {
 		tileHeight?: number;
 		tileShape?: TileShape;
 		tileHexOrientation?: TileHexOrientation;
+		is3d?: boolean;
+		scene3d?: unknown;
 	}[];
 	/** Per-cel properties, keyed by frame index (frame ids are regenerated). */
 	celProps?: {
@@ -408,6 +420,10 @@ export function serializeProject(
 			...(layer.tileHexOrientation
 				? { tileHexOrientation: layer.tileHexOrientation }
 				: {}),
+			...(layer.is3d ? { is3d: true } : {}),
+			...(layer.is3d && layer.scene3d
+				? { scene3d: serializeScene3d(layer.scene3d) }
+				: {}),
 		})),
 	};
 
@@ -437,7 +453,7 @@ export function serializeProject(
 	const celMetas: CelMeta[] = [];
 	const cels: EncodedCel[] = [];
 	for (const layer of doc.layers) {
-		if (isGroupLayer(layer)) continue;
+		if (isGroupLayer(layer) || is3dLayer(layer)) continue;
 		const sharedCounts = new Map<Cel, number>();
 		for (const cel of layer.cels) {
 			if (cel) sharedCounts.set(cel, (sharedCounts.get(cel) ?? 0) + 1);
@@ -733,6 +749,10 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 		const userData = normalizeUserData(rawLayer.userData);
 		const blendMode = normalizeBlendMode(rawLayer.blendMode);
 		const effects = isGroup ? normalizeGroupEffects(rawLayer.effects) : [];
+		const is3d = rawLayer.is3d === true && !isGroup;
+		const scene3d = is3d
+			? (parseScene3d(rawLayer.scene3d) ?? createScene3d())
+			: undefined;
 		// A parent must already be parsed (parents precede children), which also
 		// makes malformed or cyclic trees impossible.
 		const parentId =
@@ -800,6 +820,8 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 				rawLayer.tileHexOrientation === "flat")
 				? { tileHexOrientation: rawLayer.tileHexOrientation }
 				: {}),
+			...(is3d ? { is3d: true } : {}),
+			...(scene3d ? { scene3d } : {}),
 		});
 	}
 
@@ -820,6 +842,7 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 		if (
 			!layer ||
 			isGroupLayer(layer) ||
+			is3dLayer(layer) ||
 			!Number.isInteger(frame) ||
 			frame < 0 ||
 			frame >= frameCount
@@ -1195,27 +1218,46 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 	}
 	const projectUserData = normalizeUserData(meta.userData);
 
+	const doc: PixelDoc = {
+		width,
+		height,
+		fps,
+		frames,
+		...(tags.length ? { tags } : {}),
+		palettes: paletteState.palettes,
+		activePaletteId: paletteState.activeId,
+		...(paletteState.locked ? { paletteLocked: true } : {}),
+		layers,
+		references,
+		animationMode,
+		animationLoop,
+		...(colorMode === "indexed" ? { colorMode } : {}),
+		...(guides.length ? { guides } : {}),
+		...(celProps ? { celProps } : {}),
+		...(tilesets.length ? { tilesets } : {}),
+		...(slices.length ? { slices } : {}),
+		...(projectUserData ? { userData: projectUserData } : {}),
+	};
+	// 3D layers derive their raster cels from the shared scene; regenerate them
+	// on load instead of storing the rendered pixels.
+	for (const layer of doc.layers) {
+		if (!is3dLayer(layer) || !layer.scene3d) continue;
+		for (let frame = 0; frame < frameCount; frame++) {
+			const rendered = renderScene3dFrame(
+				layer.scene3d,
+				frame,
+				width,
+				height,
+			);
+			layer.cels[frame] =
+				celFromCanvas(rendered, width, height, {
+					trim: true,
+					keepEmpty: true,
+				}) ?? createEmptyCel();
+		}
+	}
 	return {
-		doc: {
-			width,
-			height,
-			fps,
-			frames,
-			...(tags.length ? { tags } : {}),
-			palettes: paletteState.palettes,
-			activePaletteId: paletteState.activeId,
-			...(paletteState.locked ? { paletteLocked: true } : {}),
-			layers,
-			references,
-			animationMode,
-			animationLoop,
-			...(colorMode === "indexed" ? { colorMode } : {}),
-			...(guides.length ? { guides } : {}),
-			...(celProps ? { celProps } : {}),
-			...(tilesets.length ? { tilesets } : {}),
-			...(slices.length ? { slices } : {}),
-			...(projectUserData ? { userData: projectUserData } : {}),
-		},
+		doc,
 		activeFrame,
 		activeLayerId,
 		name: typeof meta.name === "string" ? meta.name : "Untitled",

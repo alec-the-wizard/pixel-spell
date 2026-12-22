@@ -19,6 +19,7 @@
 	import LockOpen from "@lucide/svelte/icons/lock-open";
 	import Link2 from "@lucide/svelte/icons/link-2";
 	import Link2Off from "@lucide/svelte/icons/link-2-off";
+	import PackagePlus from "@lucide/svelte/icons/package-plus";
 	import Pause from "@lucide/svelte/icons/pause";
 	import Play from "@lucide/svelte/icons/play";
 	import Plus from "@lucide/svelte/icons/plus";
@@ -702,31 +703,39 @@
 			size="icon-xs"
 			class="text-muted-foreground"
 			onclick={() => editor.addLayer()}
-			title="Add layer"
-			aria-label="Add layer"
+			title="Add Layer"
+			aria-label="Add Layer"
 		>
-			<Rows2PlusBottom class="size-3.5" />
+			<Plus class="size-3.5" />
 		</Button>
-		<Button
-			variant="ghost"
-			size="icon-xs"
-			class="text-muted-foreground"
-			onclick={() => editor.addGroup()}
-			title="New group"
-			aria-label="New group"
-		>
-			<FolderPlus class="size-3.5" />
-		</Button>
-		<Button
-			variant="ghost"
-			size="icon-xs"
-			class="text-muted-foreground"
-			onclick={() => editor.addTilemap()}
-			title="New tilemap layer"
-			aria-label="New tilemap layer"
-		>
-			<LayoutGridPlus class="size-3.5" />
-		</Button>
+		<DropdownMenu.Root>
+			<DropdownMenu.Trigger
+				class="grid size-7 place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-foreground"
+				aria-label="Other layers"
+				title="Other layers"
+			>
+				<ChevronDown class="size-3.5" />
+			</DropdownMenu.Trigger>
+			<DropdownMenu.Content class="w-52" align="start">
+				<DropdownMenu.Label>Other layers</DropdownMenu.Label>
+				<DropdownMenu.Item onSelect={() => editor.addLayer()}>
+					<Rows2PlusBottom class="size-3.5 text-muted-foreground" />
+					Add Pixel Layer
+				</DropdownMenu.Item>
+				<DropdownMenu.Item onSelect={() => editor.addGroup()}>
+					<FolderPlus class="size-3.5 text-muted-foreground" />
+					Add Group Layer
+				</DropdownMenu.Item>
+				<DropdownMenu.Item onSelect={() => editor.addTilemap()}>
+					<LayoutGridPlus class="size-3.5 text-muted-foreground" />
+					Add Tileset Layer
+				</DropdownMenu.Item>
+				<DropdownMenu.Item onSelect={() => editor.add3dLayer()}>
+					<PackagePlus class="size-3.5 text-muted-foreground" />
+					Add 3D Layer
+				</DropdownMenu.Item>
+			</DropdownMenu.Content>
+		</DropdownMenu.Root>
 		<Button
 			variant="ghost"
 			size="icon-xs"
@@ -1423,6 +1432,16 @@
 								aria-label="New tilemap layer"
 							>
 								<LayoutGridPlus class="size-3.5" />
+							</Button>
+							<Button
+								variant="ghost"
+								size="icon-xs"
+								class="flex size-7 text-muted-foreground"
+								onclick={() => editor.add3dLayer()}
+								title="Add 3D Layer"
+								aria-label="Add 3D Layer"
+							>
+								<PackagePlus class="size-3.5" />
 							</Button>
 						</div>
 					</th>

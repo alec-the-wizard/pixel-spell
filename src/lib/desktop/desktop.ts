@@ -17,6 +17,7 @@ export interface DesktopMenuState {
 	showReferenceBoard: boolean;
 	showTimeline: boolean;
 	showTileset: boolean;
+	show3dObjects: boolean;
 	doubleTool: boolean;
 	playing: boolean;
 	desktopAutosave: boolean;

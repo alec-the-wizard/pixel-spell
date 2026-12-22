@@ -6,8 +6,8 @@
 	import { Switch } from "$lib/components/ui/switch/index.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
 	import { keybindings } from "$lib/editor/keybindings.svelte.js";
-	import { isTilesetTool } from "$lib/editor/tilemap.js";
 	import { toolLayout } from "$lib/editor/tool-layout.svelte.js";
+	import { isLayerSpecificTool } from "$lib/editor/tools.js";
 	import type { ToolId } from "$lib/editor/types.js";
 	import { cn } from "$lib/utils.js";
 	import ToolIcon from "./ToolIcon.svelte";
@@ -19,8 +19,10 @@
 	let dropIndex = $state<number | null>(null);
 	let listEl = $state<HTMLDivElement | null>(null);
 
-	// Tile tools live in the Tileset panel; the strip and this list are pixel tools only.
-	const tools = $derived(toolLayout.tools.filter((tool) => !isTilesetTool(tool.id)));
+	// Panel-owned tools (tile tools and 3D Shape Edit) never appear in this list.
+	const tools = $derived(
+		toolLayout.tools.filter((tool) => !isLayerSpecificTool(tool.id)),
+	);
 
 	function shortcutLabel(id: string): string {
 		return keybindings.primaryLabel(`tool.${id}`) || "Unbound";

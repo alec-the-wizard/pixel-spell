@@ -451,6 +451,13 @@ const ACTION_COMMANDS: CommandDef[] = [
 		run: () => editor.setShowTileset(!editor.showTileset),
 	},
 	{
+		id: "view.toggle-3d-objects",
+		label: "Show 3D Objects",
+		group: "View",
+		keywords: "panel 3d objects camera environment layers",
+		run: () => editor.setShow3dObjects(!editor.show3dObjects),
+	},
+	{
 		id: "view.toggle-theme",
 		label: "Toggle light / dark theme",
 		group: "View",
@@ -893,6 +900,13 @@ const ACTION_COMMANDS: CommandDef[] = [
 		group: "Layers",
 		keywords: "tileset tiles grid level",
 		run: () => editor.addTilemap(),
+	},
+	{
+		id: "layer.add-3d",
+		label: "New 3D layer",
+		group: "Layers",
+		keywords: "3d layer objects meshes primitives lights camera environment model",
+		run: () => editor.add3dLayer(),
 	},
 	{
 		id: "layer.group",

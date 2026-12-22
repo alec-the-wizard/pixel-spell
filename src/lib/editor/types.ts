@@ -1,4 +1,5 @@
 import type { ColorBlindnessType } from "./colorblind.js";
+import type { Scene3DData } from "./scene3d.js";
 
 /** How the color list is ordered. `original` is the add/import order. */
 export type PaletteSortMode = "original" | "hue" | "saturation" | "lightness";
@@ -63,6 +64,7 @@ export type ToolId =
 	| "tile-pencil"
 	| "tile-eraser"
 	| "tile-picker"
+	| "3d-shape-edit"
 	| "slice"
 	| "crop";
 
@@ -512,6 +514,10 @@ export interface Layer {
 	tileHeight?: number;
 	tileShape?: TileShape;
 	tileHexOrientation?: TileHexOrientation;
+	/** True when this layer renders a shared 3D scene into its raster cels. */
+	is3d?: boolean;
+	/** Shared 3D scene for a 3D layer (camera, environment, objects, tracks). */
+	scene3d?: Scene3DData;
 }
 
 /** Per-cel presentation properties (opacity and stacking order). */

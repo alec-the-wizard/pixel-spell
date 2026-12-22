@@ -97,6 +97,32 @@
 	import { editor, type FloatingSelection } from "$lib/editor/editor.svelte.js";
 	import { preferences } from "$lib/editor/preferences.svelte.js";
 	import { isSelectionTool, TOOL_BY_ID, usesBrush } from "$lib/editor/tools.js";
+	import {
+		buildGizmoGeometry,
+		hitTestGizmo,
+		hitTestGizmoLight,
+		rotationAngleAroundAxis,
+		unprojectToCameraPlane,
+		type Gizmo3DGeometry,
+		type Gizmo3DHandle,
+	} from "$lib/editor/gizmo3d.js";
+	import {
+		resolveScene3d,
+		type Camera3DData,
+		type Texture3D,
+	} from "$lib/editor/scene3d.js";
+	import { computeWorldMatrices } from "$lib/editor/render3d.js";
+	import {
+		mat4Invert,
+		mat4TransformDir,
+		rotateEulerLocalAxis,
+		v3Dot,
+		v3Scale,
+		v3Sub,
+		type Vec3,
+	} from "$lib/editor/math3d.js";
+	import { createSolidTexture3d, stampTextureAtUV } from "$lib/editor/mesh3d.js";
+	import Gizmos3D from "./Gizmos3D.svelte";
 	import type {
 		Cel,
 		Guide,
@@ -524,6 +550,35 @@
 	/** Tilemap stroke state. Tiles are painted by grid cell, not per pixel. */
 	let tileDrawing = false;
 	let tileStrokeTool: ToolId = "tile-pencil";
+	let hovering3dObject = $state(false);
+	let hovering3dGizmo = $state<Gizmo3DHandle>("none");
+	let drag3d: Gizmo3DDrag | null = null;
+	let paint3dStroke: Paint3dStroke | null = null;
+
+	interface Paint3dStroke {
+		layerId: string;
+		frame: number;
+		color: number;
+		brushSize: number;
+		pushed: boolean;
+		drafts: Map<string, Texture3D>;
+		lastDoc: { x: number; y: number } | null;
+		changed: boolean;
+	}
+
+	interface Gizmo3DDrag {
+		layerId: string;
+		objectId: string;
+		handle: Gizmo3DHandle;
+		frame: number;
+		camera: Camera3DData;
+		width: number;
+		height: number;
+		planeOrigin: Vec3;
+		planePrev: Vec3;
+		pushed: boolean;
+		changed: boolean;
+	}
 	let tileStrokeLast: { col: number; row: number } | null = null;
 	let tileStrokeLastFrame = -1;
 	let tileStrokeFrames = new Set<number>();
@@ -942,6 +997,8 @@
 			editor.tool !== "slice" &&
 			editor.tool !== "crop" &&
 			editor.tool !== "isometric-box" &&
+			editor.tool !== "3d-shape-edit" &&
+			!editor.active3dLayer &&
 			!isSelectionTool(editor.tool),
 	);
 
@@ -958,6 +1015,7 @@
 			!hoveringGuide &&
 			!hoveringRuler &&
 			editor.tool !== "text" &&
+			editor.tool !== "3d-shape-edit" &&
 			!transformActive &&
 			!hoveredHandle &&
 			!hoveringSelection,
@@ -1002,7 +1060,11 @@
 																	? sliceCursor
 																	: editor.tool === "crop"
 																		? cropCursor
-																		: "cursor-crosshair",
+																		: editor.tool === "3d-shape-edit"
+																			? hovering3dGizmo !== "none" || hovering3dObject
+																				? "cursor-move"
+																				: "cursor-default"
+																			: "cursor-crosshair",
 	);
 
 	let stageCursor = $derived(
@@ -1890,9 +1952,9 @@
 	}
 
 	function isEditable(): boolean {
-		// Selection transforms operate on whole raster cels; tilemap layers must
-		// be edited through their tile pixels instead.
-		return isDrawable && !editor.activeTilemapLayer;
+		// Selection transforms operate on whole raster cels; tilemap and 3D
+		// layers must be edited through their own tools instead.
+		return isDrawable && !editor.activeTilemapLayer && !editor.active3dLayer;
 	}
 
 	function setCursor(point: Point | null): void {
@@ -5600,6 +5662,332 @@
 			: "cursor-crosshair";
 	}
 
+	function active3dGizmoGeometry(): Gizmo3DGeometry | null {
+		const layer = editor.active3dLayer;
+		if (!layer?.scene3d) return null;
+		return buildGizmoGeometry(
+			layer.scene3d,
+			editor.activeFrame,
+			editor.doc.width,
+			editor.doc.height,
+			zoom,
+			editor.active3dObjectId,
+			editor.hovered3dObjectId,
+		);
+	}
+
+	function update3dHoverAt(docX: number, docY: number): void {
+		if (editor.tool !== "3d-shape-edit" || !editor.active3dLayer) {
+			hovering3dGizmo = "none";
+			hovering3dObject = false;
+			if (editor.hovered3dObjectId) editor.hovered3dObjectId = null;
+			return;
+		}
+		const geometry = active3dGizmoGeometry();
+		let hoverId: string | null = null;
+		let handle: Gizmo3DHandle = "none";
+		if (geometry) {
+			handle = hitTestGizmo(geometry, docX, docY);
+			if (handle !== "none") {
+				hoverId = editor.active3dObjectId;
+			} else {
+				const lightId = hitTestGizmoLight(geometry, docX, docY);
+				if (lightId) hoverId = lightId;
+				else hoverId = editor.raycast3d(docX, docY)?.objectId ?? null;
+			}
+		}
+		hovering3dGizmo = handle;
+		hovering3dObject = hoverId !== null;
+		if (editor.hovered3dObjectId !== hoverId) editor.hovered3dObjectId = hoverId;
+	}
+
+	function get3dWorldForLayer(layerId: string, frame: number) {
+		const layer = editor.doc.layers.find((item) => item.id === layerId);
+		if (!layer?.scene3d) return null;
+		const resolved = resolveScene3d(layer.scene3d, frame);
+		const worlds = computeWorldMatrices(resolved.objects);
+		return { layer, resolved, worlds };
+	}
+
+	function begin3dDrag(
+		layerId: string,
+		objectId: string,
+		handle: Gizmo3DHandle,
+		docPoint: { x: number; y: number },
+	): boolean {
+		const info = get3dWorldForLayer(layerId, editor.activeFrame);
+		if (!info) return false;
+		const object = info.resolved.objects.find((entry) => entry.id === objectId);
+		const world = info.worlds.get(objectId);
+		if (!object || !world) return false;
+		const originWorld: Vec3 = [world[12]!, world[13]!, world[14]!];
+		const planePrev = unprojectToCameraPlane(
+			info.resolved.camera,
+			editor.doc.width,
+			editor.doc.height,
+			docPoint.x,
+			docPoint.y,
+			originWorld,
+		);
+		drag3d = {
+			layerId,
+			objectId,
+			handle,
+			frame: editor.activeFrame,
+			camera: info.resolved.camera,
+			width: editor.doc.width,
+			height: editor.doc.height,
+			planeOrigin: originWorld,
+			planePrev,
+			pushed: false,
+			changed: false,
+		};
+		return true;
+	}
+
+	function update3dDrag(docPoint: { x: number; y: number }): void {
+		const drag = drag3d;
+		if (!drag) return;
+		const info = get3dWorldForLayer(drag.layerId, drag.frame);
+		if (!info?.layer.scene3d) {
+			drag3d = null;
+			return;
+		}
+		const object = info.resolved.objects.find(
+			(entry) => entry.id === drag.objectId,
+		);
+		const world = info.worlds.get(drag.objectId);
+		if (!object || !world) return;
+		const currentPlane = unprojectToCameraPlane(
+			drag.camera,
+			drag.width,
+			drag.height,
+			docPoint.x,
+			docPoint.y,
+			drag.planeOrigin,
+		);
+		const diff = v3Sub(currentPlane, drag.planePrev);
+		const parentWorld = object.parentId
+			? info.worlds.get(object.parentId)
+			: undefined;
+		const parentInverse = parentWorld ? mat4Invert(parentWorld) : null;
+		const toLocalDelta = (delta: Vec3): Vec3 =>
+			parentInverse ? mat4TransformDir(parentInverse, delta) : delta;
+		const columns: Vec3[] = [
+			[world[0]!, world[1]!, world[2]!],
+			[world[4]!, world[5]!, world[6]!],
+			[world[8]!, world[9]!, world[10]!],
+		].map(([x, y, z]) => {
+			const length = Math.hypot(x!, y!, z!) || 1;
+			return [x! / length, y! / length, z! / length] as Vec3;
+		});
+		const handle = drag.handle;
+		let patch: {
+			position?: Vec3;
+			rotation?: Vec3;
+			scale?: Vec3;
+		} | null = null;
+		if (handle === "none") {
+			const localDelta = toLocalDelta(diff);
+			patch = {
+				position: [
+					object.position[0] + localDelta[0],
+					object.position[1] + localDelta[1],
+					object.position[2] + localDelta[2],
+				],
+			};
+		} else {
+			const axisIndex = "xyz".indexOf(handle[0]!) as 0 | 1 | 2;
+			const axisWorld = columns[axisIndex]!;
+			const forwardDot = v3Dot(axisWorld, dragSetForward(drag));
+			const perpendicular = Math.max(1e-4, 1 - forwardDot * forwardDot);
+			const amount = v3Dot(diff, axisWorld) / perpendicular;
+			if (handle.endsWith("-pos")) {
+				const localDelta = toLocalDelta(v3Scale(axisWorld, amount));
+				patch = {
+					position: [
+						object.position[0] + localDelta[0],
+						object.position[1] + localDelta[1],
+						object.position[2] + localDelta[2],
+					],
+				};
+			} else if (handle.endsWith("-scale")) {
+				const next: Vec3 = [...object.scale] as Vec3;
+				const value = next[axisIndex] + amount;
+				next[axisIndex] = Math.abs(value) < 0.01 ? (value < 0 ? -0.01 : 0.01) : value;
+				patch = { scale: next };
+			} else if (handle.endsWith("-rot")) {
+				const prevVector = v3Sub(drag.planePrev, drag.planeOrigin);
+				const currentVector = v3Sub(currentPlane, drag.planeOrigin);
+				if (
+					Math.hypot(...prevVector) > 1e-4 &&
+					Math.hypot(...currentVector) > 1e-4
+				) {
+					const angle = rotationAngleAroundAxis(
+						prevVector,
+						currentVector,
+						axisWorld,
+					);
+					patch = {
+						rotation: rotateEulerLocalAxis(
+							object.rotation,
+							axisIndex,
+							angle,
+						),
+					};
+				}
+			}
+		}
+		drag.planePrev = currentPlane;
+		if (!patch) return;
+		if (!drag.pushed) {
+			editor.pushHistory("Transform 3D object");
+			drag.pushed = true;
+		}
+		editor.set3dTransform(drag.objectId, patch, drag.frame);
+		drag.changed = true;
+	}
+
+	function dragSetForward(drag: Gizmo3DDrag): Vec3 {
+		const camera = drag.camera;
+		const rotation = camera.rotation;
+		const rad = Math.PI / 180;
+		const x = rotation[0] * rad;
+		const y = rotation[1] * rad;
+		const cx = Math.cos(x);
+		const sx = Math.sin(x);
+		const cy = Math.cos(y);
+		const sy = Math.sin(y);
+		// Forward is -Z of the camera's YXZ rotation basis.
+		return [-sy * cx, sx, -cy * cx];
+	}
+
+	function handle3dShapePointerDown(event: PointerEvent): void {
+		editor.playing = false;
+		if (!isDrawable) return;
+		const docPoint = documentPointFromEvent(event);
+		if (!docPoint) return;
+		const layer = editor.active3dLayer;
+		if (!layer?.scene3d) return;
+		const geometry = active3dGizmoGeometry();
+		const handle = geometry
+			? hitTestGizmo(geometry, docPoint.x, docPoint.y)
+			: "none";
+		if (handle !== "none" && editor.active3dObjectId) {
+			if (begin3dDrag(layer.id, editor.active3dObjectId, handle, docPoint)) {
+				capturePointer(event);
+			}
+			return;
+		}
+		const lightId = geometry
+			? hitTestGizmoLight(geometry, docPoint.x, docPoint.y)
+			: null;
+		if (lightId) {
+			editor.select3dObject(lightId);
+			if (begin3dDrag(layer.id, lightId, "none", docPoint)) {
+				capturePointer(event);
+			}
+			return;
+		}
+		const hit = editor.raycast3d(docPoint.x, docPoint.y);
+		if (hit) {
+			editor.select3dObject(hit.objectId);
+			if (begin3dDrag(layer.id, hit.objectId, "none", docPoint)) {
+				capturePointer(event);
+			}
+			return;
+		}
+		editor.select3dObject(null);
+	}
+
+	function stamp3dTextureAt(
+		stroke: Paint3dStroke,
+		docX: number,
+		docY: number,
+	): boolean {
+		const hit = editor.raycast3d(docX, docY, stroke.frame);
+		if (!hit) return false;
+		const key = `${hit.objectId}:${hit.surfaceIndex}`;
+		let texture = stroke.drafts.get(key);
+		if (!texture) {
+			const material = editor.resolved3dMaterial(
+				hit.objectId,
+				hit.surfaceIndex,
+				stroke.frame,
+			);
+			texture =
+				material?.albedoTexture ??
+				createSolidTexture3d(64, 64, "#ffffffff");
+		}
+		const stamp = stampTextureAtUV(
+			texture,
+			hit.u,
+			hit.v,
+			stroke.color,
+			stroke.brushSize,
+			false,
+		);
+		if (!stamp.changed) return false;
+		if (!stroke.pushed) {
+			editor.pushHistory("Draw on 3D object");
+			stroke.pushed = true;
+		}
+		stroke.drafts.set(key, stamp.texture);
+		editor.set3dMaterialTexture(
+			hit.objectId,
+			hit.surfaceIndex,
+			stamp.texture,
+			{ frame: stroke.frame, recordHistory: false },
+		);
+		stroke.changed = true;
+		return true;
+	}
+
+	function begin3dTexturePaint(event: PointerEvent): void {
+		const layer = editor.active3dLayer;
+		if (!layer?.scene3d || !isDrawable) return;
+		const docPoint = documentPointFromEvent(event);
+		if (!docPoint) return;
+		const firstHit = editor.raycast3d(docPoint.x, docPoint.y);
+		if (!firstHit) return;
+		editor.playing = false;
+		const stroke: Paint3dStroke = {
+			layerId: layer.id,
+			frame: editor.activeFrame,
+			color:
+				event.button === 2
+					? editor.secondaryCurrentColor
+					: editor.currentColor,
+			brushSize: Math.max(1, Math.round(editor.brushSize)),
+			pushed: false,
+			drafts: new Map(),
+			lastDoc: docPoint,
+			changed: false,
+		};
+		paint3dStroke = stroke;
+		capturePointer(event);
+		if (stamp3dTextureAt(stroke, docPoint.x, docPoint.y)) {
+			editor.touch();
+		}
+	}
+
+	function update3dTexturePaint(docPoint: { x: number; y: number }): void {
+		const stroke = paint3dStroke;
+		if (!stroke) return;
+		const from = stroke.lastDoc ?? docPoint;
+		const distance = Math.hypot(docPoint.x - from.x, docPoint.y - from.y);
+		const steps = Math.max(1, Math.min(48, Math.ceil(distance * 2)));
+		let changed = false;
+		for (let step = 1; step <= steps; step++) {
+			const t = step / steps;
+			const x = from.x + (docPoint.x - from.x) * t;
+			const y = from.y + (docPoint.y - from.y) * t;
+			if (stamp3dTextureAt(stroke, x, y)) changed = true;
+		}
+		stroke.lastDoc = docPoint;
+		if (changed) editor.touch();
+	}
+
 	function handlePointerDown(event: PointerEvent): void {
 		blurActiveInput();
 		const button: 0 | 2 = event.button === 2 ? 2 : 0;
@@ -5706,6 +6094,24 @@
 			handleCropPointerDown(event);
 			return;
 		}
+
+		if (tool === "3d-shape-edit") {
+			if (event.button !== 0 && event.button !== 2) return;
+			event.preventDefault();
+			handle3dShapePointerDown(event);
+			return;
+		}
+
+		if (tool === "pencil" && editor.active3dLayer) {
+			if (event.button !== 0 && event.button !== 2) return;
+			event.preventDefault();
+			begin3dTexturePaint(event);
+			return;
+		}
+
+		// 3D layers only accept the 3D Shape Edit tool, texture painting with the
+		// pencil, view tools, and the eyedropper (which samples the composite).
+		if (editor.active3dLayer && tool !== "eyedropper") return;
 
 		const secondary = event.button === 2;
 		if (event.button !== 0 && !secondary) return;
@@ -6014,6 +6420,24 @@
 			return;
 		}
 
+		if (drag3d) {
+			const docPoint = documentPointFromEvent(event);
+			if (docPoint) {
+				pointerScreen = {
+					x: event.clientX - stageRect.left,
+					y: event.clientY - stageRect.top,
+				};
+				update3dDrag(docPoint);
+			}
+			return;
+		}
+
+		if (paint3dStroke) {
+			const docPoint = documentPointFromEvent(event);
+			if (docPoint) update3dTexturePaint(docPoint);
+			return;
+		}
+
 		if (tileDrawing) {
 			const point = pixelFromEvent(event, true);
 			if (point) {
@@ -6062,6 +6486,10 @@
 			hoveringMirror = mirrorAtEvent(event)?.kind ?? null;
 			if (editor.tool === "slice") updateSliceHover(event);
 			if (editor.tool === "crop") updateCropHover(event);
+			if (editor.tool === "3d-shape-edit") {
+				const hoverDocPoint = documentPointFromEvent(event);
+				if (hoverDocPoint) update3dHoverAt(hoverDocPoint.x, hoverDocPoint.y);
+			}
 
 			const docPoint = documentPointFromEvent(event);
 			if (isSelectionTool(editor.tool) && isEditable() && docPoint) {
@@ -6243,6 +6671,24 @@
 			return;
 		}
 
+		if (drag3d) {
+			const drag = drag3d;
+			drag3d = null;
+			if (drag.changed) editor.commit3dEdit(drag.layerId);
+			releasePointer(event);
+			setCursor(pixelFromEvent(event));
+			return;
+		}
+
+		if (paint3dStroke) {
+			const stroke = paint3dStroke;
+			paint3dStroke = null;
+			if (stroke.changed) editor.commit3dEdit(stroke.layerId);
+			releasePointer(event);
+			setCursor(pixelFromEvent(event));
+			return;
+		}
+
 		if (strokeTool === "isometric-box") {
 			releasePointer(event);
 			setCursor(pixelFromEvent(event));
@@ -6411,6 +6857,9 @@
 		hoveringReference = false;
 		hoveredHandle = null;
 		hoveringSelection = false;
+		hovering3dObject = false;
+		hovering3dGizmo = "none";
+		if (editor.hovered3dObjectId) editor.hovered3dObjectId = null;
 		clearGuideHover();
 		if (editor.tool === "lasso") lassoHover = null;
 	}
@@ -6670,6 +7119,8 @@
 				style:height={`${(editor.doc.height + overlayPad.top + overlayPad.bottom) * zoom}px`}
 				aria-hidden="true"
 			></canvas>
+
+			<Gizmos3D {zoom} />
 
 			<canvas
 				bind:this={gridCanvas}

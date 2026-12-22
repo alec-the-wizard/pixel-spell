@@ -447,6 +447,32 @@
 				<CropOptions />
 			{:else if editor.tool === "isometric-box"}
 				<IsometricBoxOptions />
+			{:else if editor.tool === "3d-shape-edit"}
+				<div class="space-y-2.5">
+					<div class="rounded-lg border border-dashed bg-muted/30 p-3">
+						<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
+							Click a 3D object or light icon to select it. Drag the body to
+							move it in the view plane, or drag the colored arrows, scale
+							circles, and rotation rings to transform it. Edit exact
+							properties and per-frame keys in the 3D Objects panel.
+						</p>
+					</div>
+					{#if editor.active3dObject}
+						<div class="rounded-lg border px-3 py-2">
+							<div class="text-[0.625rem] uppercase tracking-wide text-muted-foreground">
+								Selected object
+							</div>
+							<div class="truncate text-xs font-medium">
+								{editor.active3dObject.name}
+							</div>
+						</div>
+					{:else}
+						<div class="rounded-lg border px-3 py-2 text-[0.625rem] text-muted-foreground">
+							No object selected — the panel shows camera and environment
+							properties.
+						</div>
+					{/if}
+				</div>
 			{:else if isTilesetTool(editor.tool)}
 				<div class="space-y-2.5">
 					<div class="rounded-lg border border-dashed bg-muted/30 p-3">
@@ -473,6 +499,14 @@
 					</div>
 				{/if}
 
+				{#if editor.tool === "pencil" && editor.active3dLayer}
+					<div class="rounded-lg border border-dashed bg-muted/30 p-3">
+						<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
+							Pencil paints directly on the 3D object under the cursor,
+							editing its material albedo texture for this frame.
+						</p>
+					</div>
+				{/if}
 				<BrushSettings />
 
 				{#if isShape}

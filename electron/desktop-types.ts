@@ -17,6 +17,7 @@ export interface DesktopMenuState {
 	showReferenceBoard: boolean;
 	showTimeline: boolean;
 	showTileset: boolean;
+	show3dObjects: boolean;
 	doubleTool: boolean;
 	playing: boolean;
 	desktopAutosave: boolean;
@@ -76,6 +77,7 @@ export const DEFAULT_MENU_STATE: DesktopMenuState = {
 	showReferenceBoard: false,
 	showTimeline: true,
 	showTileset: false,
+	show3dObjects: false,
 	doubleTool: false,
 	playing: false,
 	desktopAutosave: false,

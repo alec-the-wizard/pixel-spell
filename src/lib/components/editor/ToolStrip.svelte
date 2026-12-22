@@ -3,6 +3,7 @@
 	import { Button } from "$lib/components/ui/button/index.js";
 	import * as Tooltip from "$lib/components/ui/tooltip/index.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
+	import { is3dLayer } from "$lib/editor/doc.js";
 	import { keybindings } from "$lib/editor/keybindings.svelte.js";
 	import { toolLayout } from "$lib/editor/tool-layout.svelte.js";
 	import { TOOL_BY_ID } from "$lib/editor/tools.js";
@@ -31,7 +32,19 @@
 	let dropIndex = $state<number | null>(null);
 	let toolsEl = $state<HTMLDivElement | null>(null);
 
-	const tools = $derived(toolLayout.enabledTools);
+	const tools = $derived.by(() => {
+		const visible = toolLayout.enabledTools;
+		const layer = editor.activeLayer;
+		if (
+			layer &&
+			is3dLayer(layer) &&
+			!visible.some((tool) => tool.id === "3d-shape-edit")
+		) {
+			const tool = TOOL_BY_ID["3d-shape-edit"];
+			if (tool) return [tool, ...visible];
+		}
+		return visible;
+	});
 
 	function shortcutLabel(id: string): string {
 		return keybindings.primaryLabel(`tool.${id}`) || "Unbound";

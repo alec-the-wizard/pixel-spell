@@ -605,6 +605,13 @@
 							<LayoutGrid class="size-4" />
 							Show Tileset
 						</DropdownMenu.CheckboxItem>
+						<DropdownMenu.CheckboxItem
+							checked={editor.show3dObjects}
+							onCheckedChange={(checked) => editor.setShow3dObjects(checked)}
+						>
+							<Box class="size-4" />
+							Show 3D Objects
+						</DropdownMenu.CheckboxItem>
 					</DropdownMenu.SubContent>
 				</DropdownMenu.Sub>
 				<DropdownMenu.Separator />

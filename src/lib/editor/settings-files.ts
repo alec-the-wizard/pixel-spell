@@ -182,6 +182,7 @@ export function serializeGlobalSettingsIni(): string {
 					["showSlices", editor.showSlices],
 					["showTimeline", editor.showTimeline],
 					["showTileset", editor.showTileset],
+					["show3dObjects", editor.show3dObjects],
 					["showPreview", editor.showPreview],
 					["showReferenceBoard", editor.showReferenceBoard],
 					["showBrushPreview", editor.showBrushPreview],
@@ -548,6 +549,13 @@ export function applyGlobalSettingsIni(text: string): GlobalSettingsImportResult
 		const value = parseBool(ini.get("view", "showTileset"));
 		if (value !== null) {
 			editor.setShowTileset(value);
+			applied++;
+		}
+	}
+	if (ini.has("view", "show3dObjects")) {
+		const value = parseBool(ini.get("view", "show3dObjects"));
+		if (value !== null) {
+			editor.setShow3dObjects(value);
 			applied++;
 		}
 	}

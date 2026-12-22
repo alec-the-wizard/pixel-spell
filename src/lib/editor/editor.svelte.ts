@@ -52,6 +52,7 @@ import {
 	createLayer,
 	flattenLayersTopFirst,
 	frameDurationMs,
+	is3dLayer,
 	isGroupLayer,
 	normalizeAnimationMode,
 	uid,
@@ -64,6 +65,44 @@ import {
 	cloneGroupEffectOptions,
 	createGroupEffect,
 } from "./group-effects.js";
+import {
+	MAX_SCENE3D_OBJECTS,
+	clearTrackValue,
+	cloneObject3d,
+	cloneScene3d,
+	createObject3d,
+	createScene3d,
+	hasAnyTrackKey,
+	hasExplicitTrackKey,
+	isValidTargetProperty,
+	objectPropertyDescriptors,
+	remapScene3dFrames,
+	removePropertyTrack,
+	removeTargetTracks,
+	resolveObject3d,
+	resolveScene3d,
+	resolveTargetProperty,
+	sceneValuesEqual,
+	setSceneBaseProperty,
+	setTrackValue,
+	shiftScene3dTracksForInsert,
+	uniqueObjectName,
+	type Material3D,
+	type Object3DType,
+	type Scene3DData,
+	type SceneObject3D,
+	type Texture3D,
+} from "./scene3d.js";
+import {
+	raycastScene3d,
+	renderScene3dFrame,
+	type Raycast3DHit,
+} from "./render3d.js";
+import {
+	createSolidTexture3d,
+	stampTextureAtUV,
+} from "./mesh3d.js";
+import { loadModel3DFiles } from "./model3d-import.js";
 import {
 	MAX_PROJECT_FRAMES,
 	MAX_PROJECT_LAYERS,
@@ -169,7 +208,7 @@ import {
 import { DEFAULT_TEXT_FONT_ID } from "./font-library.svelte.js";
 import type { ColorVisionType } from "./colorblind.js";
 import type { BrushPreset } from "./brush.js";
-import { isSelectionTool, usesDither, usesPixelPerfect } from "./tools.js";
+import { is3dTool, isSelectionTool, usesDither, usesPixelPerfect } from "./tools.js";
 import { toolLayout } from "./tool-layout.svelte.js";
 import {
 	MAX_PALETTE_COLORS,
@@ -315,6 +354,7 @@ function saveHistoryLimit(value: number): void {
 }
 
 const SHOW_TILESET_KEY = "pixel-spell-show-tileset";
+const SHOW_3D_OBJECTS_KEY = "pixel-spell-show-3d-objects";
 const SHOW_TIMELINE_KEY = "pixel-spell-show-timeline";
 const SHOW_SLICES_KEY = "pixel-spell-show-slices";
 
@@ -486,6 +526,7 @@ interface ProjectSnapshot {
 	activeTagId: string | null;
 	activeReferenceId: string | null;
 	activeSliceId: string | null;
+	active3dObjectId: string | null;
 	layerSelection: string[];
 	layerAnchorId: string | null;
 	frameSelection: string[];
@@ -743,6 +784,18 @@ export class EditorState {
 	showReferenceBoard = $state(false);
 	/** Tileset panel visibility, disabled by default and persisted locally. */
 	showTileset = $state(loadPanelFlag(SHOW_TILESET_KEY, false));
+	/** 3D Objects panel visibility; mutually exclusive with the tileset panel. */
+	show3dObjects = $state(loadPanelFlag(SHOW_3D_OBJECTS_KEY, false));
+	/** Selected 3D object in the active 3D layer (view state). */
+	active3dObjectId = $state<string | null>(null);
+	hovered3dObjectId = $state<string | null>(null);
+	/** 3D texture editor dialog target. */
+	textureEditorOpen = $state(false);
+	textureEditorTarget = $state<{
+		layerId: string;
+		objectId: string;
+		surfaceIndex: number | null;
+	} | null>(null);
 	/** Timeline visibility, enabled by default and persisted locally. */
 	showTimeline = $state(loadPanelFlag(SHOW_TIMELINE_KEY, true));
 	/** Tilemap workspace state (selection, transforms, autotiling). */
@@ -831,6 +884,7 @@ export class EditorState {
 			activeTagId: null,
 			activeReferenceId: null,
 			activeSliceId: null,
+			active3dObjectId: null,
 			layerSelection: this.layerSelection,
 			layerAnchorId: this.#layerAnchorId,
 			frameSelection: this.frameSelection,
@@ -848,6 +902,7 @@ export class EditorState {
 			redoBytes: 0,
 		});
 
+		if (this.showTileset && this.show3dObjects) this.show3dObjects = false;
 		const brush = activeBrushPreset();
 		this.brushSize = Math.max(1, Math.min(64, brush.defaultSize));
 		this.brushOpacity = Math.max(1, Math.min(100, brush.defaultOpacity));
@@ -964,6 +1019,43 @@ export class EditorState {
 	/** The active layer when it is a tilemap layer, otherwise null. */
 	get activeTilemapLayer(): Layer | null {
 		return isTilemapLayer(this.activeLayer) ? this.activeLayer : null;
+	}
+
+	/** The active layer when it is a 3D layer, otherwise null. */
+	get active3dLayer(): Layer | null {
+		const layer = this.activeLayer;
+		return layer && is3dLayer(layer) ? layer : null;
+	}
+
+	get active3dScene(): Scene3DData | null {
+		return this.active3dLayer?.scene3d ?? null;
+	}
+
+	/** Base scene object for the current selection, or null. */
+	get active3dObject(): SceneObject3D | null {
+		const scene = this.active3dScene;
+		if (!scene || !this.active3dObjectId) return null;
+		return scene.objects.find((object) => object.id === this.active3dObjectId) ?? null;
+	}
+
+	/** Selection with the active frame's animated property keys applied. */
+	get active3dResolvedObject(): SceneObject3D | null {
+		const scene = this.active3dScene;
+		const object = this.active3dObject;
+		if (!scene || !object) return null;
+		return resolveObject3d(scene, object, this.activeFrame);
+	}
+
+	get active3dResolvedScene() {
+		const scene = this.active3dScene;
+		return scene ? resolveScene3d(scene, this.activeFrame) : null;
+	}
+
+	select3dObject(id: string | null): void {
+		const scene = this.active3dScene;
+		this.active3dObjectId =
+			id && scene?.objects.some((object) => object.id === id) ? id : null;
+		this.hovered3dObjectId = null;
 	}
 
 	/** Tileset shown in the tileset panel. Active tilemap layers win. */
@@ -1605,17 +1697,17 @@ export class EditorState {
 	}
 
 	get canCopySelection(): boolean {
-		if (this.activeTilemapLayer) return false;
+		if (this.activeTilemapLayer || this.active3dLayer) return false;
 		return this.hasSelection;
 	}
 
 	get canPasteSelection(): boolean {
-		if (this.activeTilemapLayer) return false;
+		if (this.activeTilemapLayer || this.active3dLayer) return false;
 		return this.hasClipboard;
 	}
 
 	get canDeleteSelection(): boolean {
-		if (this.activeTilemapLayer) return false;
+		if (this.activeTilemapLayer || this.active3dLayer) return false;
 		return this.hasSelection;
 	}
 
@@ -1920,13 +2012,13 @@ export class EditorState {
 	ensureEnabledTool(): void {
 		const fallback = toolLayout.firstEnabled();
 		if (!fallback) return;
-		if (!toolLayout.isEnabled(this.tool) && !isTilesetTool(this.tool)) {
+		if (!toolLayout.isEnabled(this.tool) && !isTilesetTool(this.tool) && !is3dTool(this.tool)) {
 			this.tool = fallback;
 		}
-		if (!toolLayout.isEnabled(this.leftTool) && !isTilesetTool(this.leftTool)) {
+		if (!toolLayout.isEnabled(this.leftTool) && !isTilesetTool(this.leftTool) && !is3dTool(this.leftTool)) {
 			this.leftTool = fallback;
 		}
-		if (!toolLayout.isEnabled(this.rightTool) && !isTilesetTool(this.rightTool)) {
+		if (!toolLayout.isEnabled(this.rightTool) && !isTilesetTool(this.rightTool) && !is3dTool(this.rightTool)) {
 			this.rightTool = fallback;
 		}
 		if (this.doubleToolEnabled) {
@@ -2023,7 +2115,7 @@ export class EditorState {
 
 	/** Copies the selected pixels of the active cel into the internal clipboard. */
 	copySelection(): boolean {
-		if (this.activeTilemapLayer) return false;
+		if (this.activeTilemapLayer || this.active3dLayer) return false;
 		const data = this.#captureSelection();
 		if (!data) return false;
 		this.#clipboard = data;
@@ -2329,7 +2421,7 @@ export class EditorState {
 	 * the cel until the user deselects or starts another selection.
 	 */
 	pasteSelection(): boolean {
-		if (this.activeTilemapLayer) return false;
+		if (this.activeTilemapLayer || this.active3dLayer) return false;
 		const clipboard = this.#clipboard;
 		if (!clipboard) return false;
 
@@ -3643,6 +3735,7 @@ export class EditorState {
 		this.activeFrame = clamp(this.activeFrame, 0, this.doc.frames.length - 1);
 		this.#restoreFrameSelection(this.frameSelection, this.#frameAnchorId);
 		this.#resetTilesetWorkspace();
+		this.heal3dSelection();
 		this.playing = false;
 		this.floating = null;
 		this.cropRect = null;
@@ -3757,6 +3850,7 @@ export class EditorState {
 			state.activeTagId = this.activeTagId;
 			state.activeReferenceId = this.activeReferenceId;
 			state.activeSliceId = this.activeSliceId;
+			state.active3dObjectId = this.active3dObjectId;
 			state.activeTilesetId = this.activeTilesetId;
 			state.tileSelection = this.tileSelection;
 		}
@@ -3790,6 +3884,7 @@ export class EditorState {
 				? snapshot.activeTagId
 				: null;
 		this.activeReferenceId = snapshot.activeReferenceId;
+		this.active3dObjectId = snapshot.active3dObjectId;
 		this.activeSliceId =
 			this.tool === "slice" &&
 			snapshot.activeSliceId &&
@@ -3805,6 +3900,7 @@ export class EditorState {
 		this.panX = snapshot.panX;
 		this.panY = snapshot.panY;
 		this.rotation = snapshot.rotation;
+		this.heal3dSelection();
 		this.floating = null;
 		this.cropRect = null;
 		this.selection = snapshot.selection;
@@ -3957,6 +4053,7 @@ export class EditorState {
 			activeTagId: sourceState.activeTagId,
 			activeReferenceId: sourceState.activeReferenceId,
 			activeSliceId: sourceState.activeSliceId,
+			active3dObjectId: sourceState.active3dObjectId,
 			layerSelection: [...sourceState.layerSelection],
 			layerAnchorId: sourceState.layerAnchorId,
 			frameSelection: [...sourceState.frameSelection],
@@ -4074,6 +4171,7 @@ export class EditorState {
 			activeTagId: null,
 			activeReferenceId: null,
 			activeSliceId: null,
+			active3dObjectId: null,
 			layerSelection: [doc.layers[0].id],
 			layerAnchorId: doc.layers[0].id,
 			frameSelection: [doc.frames[0]!.id],
@@ -4114,6 +4212,7 @@ export class EditorState {
 			activeTagId: null,
 			activeReferenceId: null,
 			activeSliceId: null,
+			active3dObjectId: null,
 			layerSelection: [activeLayerId],
 			layerAnchorId: activeLayerId,
 			frameSelection: [doc.frames[activeFrame]!.id],
@@ -4193,6 +4292,7 @@ export class EditorState {
 			activeTagId: null,
 			activeReferenceId: null,
 			activeSliceId: null,
+			active3dObjectId: null,
 			layerSelection: [doc.layers[0]!.id],
 			layerAnchorId: doc.layers[0]!.id,
 			frameSelection: [doc.frames[0]!.id],
@@ -4268,11 +4368,20 @@ export class EditorState {
 		if (image.pixels.length === 0) return;
 
 		const active = this.activeLayer;
-		let target = active && !active.locked ? active : null;
+		let target =
+			active && !active.locked && !is3dLayer(active) && !isTilemapLayer(active)
+				? active
+				: null;
 		if (!target) {
 			for (let index = this.doc.layers.length - 1; index >= 0; index--) {
 				const layer = this.doc.layers[index]!;
-				if (!layer.locked && layer.visible) {
+				if (
+					!layer.locked &&
+					layer.visible &&
+					!isGroupLayer(layer) &&
+					!is3dLayer(layer) &&
+					!isTilemapLayer(layer)
+				) {
 					target = layer;
 					break;
 				}
@@ -4333,6 +4442,9 @@ export class EditorState {
 			this.doc.height,
 			{ trim: true, keepEmpty: true },
 		);
+		for (const layer of this.doc.layers) {
+			if (is3dLayer(layer)) this.#refresh3dLayerFrames(layer, [index]);
+		}
 		const targetFrame = this.doc.frames[index];
 		if (targetFrame) {
 			this.activeTagId = null;
@@ -4962,12 +5074,14 @@ export class EditorState {
 				this.layerSelection = [...this.layerSelection, id];
 			}
 			this.activeLayerId = id;
+			this.heal3dSelection();
 			return;
 		}
 
 		this.activeLayerId = id;
 		this.layerSelection = [id];
 		this.#layerAnchorId = id;
+		this.heal3dSelection();
 	}
 
 	/** Selects a single layer without disturbing multi-frame selection. */
@@ -4975,6 +5089,7 @@ export class EditorState {
 		this.activeLayerId = id;
 		this.layerSelection = [id];
 		this.#layerAnchorId = id;
+		this.heal3dSelection();
 	}
 
 	#layerRange(fromId: string, toId: string): string[] {
@@ -4996,6 +5111,7 @@ export class EditorState {
 		const anchorId = this.#layerAnchorId ?? this.activeLayerId;
 		this.activeLayerId = id;
 		this.layerSelection = this.#layerRange(anchorId, id);
+		this.heal3dSelection();
 	}
 
 	/** Selects one timeline cel (collapses both selections). */
@@ -5022,6 +5138,7 @@ export class EditorState {
 		this.layerSelection = this.#layerRange(layerAnchorId, layerId);
 		this.activeFrame = next;
 		this.frameSelection = this.#frameIdsBetween(fromFrame, next);
+		this.heal3dSelection();
 	}
 
 	/**
@@ -5299,13 +5416,23 @@ export class EditorState {
 	}
 
 	/** Whether the current cel selection can be linked. */
+	#hasLinkableSelectedLayer(): boolean {
+		const selected = new Set(this.layerSelection);
+		return this.doc.layers.some(
+			(layer) =>
+				selected.has(layer.id) &&
+				!isGroupLayer(layer) &&
+				!is3dLayer(layer),
+		);
+	}
+
 	get canLinkSelectedCels(): boolean {
-		return this.selectedFrameCount >= 2;
+		return this.selectedFrameCount >= 2 && this.#hasLinkableSelectedLayer();
 	}
 
 	/** Unlinking works for any cel selection, including a single cel. */
 	get canUnlinkSelectedCels(): boolean {
-		return this.selectedFrameCount >= 1;
+		return this.selectedFrameCount >= 1 && this.#hasLinkableSelectedLayer();
 	}
 
 	/** Recomputes explicit link-set ids after membership changes. */
@@ -5329,7 +5456,10 @@ export class EditorState {
 	#selectedCelLayers(): Layer[] {
 		const selected = new Set(this.layerSelection);
 		return this.doc.layers.filter(
-			(layer) => selected.has(layer.id) && !isGroupLayer(layer),
+			(layer) =>
+				selected.has(layer.id) &&
+				!isGroupLayer(layer) &&
+				!is3dLayer(layer),
 		);
 	}
 
@@ -5419,7 +5549,7 @@ export class EditorState {
 	 */
 	linkCels(layerId: string, frameIndices: readonly number[]): boolean {
 		const layer = this.doc.layers.find((item) => item.id === layerId);
-		if (!layer || isGroupLayer(layer)) return false;
+		if (!layer || isGroupLayer(layer) || is3dLayer(layer)) return false;
 		const frames = [...new Set(frameIndices)]
 			.filter(
 				(frame) =>
@@ -5477,7 +5607,7 @@ export class EditorState {
 	/** Unlinks an arbitrary set of frame indices on one layer. */
 	unlinkCels(layerId: string, frameIndices: readonly number[]): boolean {
 		const layer = this.doc.layers.find((item) => item.id === layerId);
-		if (!layer || isGroupLayer(layer)) return false;
+		if (!layer || isGroupLayer(layer) || is3dLayer(layer)) return false;
 		const frames = [...new Set(frameIndices)].filter(
 			(frame) =>
 				Number.isInteger(frame) &&
@@ -5517,7 +5647,7 @@ export class EditorState {
 	/** Tightens the active paint cel; tilemap raster cels are rebuilt instead. */
 	tightenActiveCel(): boolean {
 		const layer = this.activeLayer;
-		if (!layer || isGroupLayer(layer) || isTilemapLayer(layer)) return false;
+		if (!layer || isGroupLayer(layer) || isTilemapLayer(layer) || is3dLayer(layer)) return false;
 		const cel = layer.cels[this.activeFrame] ?? null;
 		if (!cel) return false;
 		return tightenCelInPlace(cel);
@@ -5526,7 +5656,7 @@ export class EditorState {
 	/** Snapshots a cel's pixels that currently sit outside the canvas. */
 	celOutsideCanvas(layerId: string, frameIndex: number): Cel | null {
 		const layer = this.doc.layers.find((item) => item.id === layerId);
-		if (!layer || isGroupLayer(layer) || isTilemapLayer(layer)) return null;
+		if (!layer || isGroupLayer(layer) || isTilemapLayer(layer) || is3dLayer(layer)) return null;
 		const cel = layer.cels[frameIndex] ?? null;
 		if (!cel) return null;
 		return extractCelOutsideCanvas(cel, this.doc.width, this.doc.height);
@@ -5991,6 +6121,9 @@ export class EditorState {
 		this.tileSelection = [0];
 		this.#setActiveLayer(layer.id);
 		this.activeReferenceId = null;
+		this.active3dObjectId = null;
+		this.show3dObjects = false;
+		savePanelFlag(SHOW_3D_OBJECTS_KEY, false);
 		this.showTileset = true;
 		savePanelFlag(SHOW_TILESET_KEY, true);
 		this.structureRevision++;
@@ -6000,12 +6133,596 @@ export class EditorState {
 
 	setShowTileset(value: boolean): void {
 		this.showTileset = value;
+		if (value && this.show3dObjects) {
+			this.show3dObjects = false;
+			savePanelFlag(SHOW_3D_OBJECTS_KEY, false);
+		}
 		savePanelFlag(SHOW_TILESET_KEY, value);
+	}
+
+	setShow3dObjects(value: boolean): void {
+		this.show3dObjects = value;
+		if (value && this.showTileset) {
+			this.showTileset = false;
+			savePanelFlag(SHOW_TILESET_KEY, false);
+		}
+		savePanelFlag(SHOW_3D_OBJECTS_KEY, value);
 	}
 
 	setShowTimeline(value: boolean): void {
 		this.showTimeline = value;
 		savePanelFlag(SHOW_TIMELINE_KEY, value);
+	}
+
+	/** Adds a 3D layer with a fresh scene and opens the 3D Objects panel. */
+	add3dLayer(): boolean {
+		if (this.doc.layers.length >= MAX_PROJECT_LAYERS) return false;
+		this.pushHistory("Add 3D layer");
+		const names = new Set(this.doc.layers.map((layer) => layer.name.toLowerCase()));
+		let index = 1;
+		while (names.has(`3d layer ${index}`)) index++;
+		const scene = createScene3d();
+		const layer: Layer = {
+			id: uid("layer"),
+			name: `3D Layer ${index}`,
+			visible: true,
+			locked: false,
+			opacity: 1,
+			cels: this.doc.frames.map(() => createEmptyCel()),
+			is3d: true,
+			scene3d: scene,
+		};
+		this.doc.layers.unshift(layer);
+		this.#setActiveLayer(layer.id);
+		this.activeReferenceId = null;
+		this.active3dObjectId = null;
+		this.hovered3dObjectId = null;
+		this.showTileset = false;
+		savePanelFlag(SHOW_TILESET_KEY, false);
+		this.show3dObjects = true;
+		savePanelFlag(SHOW_3D_OBJECTS_KEY, true);
+		this.#refresh3dLayerFrames(layer, this.doc.frames.map((_, frame) => frame));
+		this.structureRevision++;
+		this.revision++;
+		return true;
+	}
+
+	/** Re-renders one or all frames of a 3D layer into its existing raster cels. */
+	refresh3dLayer(layerId?: string, frame?: number): void {
+		const layer = layerId
+			? this.doc.layers.find((item) => item.id === layerId)
+			: this.active3dLayer;
+		if (!layer || !is3dLayer(layer) || !layer.scene3d) return;
+		const frames =
+			frame !== undefined
+				? [Math.max(0, Math.min(this.doc.frames.length - 1, frame))]
+				: this.doc.frames.map((_, index) => index);
+		this.#refresh3dLayerFrames(layer, frames);
+	}
+
+	#refresh3dLayerFrames(layer: Layer, frames: readonly number[]): void {
+		if (!layer.scene3d) return;
+		const width = this.doc.width;
+		const height = this.doc.height;
+		for (const frame of frames) {
+			const rendered = renderScene3dFrame(
+				layer.scene3d,
+				frame,
+				width,
+				height,
+			);
+			const pixels = this.#indexedPixels(rendered);
+			const existing = layer.cels[frame] ?? null;
+			const tight =
+				celFromCanvas(pixels, width, height, {
+					trim: true,
+					keepEmpty: true,
+					linkSetId: existing?.linkSetId,
+				}) ?? createEmptyCel(existing?.linkSetId);
+			if (existing) {
+				existing.pixels = tight.pixels;
+				existing.width = tight.width;
+				existing.height = tight.height;
+				existing.x = tight.x;
+				existing.y = tight.y;
+			} else {
+				layer.cels[frame] = tight;
+			}
+		}
+	}
+
+	/** Resolves a material (primitive, text, or one custom surface) at a frame. */
+	resolved3dMaterial(
+		objectId: string,
+		surfaceIndex: number | null,
+		frame = this.activeFrame,
+	): Material3D | null {
+		const scene = this.active3dScene;
+		if (!scene) return null;
+		const object = scene.objects.find((entry) => entry.id === objectId);
+		if (!object) return null;
+		const resolved = resolveObject3d(scene, object, frame);
+		if (surfaceIndex === null) return resolved.material ?? null;
+		return resolved.surfaces?.[surfaceIndex]?.material ?? null;
+	}
+
+	/** Adds one object to the active 3D scene, selects it, and renders all frames. */
+	add3dObject(
+		type: Object3DType,
+		options: {
+			name?: string;
+			surfaces?: SceneObject3D["surfaces"];
+			position?: [number, number, number];
+		} = {},
+	): string | null {
+		const layer = this.active3dLayer;
+		const scene = layer?.scene3d;
+		if (!layer || !scene) return null;
+		if (scene.objects.length >= MAX_SCENE3D_OBJECTS) return null;
+		this.pushHistory("Add 3D object");
+		const object = createObject3d(
+			type,
+			options.name ?? uniqueObjectName(scene, this.#defaultObjectBaseName(type)),
+		);
+		object.name = uniqueObjectName(scene, object.name);
+		if (options.surfaces) object.surfaces = options.surfaces;
+		if (options.position) object.position = [...options.position];
+		scene.objects.push(object);
+		this.active3dObjectId = object.id;
+		this.hovered3dObjectId = null;
+		this.showTileset = false;
+		savePanelFlag(SHOW_TILESET_KEY, false);
+		this.show3dObjects = true;
+		savePanelFlag(SHOW_3D_OBJECTS_KEY, true);
+		this.#refresh3dLayerFrames(layer, this.doc.frames.map((_, frame) => frame));
+		this.structureRevision++;
+		this.revision++;
+		this.dirty = true;
+		this.modified = true;
+		return object.id;
+	}
+
+	#defaultObjectBaseName(type: Object3DType): string {
+		switch (type) {
+			case "box":
+				return "BoxMesh";
+			case "sphere":
+				return "SphereMesh";
+			case "capsule":
+				return "CapsuleMesh";
+			case "cylinder":
+				return "CylinderMesh";
+			case "prism":
+				return "PrismMesh";
+			case "torus":
+				return "TorusMesh";
+			case "plane":
+				return "PlaneMesh";
+			case "text":
+				return "TextMesh";
+			case "mesh":
+				return "CustomMesh";
+			case "directional-light":
+				return "DirectionalLight";
+			case "spot-light":
+				return "SpotLight";
+			case "omni-light":
+				return "OmniLight";
+		}
+	}
+
+	/** Removes a 3D object and its descendants, plus their animation tracks. */
+	remove3dObject(objectId: string): boolean {
+		const layer = this.active3dLayer;
+		const scene = layer?.scene3d;
+		if (!layer || !scene) return false;
+		if (!scene.objects.some((object) => object.id === objectId)) return false;
+		this.pushHistory("Remove 3D object");
+		const removed = new Set<string>();
+		const collect = (id: string): void => {
+			removed.add(id);
+			for (const child of scene.objects) {
+				if (child.parentId === id && !removed.has(child.id)) collect(child.id);
+			}
+		};
+		collect(objectId);
+		scene.objects = scene.objects.filter((object) => !removed.has(object.id));
+		for (const id of removed) removeTargetTracks(scene, id);
+		if (this.active3dObjectId && removed.has(this.active3dObjectId)) {
+			this.active3dObjectId = null;
+		}
+		if (this.hovered3dObjectId && removed.has(this.hovered3dObjectId)) {
+			this.hovered3dObjectId = null;
+		}
+		this.#refresh3dLayerFrames(layer, this.doc.frames.map((_, frame) => frame));
+		this.structureRevision++;
+		this.revision++;
+		this.dirty = true;
+		this.modified = true;
+		return true;
+	}
+
+	/**
+	 * Immutable update of one 3D property. By default the value is keyed on the
+	 * active frame and recorded as one undo step.
+	 */
+	set3dProperty(
+		targetId: string,
+		path: string,
+		value: unknown,
+		options: {
+			frame?: number;
+			recordHistory?: boolean;
+			label?: string;
+			allFrames?: boolean;
+		} = {},
+	): boolean {
+		const layer = this.active3dLayer;
+		const scene = layer?.scene3d;
+		if (!layer || !scene) return false;
+		if (targetId !== "camera" && targetId !== "environment") {
+			if (!scene.objects.some((object) => object.id === targetId)) return false;
+		}
+		const frame = Math.max(
+			0,
+			Math.min(this.doc.frames.length - 1, options.frame ?? this.activeFrame),
+		);
+		if (!isValidTargetProperty(scene, targetId, path)) return false;
+		// Non-animatable display name updates the base object directly.
+		if (
+			path === "name" &&
+			targetId !== "camera" &&
+			targetId !== "environment"
+		) {
+			const object = scene.objects.find((entry) => entry.id === targetId);
+			if (!object) return false;
+			const name = String(value ?? "").trim().slice(0, 60);
+			if (!name || object.name === name) return false;
+			if (options.recordHistory !== false) this.pushHistory("Rename 3D object");
+			object.name = name;
+			this.dirty = true;
+			this.modified = true;
+			this.revision++;
+			return true;
+		}
+		const current = resolveTargetProperty(scene, targetId, path, frame);
+		if (sceneValuesEqual(current, value)) return false;
+		if (options.recordHistory !== false) {
+			this.pushHistory(options.label ?? "Edit 3D object property");
+		}
+		if (options.allFrames) {
+			// Set a base value on the object and clear the entire track for this path.
+			setSceneBaseProperty(scene, targetId, path, value);
+			removePropertyTrack(scene, targetId, path);
+		} else {
+			setTrackValue(scene, targetId, path, frame, value);
+		}
+		this.dirty = true;
+		this.modified = true;
+		if (options.recordHistory === false) {
+			this.#refresh3dLayerFrames(layer, [frame]);
+		} else {
+			this.#refresh3dLayerFrames(layer, this.doc.frames.map((_, index) => index));
+			this.structureRevision++;
+		}
+		this.touch();
+		return true;
+	}
+
+	/** Reads the active-frame value of a 3D property (with key fallback). */
+	get3dProperty(targetId: string, path: string, frame = this.activeFrame): unknown {
+		const scene = this.active3dScene;
+		if (!scene) return undefined;
+		return resolveTargetProperty(scene, targetId, path, frame);
+	}
+
+	has3dKey(targetId: string, path: string, frame = this.activeFrame): boolean {
+		const scene = this.active3dScene;
+		return scene ? hasExplicitTrackKey(scene, targetId, path, frame) : false;
+	}
+
+	has3dTrack(targetId: string, path: string): boolean {
+		const scene = this.active3dScene;
+		return scene ? hasAnyTrackKey(scene, targetId, path) : false;
+	}
+
+	/** Adds or removes the active-frame key for a 3D property. */
+	toggle3dKey(targetId: string, path: string): boolean {
+		const layer = this.active3dLayer;
+		const scene = layer?.scene3d;
+		if (!layer || !scene) return false;
+		const frame = this.activeFrame;
+		if (hasExplicitTrackKey(scene, targetId, path, frame)) {
+			this.pushHistory("Remove 3D keyframe");
+			clearTrackValue(scene, targetId, path, frame);
+		} else {
+			const value = resolveTargetProperty(scene, targetId, path, frame);
+			if (value === undefined) return false;
+			this.pushHistory("Key 3D property");
+			setTrackValue(scene, targetId, path, frame, value);
+		}
+		this.#refresh3dLayerFrames(layer, this.doc.frames.map((_, index) => index));
+		this.structureRevision++;
+		this.revision++;
+		this.dirty = true;
+		this.modified = true;
+		return true;
+	}
+
+	/**
+	 * Writes per-frame transform keys during a gizmo drag without recording
+	 * history (the caller pushes one snapshot at drag start).
+	 */
+	set3dTransform(
+		objectId: string,
+		transform: { position?: [number, number, number]; rotation?: [number, number, number]; scale?: [number, number, number] },
+		frame = this.activeFrame,
+	): void {
+		const layer = this.active3dLayer;
+		const scene = layer?.scene3d;
+		if (!layer || !scene) return;
+		const object = scene.objects.find((entry) => entry.id === objectId);
+		if (!object) return;
+		let changed = false;
+		if (
+			transform.position &&
+			!sceneValuesEqual(resolveTargetProperty(scene, objectId, "position", frame), transform.position)
+		) {
+			setTrackValue(scene, objectId, "position", frame, transform.position);
+			changed = true;
+		}
+		if (
+			transform.rotation &&
+			!sceneValuesEqual(resolveTargetProperty(scene, objectId, "rotation", frame), transform.rotation)
+		) {
+			setTrackValue(scene, objectId, "rotation", frame, transform.rotation);
+			changed = true;
+		}
+		if (
+			transform.scale &&
+			!sceneValuesEqual(resolveTargetProperty(scene, objectId, "scale", frame), transform.scale)
+		) {
+			setTrackValue(scene, objectId, "scale", frame, transform.scale);
+			changed = true;
+		}
+		if (!changed) return;
+		this.#refresh3dLayerFrames(layer, [frame]);
+		this.dirty = true;
+		this.modified = true;
+		this.touch();
+	}
+
+	/** Refreshes every frame after an interactive 3D edit finishes. */
+	commit3dEdit(layerId?: string): void {
+		const layer = layerId
+			? this.doc.layers.find((item) => item.id === layerId)
+			: this.active3dLayer;
+		if (!layer || !is3dLayer(layer) || !layer.scene3d) return;
+		this.#refresh3dLayerFrames(layer, this.doc.frames.map((_, index) => index));
+		this.structureRevision++;
+		this.revision++;
+	}
+
+	/** Sets a material's albedo texture for the active frame (undoable). */
+	set3dMaterialTexture(
+		objectId: string,
+		surfaceIndex: number | null,
+		texture: Texture3D | null,
+		options: {
+			frame?: number;
+			recordHistory?: boolean;
+			label?: string;
+		} = {},
+	): boolean {
+		const path =
+			surfaceIndex === null
+				? "mesh:material:albedo_texture"
+				: `mesh:surface_${surfaceIndex}/material:albedo_texture`;
+		return this.set3dProperty(objectId, path, texture, {
+			frame: options.frame ?? this.activeFrame,
+			recordHistory: options.recordHistory !== false,
+			label: options.label ?? "Change 3D texture",
+		});
+	}
+
+	/** Opens the pixel texture editor for a material on the active frame. */
+	openTextureEditor(objectId: string, surfaceIndex: number | null): void {
+		const layer = this.active3dLayer;
+		if (!layer || !layer.scene3d) return;
+		if (!layer.scene3d.objects.some((object) => object.id === objectId)) return;
+		this.textureEditorTarget = {
+			layerId: layer.id,
+			objectId,
+			surfaceIndex,
+		};
+		this.textureEditorOpen = true;
+	}
+
+	/** Raycasts the active 3D layer at a document-space point. */
+	raycast3d(docX: number, docY: number, frame = this.activeFrame): Raycast3DHit | null {
+		const layer = this.active3dLayer;
+		if (!layer?.scene3d) return null;
+		return raycastScene3d(
+			layer.scene3d,
+			frame,
+			this.doc.width,
+			this.doc.height,
+			docX,
+			docY,
+		);
+	}
+
+	/**
+	 * Stamps the current color onto the active object's albedo texture.
+	 * Returns false when the cursor does not hit a mesh.
+	 */
+	paint3dTextureAt(
+		docX: number,
+		docY: number,
+		color: number,
+		brushSize: number,
+		drafts: Map<string, Texture3D>,
+		frame = this.activeFrame,
+	): { hit: Raycast3DHit; texture: Texture3D; changed: boolean } | null {
+		const layer = this.active3dLayer;
+		const scene = layer?.scene3d;
+		if (!layer || !scene) return null;
+		const hit = raycastScene3d(
+			scene,
+			frame,
+			this.doc.width,
+			this.doc.height,
+			docX,
+			docY,
+		);
+		if (!hit) return null;
+		const key = `${hit.objectId}:${hit.surfaceIndex}`;
+		const baseMaterial = this.resolved3dMaterial(hit.objectId, hit.surfaceIndex, frame);
+		const baseTexture =
+			drafts.get(key) ??
+			baseMaterial?.albedoTexture ??
+			createSolidTexture3d(64, 64, "#ffffffff");
+		const stamp = stampTextureAtUV(
+			baseTexture,
+			hit.u,
+			hit.v,
+			color,
+			brushSize,
+			false,
+		);
+		if (stamp.changed) {
+			drafts.set(key, stamp.texture);
+			this.set3dMaterialTexture(hit.objectId, hit.surfaceIndex, stamp.texture, {
+				frame,
+				recordHistory: false,
+			});
+		}
+		return { hit, texture: stamp.texture, changed: stamp.changed };
+	}
+
+	/** Loads OBJ/GLTF/GLB files into the active 3D layer (one undo step). */
+	async import3dModelFiles(files: File[]): Promise<number> {
+		const layer = this.active3dLayer;
+		const scene = layer?.scene3d;
+		if (!layer || !scene) return 0;
+		const result = await loadModel3DFiles(files);
+		if (result.errors.length > 0) {
+			throw new Error(result.errors.join("\n"));
+		}
+		const drafts: SceneObject3D[] = [];
+		for (const model of result.models) {
+			for (const object of model.objects) drafts.push(object);
+		}
+		if (drafts.length === 0) return 0;
+		const space = MAX_SCENE3D_OBJECTS - scene.objects.length;
+		if (space <= 0) throw new Error("This 3D layer already has the maximum number of objects.");
+		const accepted = drafts.slice(0, space);
+		this.pushHistory("Import 3D model");
+		const ids: string[] = [];
+		for (const draft of accepted) {
+			const clone = cloneObject3d(draft);
+			clone.id = uid("object3d");
+			clone.name = uniqueObjectName(scene, clone.name);
+			delete clone.parentId;
+			scene.objects.push(clone);
+			ids.push(clone.id);
+		}
+		this.active3dObjectId = ids[0] ?? this.active3dObjectId;
+		this.hovered3dObjectId = null;
+		this.showTileset = false;
+		savePanelFlag(SHOW_TILESET_KEY, false);
+		this.show3dObjects = true;
+		savePanelFlag(SHOW_3D_OBJECTS_KEY, true);
+		this.#refresh3dLayerFrames(layer, this.doc.frames.map((_, index) => index));
+		this.structureRevision++;
+		this.revision++;
+		this.dirty = true;
+		this.modified = true;
+		return ids.length;
+	}
+
+	/** Applies the tool best suited to the new active layer type. */
+	handleActiveLayerKindChange(
+		_previous: "pixel" | "group" | "tilemap" | "3d",
+		current: "pixel" | "group" | "tilemap" | "3d",
+	): void {
+		if (current === "3d") {
+			const scene = this.active3dScene;
+			if (
+				this.active3dObjectId &&
+				!scene?.objects.some((object) => object.id === this.active3dObjectId)
+			) {
+				this.active3dObjectId = null;
+			}
+			this.hovered3dObjectId = null;
+			if (!this.doubleToolEnabled) {
+				if (this.tool !== "pan" && this.tool !== "zoom" && this.tool !== "eyedropper") {
+					this.tool = "3d-shape-edit";
+				}
+			} else {
+				if (this.leftTool !== "pencil" && this.leftTool !== "pan" && this.leftTool !== "eyedropper") {
+					this.leftTool = "3d-shape-edit";
+				}
+				if (this.rightTool === "eraser" || this.rightTool === "move") {
+					this.rightTool = "pan";
+				}
+				this.tool = this.activeToolSlot === "right" ? this.rightTool : this.leftTool;
+			}
+		} else {
+			this.active3dObjectId = null;
+			this.hovered3dObjectId = null;
+			if (this.tool === "3d-shape-edit") this.tool = "pencil";
+			if (this.leftTool === "3d-shape-edit") this.leftTool = "pencil";
+			if (this.rightTool === "3d-shape-edit") this.rightTool = "eyedropper";
+		}
+		this.#syncActiveSlice();
+	}
+
+	heal3dSelection(): void {
+		const scene = this.active3dScene;
+		if (!scene) {
+			this.active3dObjectId = null;
+			this.hovered3dObjectId = null;
+			return;
+		}
+		if (
+			this.active3dObjectId &&
+			!scene.objects.some((object) => object.id === this.active3dObjectId)
+		) {
+			this.active3dObjectId = null;
+		}
+		if (
+			this.hovered3dObjectId &&
+			!scene.objects.some((object) => object.id === this.hovered3dObjectId)
+		) {
+			this.hovered3dObjectId = null;
+		}
+	}
+
+	/** Lists 3D objects in top-down hierarchy order for the panel. */
+	get object3dTree(): { object: SceneObject3D; depth: number }[] {
+		const scene = this.active3dScene;
+		if (!scene) return [];
+		const children = new Map<string | undefined, SceneObject3D[]>();
+		for (const object of scene.objects) {
+			const parent = object.parentId && scene.objects.some((entry) => entry.id === object.parentId)
+				? object.parentId
+				: undefined;
+			const list = children.get(parent) ?? [];
+			list.push(object);
+			children.set(parent, list);
+		}
+		const rows: { object: SceneObject3D; depth: number }[] = [];
+		const visit = (object: SceneObject3D, depth: number): void => {
+			rows.push({ object, depth });
+			for (const child of children.get(object.id) ?? []) visit(child, depth + 1);
+		};
+		for (const root of children.get(undefined) ?? []) visit(root, 0);
+		return rows;
+	}
+
+	object3dPropertyDescriptorsFor(object: SceneObject3D) {
+		return objectPropertyDescriptors(object);
 	}
 
 	/** Geometry for a tilemap layer, or null for ordinary paint layers. */
@@ -6736,6 +7453,9 @@ export class EditorState {
 				id: nextId,
 				name: item.id === source.id ? `${item.name} copy` : item.name,
 				cels,
+				...(item.scene3d
+					? { scene3d: cloneScene3d(item.scene3d) }
+					: {}),
 				...(item.tilemaps
 					? {
 							tilemaps: item.tilemaps.map((grid) => {
@@ -7120,6 +7840,7 @@ export class EditorState {
 				(layer) =>
 					!isGroupLayer(layer) &&
 					!isTilemapLayer(layer) &&
+					!is3dLayer(layer) &&
 					layer.visible &&
 					layer.opacity > 0,
 			);
@@ -7172,7 +7893,7 @@ export class EditorState {
 	}
 
 	deleteSelection(): void {
-		if (this.activeTilemapLayer) return;
+		if (this.activeTilemapLayer || this.active3dLayer) return;
 		if (this.floating) {
 			// Deleting a floating selection discards its unapplied content.
 			this.floating = null;
@@ -7223,6 +7944,17 @@ export class EditorState {
 	clearLayer(): void {
 		const layer = this.activeLayer;
 		if (!layer || isGroupLayer(layer)) return;
+		if (is3dLayer(layer)) {
+			if (!layer.scene3d || layer.scene3d.objects.length === 0) return;
+			this.pushHistory("Clear layer");
+			layer.scene3d.objects = [];
+			delete layer.scene3d.tracks;
+			this.active3dObjectId = null;
+			this.hovered3dObjectId = null;
+			this.#refresh3dLayerFrames(layer, this.doc.frames.map((_, index) => index));
+			this.touch();
+			return;
+		}
 		if (isTilemapLayer(layer)) {
 			this.pushHistory("Clear layer");
 			const grid = layer.tilemaps?.[this.activeFrame];
@@ -7245,7 +7977,7 @@ export class EditorState {
 	clearFrame(): void {
 		const frame = this.activeFrame;
 		const editableLayers = this.doc.layers.filter(
-			(layer) => !isGroupLayer(layer),
+			(layer) => !isGroupLayer(layer) && !is3dLayer(layer),
 		);
 		const hasTilemap = editableLayers.some((layer) => isTilemapLayer(layer));
 		if (hasTilemap) {
@@ -7320,6 +8052,7 @@ export class EditorState {
 				!layer ||
 				isGroupLayer(layer) ||
 				isTilemapLayer(layer) ||
+				is3dLayer(layer) ||
 				layer.locked ||
 				!layer.visible
 			) {
@@ -7332,6 +8065,7 @@ export class EditorState {
 			(layer) =>
 				!isGroupLayer(layer) &&
 				!isTilemapLayer(layer) &&
+				!is3dLayer(layer) &&
 				layer.visible &&
 				!layer.locked,
 		);
@@ -7450,6 +8184,7 @@ export class EditorState {
 				selected.has(layer.id) &&
 				!isGroupLayer(layer) &&
 				!isTilemapLayer(layer) &&
+				!is3dLayer(layer) &&
 				layer.visible &&
 				!layer.locked,
 		);
@@ -7602,6 +8337,16 @@ export class EditorState {
 		this.pushHistory("Tweening");
 
 		if (before) {
+			for (const layer of doc.layers) {
+				if (is3dLayer(layer) && layer.scene3d) {
+					shiftScene3dTracksForInsert(
+						layer.scene3d,
+						frameIndex,
+						generatedCount,
+						new Array<number | null>(generatedCount).fill(null),
+					);
+				}
+			}
 			const oldFrameCount = doc.frames.length;
 			const mapping: number[] = [];
 			for (let index = 0; index < oldFrameCount + generatedCount; index++) {
@@ -7670,6 +8415,15 @@ export class EditorState {
 					if (!layer.tilemaps) layer.tilemaps = [];
 					layer.tilemaps.splice(frameIndex, 0, ...insertedGrids);
 				}
+				if (is3dLayer(layer)) {
+					this.#refresh3dLayerFrames(
+						layer,
+						Array.from(
+							{ length: generatedCount },
+							(_, step) => frameIndex + step,
+						),
+					);
+				}
 			}
 		} else {
 			const oldFrameCount = doc.frames.length;
@@ -7720,6 +8474,17 @@ export class EditorState {
 									: createTilemapCel(1, 1),
 							);
 						}
+					}
+				}
+				for (const layer of doc.layers) {
+					if (is3dLayer(layer)) {
+						this.#refresh3dLayerFrames(
+							layer,
+							Array.from(
+								{ length: appendCount },
+								(_, extra) => oldFrameCount + extra,
+							),
+						);
 					}
 				}
 			}
@@ -7781,6 +8546,11 @@ export class EditorState {
 		const oldHeight = this.doc.height;
 		this.pushHistory(label);
 		for (const layer of this.doc.layers) {
+			if (is3dLayer(layer)) {
+				// 3D layers re-render from their scene after the canvas changes;
+				// resampling their cached raster would double-resample them.
+				continue;
+			}
 			// Transform each distinct cel once so linked cels stay linked.
 			const transformed = new Map<Cel, Cel | null>();
 			layer.cels = layer.cels.map((cel) => {
@@ -7825,6 +8595,12 @@ export class EditorState {
 		// stay consistent after the canvas size changes.
 		for (const layer of this.doc.layers) {
 			if (isTilemapLayer(layer)) this.refreshTilemapLayer(layer.id);
+			if (is3dLayer(layer) && layer.scene3d) {
+				this.#refresh3dLayerFrames(
+					layer,
+					this.doc.frames.map((_, index) => index),
+				);
+			}
 		}
 		// The old mask and floating content no longer match the document size.
 		this.cropRect = null;
@@ -8224,6 +9000,16 @@ export class EditorState {
 		});
 		this.pushHistory("Paste frames");
 		if (oldSlices.length > 0) this.doc.slices = nextSlices;
+		for (const layer of this.doc.layers) {
+			if (is3dLayer(layer) && layer.scene3d) {
+				shiftScene3dTracksForInsert(
+					layer.scene3d,
+					insertAt,
+					insertedCount,
+					new Array<number | null>(insertedCount).fill(null),
+				);
+			}
+		}
 		this.doc.tags = shiftTagsForInsert(
 			this.tags,
 			insertAt,
@@ -8289,6 +9075,14 @@ export class EditorState {
 			}
 		}
 
+		for (const layer of this.doc.layers) {
+			if (is3dLayer(layer)) {
+				this.#refresh3dLayerFrames(
+					layer,
+					clipboard.frames.map((_, offset) => insertAt + offset),
+				);
+			}
+		}
 		this.activeTagId = null;
 		this.activeFrame = insertAt;
 		this.frameSelection = pasted.map((frame) => frame.id);
@@ -8330,6 +9124,16 @@ export class EditorState {
 		const nextSlices = remapSlicesForFrameMapping(this.doc.slices, mapping);
 		this.pushHistory("Duplicate frames");
 		if (this.doc.slices?.length) this.doc.slices = nextSlices;
+		for (const layer of this.doc.layers) {
+			if (is3dLayer(layer) && layer.scene3d) {
+				shiftScene3dTracksForInsert(
+					layer.scene3d,
+					insertAt,
+					indices.length,
+					indices,
+				);
+			}
+		}
 		const duplicatedTags = cloneTagsForRange(
 			this.tags,
 			indices[0]!,
@@ -8392,6 +9196,14 @@ export class EditorState {
 				}
 			}
 		}
+		for (const layer of this.doc.layers) {
+			if (is3dLayer(layer)) {
+				this.#refresh3dLayerFrames(
+					layer,
+					indices.map((_, offset) => insertAt + offset),
+				);
+			}
+		}
 
 		this.activeTagId = null;
 		this.activeFrame = insertAt;
@@ -8422,6 +9234,12 @@ export class EditorState {
 		this.pushHistory("Delete frames");
 		if (this.doc.slices?.length) this.doc.slices = nextSlices;
 		this.doc.tags = tagsAfterDelete(this.tags, indices, oldFrameCount);
+		const sceneFrameMapping: (number | null)[] = [];
+		let nextFrameIndex = 0;
+		for (let index = 0; index < oldFrameCount; index++) {
+			if (removedIndices.has(index)) sceneFrameMapping.push(null);
+			else sceneFrameMapping.push(nextFrameIndex++);
+		}
 		const removedFrameIds = new Set<string>();
 		for (let position = indices.length - 1; position >= 0; position--) {
 			const index = indices[position]!;
@@ -8434,6 +9252,14 @@ export class EditorState {
 			}
 		}
 		this.#pruneCelMeta(undefined, removedFrameIds);
+		for (const layer of this.doc.layers) {
+			if (!is3dLayer(layer) || !layer.scene3d) continue;
+			remapScene3dFrames(layer.scene3d, sceneFrameMapping);
+			this.#refresh3dLayerFrames(
+				layer,
+				this.doc.frames.map((_, index) => index),
+			);
+		}
 		if (
 			this.activeTagId &&
 			!this.doc.tags?.some((tag) => tag.id === this.activeTagId)
@@ -8506,6 +9332,15 @@ export class EditorState {
 		this.doc.tags = tagsAfterReorder(this.tags, order);
 		if (this.doc.slices?.length) {
 			this.doc.slices = remapSlicesForFrameMapping(this.doc.slices, order);
+		}
+		const inverseOrder: number[] = new Array(order.length).fill(0);
+		order.forEach((oldIndex, newIndex) => {
+			inverseOrder[oldIndex] = newIndex;
+		});
+		for (const layer of this.doc.layers) {
+			if (is3dLayer(layer) && layer.scene3d) {
+				remapScene3dFrames(layer.scene3d, inverseOrder);
+			}
 		}
 
 		const frames = this.doc.frames.slice();
@@ -8804,6 +9639,7 @@ export class EditorState {
 				if (!layer.tilemaps) layer.tilemaps = [];
 				layer.tilemaps.splice(index, 0, grid);
 			}
+			if (is3dLayer(layer)) this.#refresh3dLayerFrames(layer, [index]);
 		}
 		this.activeTagId = null;
 		this.activeFrame = index;

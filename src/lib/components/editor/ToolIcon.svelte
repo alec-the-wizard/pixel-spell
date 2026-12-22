@@ -12,6 +12,7 @@
 	import Hand from "@lucide/svelte/icons/hand";
 	import Lasso from "@lucide/svelte/icons/lasso";
 	import LetterS from "@lucide/svelte/icons/letter-s";
+	import Move3d from "@lucide/svelte/icons/move-3d";
 	import Move from "@lucide/svelte/icons/move";
 	import PaintBucket from "@lucide/svelte/icons/paint-bucket";
 	import Pencil from "@lucide/svelte/icons/pencil";
@@ -80,6 +81,8 @@
 	<Grid2x2X class={className} />
 {:else if tool === "tile-picker"}
 	<Grid2x2Check class={className} />
+{:else if tool === "3d-shape-edit"}
+	<Move3d class={className} />
 {:else}
 	<Pipette class={className} />
 {/if}

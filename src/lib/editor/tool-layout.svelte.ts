@@ -1,4 +1,4 @@
-import { isTilesetTool } from "./tilemap.js";
+import { isLayerSpecificTool } from "./tools.js";
 import { TOOLS, TOOL_BY_ID, type ToolDef } from "./tools.js";
 import type { ToolId } from "./types.js";
 
@@ -155,13 +155,14 @@ class ToolLayoutState {
 	/** Tools rendered in the strip, in order. */
 	get enabledTools(): ToolDef[] {
 		return this.order
-			.filter((id) => this.isEnabled(id) && !isTilesetTool(id))
+			.filter((id) => this.isEnabled(id) && !isLayerSpecificTool(id))
 			.map((id) => TOOL_BY_ID[id]);
 	}
 
 	get enabledCount(): number {
 		return this.order.reduce(
-			(count, id) => count + (this.isEnabled(id) && !isTilesetTool(id) ? 1 : 0),
+			(count, id) =>
+				count + (this.isEnabled(id) && !isLayerSpecificTool(id) ? 1 : 0),
 			0,
 		);
 	}
@@ -172,7 +173,9 @@ class ToolLayoutState {
 
 	firstEnabled(): ToolId | null {
 		return (
-			this.order.find((id) => !isTilesetTool(id) && this.isEnabled(id)) ?? null
+			this.order.find(
+				(id) => !isLayerSpecificTool(id) && this.isEnabled(id),
+			) ?? null
 		);
 	}
 
