@@ -245,5 +245,5 @@
 		></span>
 	</div>
 
-	<Object3DPanel />
+	<Object3DPanel orientation={horizontal ? "horizontal" : "vertical"} />
 </div>

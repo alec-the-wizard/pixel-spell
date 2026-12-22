@@ -48,6 +48,11 @@
 		(type) => type !== "mesh" && !LIGHT_TYPES.includes(type),
 	);
 
+	let {
+		orientation = "vertical",
+	}: { orientation?: "vertical" | "horizontal" } = $props();
+	let horizontal = $derived(orientation === "horizontal");
+
 	let modelInput = $state<HTMLInputElement | null>(null);
 	let modelImporting = $state(false);
 
@@ -265,9 +270,19 @@
 		</div>
 	</div>
 {:else}
-	<div class="flex min-h-0 flex-1 flex-col">
+	<div
+		class={cn(
+			"flex min-h-0 min-w-0 flex-1",
+			horizontal ? "flex-row" : "flex-col",
+		)}
+	>
 		<!-- First half: object list and add/remove controls -->
-		<section class="flex min-h-0 flex-1 basis-0 flex-col border-b">
+		<section
+			class={cn(
+				"flex min-h-0 min-w-0 flex-1 basis-0 flex-col",
+				horizontal ? "border-r" : "border-b",
+			)}
+		>
 			<div class="flex h-9 shrink-0 items-center gap-1 border-b px-2">
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger>
@@ -389,7 +404,7 @@
 		</section>
 
 		<!-- Second half: selected object / camera & environment properties -->
-		<section class="flex min-h-0 flex-1 basis-0 flex-col">
+		<section class="flex min-h-0 min-w-0 flex-1 basis-0 flex-col">
 			<div class="flex h-8 shrink-0 items-center justify-between gap-2 border-b px-2.5">
 				<span class="truncate text-[0.6875rem] font-medium">
 					{#if selectedBase}
