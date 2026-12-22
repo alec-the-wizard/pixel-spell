@@ -57,8 +57,12 @@
 	import { snapHexToPalette } from "$lib/editor/indexed.js";
 	import { indexedPreviewPixels } from "$lib/editor/indexed-png.js";
 	import { selectionBounds } from "$lib/editor/selection.js";
-	import { sliceColor, stretchNineSlicePixels } from "$lib/editor/slice.js";
-	import type { Slice } from "$lib/editor/types.js";
+	import {
+		sliceColor,
+		sliceGeometryAt,
+		stretchNineSlicePixels,
+	} from "$lib/editor/slice.js";
+	import type { Slice, SliceGeometry } from "$lib/editor/types.js";
 	import { cn } from "$lib/utils.js";
 
 	let { open = $bindable(false) } = $props();
@@ -82,6 +86,7 @@
 		name: string;
 		rect: PixelBounds;
 		slice: Slice | null;
+		geometry: SliceGeometry | null;
 	}
 
 	let activeTab = $state<ExportTabId>("image");
@@ -163,6 +168,7 @@
 						height: editor.doc.height,
 					},
 					slice: null,
+					geometry: null,
 				},
 			];
 		}
@@ -175,28 +181,35 @@
 							name: "Current selection",
 							rect: bounds,
 							slice: null,
+							geometry: null,
 						},
 					]
 				: [];
 		}
-		return selectedSliceTargets.map((slice) => ({
-			key: `slice-${slice.id}`,
-			name: slice.name,
-			rect: {
-				x: slice.x,
-				y: slice.y,
-				width: slice.width,
-				height: slice.height,
-			},
-			slice,
-		}));
+		return selectedSliceTargets.map((slice) => {
+			const geometry = sliceGeometryAt(slice, imageFrame);
+			return {
+				key: `slice-${slice.id}`,
+				name: slice.name,
+				rect: {
+					x: geometry.x,
+					y: geometry.y,
+					width: geometry.width,
+					height: geometry.height,
+				},
+				slice,
+				geometry,
+			};
+		});
 	});
 	let previewTarget = $derived(areaTargets[0] ?? null);
 	let selectedNineSliceCount = $derived(
-		selectedSliceTargets.filter((slice) => slice.nineSlice).length,
+		selectedSliceTargets.filter(
+			(slice) => sliceGeometryAt(slice, imageFrame).nineSlice,
+		).length,
 	);
 	let sliceStretchAvailable = $derived(
-		areaScope === "slices" && Boolean(previewTarget?.slice?.nineSlice),
+		areaScope === "slices" && Boolean(previewTarget?.geometry?.nineSlice),
 	);
 
 	let previewDoc = $derived(
@@ -342,7 +355,15 @@
 			imageGrayscale = false;
 			imageIndexed = editor.indexedMode;
 			sliceMetadataFormat = editor.slices.some(
-				(slice) => slice.nineSlice || slice.pivot || slice.userData,
+				(slice) =>
+					slice.nineSlice ||
+					slice.pivot ||
+					slice.userData ||
+					slice.color ||
+					slice.properties ||
+					slice.keys?.length ||
+					sliceGeometryAt(slice, editor.activeFrame).nineSlice ||
+					sliceGeometryAt(slice, editor.activeFrame).pivot,
 			)
 				? "json"
 				: "none";
@@ -515,14 +536,18 @@
 				: imageGrayscale && exportFormatSupportsGrayscale(imageFormat)
 					? grayscalePixels(flattened, doc.width, doc.height, { bits: 8 })
 					: flattened;
-			if (sliceStretchAvailable && sliceStretchPreview && previewTarget?.slice?.nineSlice) {
+			if (
+				sliceStretchAvailable &&
+				sliceStretchPreview &&
+				previewTarget?.geometry?.nineSlice
+			) {
 				const targetWidth = Math.max(doc.width + 1, Math.round(doc.width * 2));
 				const targetHeight = Math.max(doc.height + 1, Math.round(doc.height * 2));
 				const stretched = stretchNineSlicePixels(
 					pixels,
 					doc.width,
 					doc.height,
-					previewTarget.slice.nineSlice,
+					previewTarget.geometry.nineSlice,
 					targetWidth,
 					targetHeight,
 				);
@@ -1078,6 +1103,7 @@
 					</div>
 					<div class="grid max-h-24 gap-1 overflow-y-auto sm:grid-cols-2">
 						{#each slices as slice (slice.id)}
+							{@const sliceGeometry = sliceGeometryAt(slice, imageFrame)}
 							<label
 								class="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs transition-colors hover:bg-muted/60"
 							>
@@ -1094,7 +1120,7 @@
 									aria-hidden="true"
 								></span>
 								<span class="min-w-0 flex-1 truncate">{slice.name}</span>
-								{#if slice.nineSlice}
+								{#if sliceGeometry.nineSlice}
 									<span
 										class="shrink-0 rounded border px-1 py-px text-[0.5625rem] font-medium uppercase leading-none tracking-wide text-muted-foreground"
 									>
@@ -1102,7 +1128,7 @@
 									</span>
 								{/if}
 								<span class="shrink-0 font-mono text-[0.625rem] tabular-nums text-muted-foreground">
-									{slice.width}×{slice.height}
+									{sliceGeometry.width}×{sliceGeometry.height}
 								</span>
 							</label>
 						{/each}
@@ -1233,13 +1259,15 @@
 								<Label for="export-slice-metadata">Slice metadata</Label>
 								<p class="text-[0.625rem] leading-snug text-muted-foreground">
 									{#if sliceMetadataFormat === "none"}
-										Image files only. Metadata adds 9-slice insets, pivots, source rects,
-										and user data.
+										Image files only. Metadata adds 9-slice insets and center,
+										pivots, source rects, RGBA color, user data, properties, and
+										per-frame keys.
 									{:else}
 										Also downloads
 										<span class="font-mono text-foreground/80"
 											>{exportFileName(imageFileName, "json")}</span
-										>. Nine-slice insets and pivots are scaled to the exported image.
+										>. 9-slice insets and pivots for the exported frame are scaled
+										to the exported image.
 									{/if}
 								</p>
 							</div>

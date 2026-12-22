@@ -139,22 +139,39 @@ export interface SlicePivot {
 	y: number;
 }
 
-/**
- * A rectangular metadata region on the canvas. Slices are independent of
- * layers and frames and may never share pixels with one another.
- */
-export interface Slice {
-	id: string;
-	name: string;
+/** A rectangular geometry plus 9-patch/pivot state for one slice key. */
+export interface SliceGeometry {
 	x: number;
 	y: number;
 	width: number;
 	height: number;
-	/** Optional `#rrggbb` preview tint. */
-	color?: string;
 	nineSlice?: SliceNineSlice;
 	pivot?: SlicePivot;
+}
+
+/** A per-frame slice key override. Frame 0 is the slice's base geometry. */
+export interface SliceKey extends SliceGeometry {
+	frame: number;
+}
+
+/** Simple Aseprite-compatible user properties stored on a slice. */
+export type SlicePropertyValue = string | number | boolean;
+export type SliceProperties = Record<string, SlicePropertyValue>;
+
+/**
+ * A rectangular metadata region on the canvas. Slices are independent of
+ * layers and frames, may overlap one another, and may extend outside the
+ * canvas. Per-frame geometry overrides live in `keys` (frame 0 is the base
+ * geometry); name, color, user data, and properties apply to every frame.
+ */
+export interface Slice extends SliceGeometry {
+	id: string;
+	name: string;
+	/** Optional RGBA preview tint as `#rrggbb` or `#rrggbbaa`. */
+	color?: string;
 	userData?: string;
+	properties?: SliceProperties;
+	keys?: SliceKey[];
 }
 
 /** Non-destructive effects that can be attached to a group node. */

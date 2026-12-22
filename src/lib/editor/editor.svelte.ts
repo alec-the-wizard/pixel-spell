@@ -89,16 +89,25 @@ import { normalizeLayerColor } from "./layer-color.js";
 import {
 	MAX_SLICE_NAME,
 	clampNineSlice,
-	clampPivot,
+	cloneSlice,
+	cloneSliceGeometry,
 	normalizeSliceColor,
+	normalizeSliceProperties,
 	normalizeUserData,
 	nextSliceName,
 	offsetSlicesForCanvas,
+	remapSlicesForFrameMapping,
 	scaleSlicesForCanvas,
+	sameSliceGeometry,
 	sliceAtPoint as findSliceAtPoint,
+	sliceGeometryAt,
+	sliceHasKey,
+	sliceWithFrameGeometries,
 	validateNineSlice,
 	validatePivot,
 	validateSliceRect,
+	withSliceGeometryAtFrame,
+	withoutSliceKey,
 } from "./slice.js";
 import {
 	MAX_GUIDES,
@@ -224,8 +233,10 @@ import type {
 	ShadingMode,
 	ShapeKind,
 	Slice,
+	SliceGeometry,
 	SliceNineSlice,
 	SlicePivot,
+	SliceProperties,
 	TagDirection,
 	TileDef,
 	TileHexOrientation,
@@ -424,6 +435,7 @@ export interface SlicePatch {
 	nineSlice?: SliceNineSlice | null;
 	pivot?: SlicePivot | null;
 	userData?: string | null;
+	properties?: SliceProperties | null;
 }
 
 /** Common metadata for one undoable action, used by the history dialog. */
@@ -493,6 +505,8 @@ interface FrameClipboard {
 	}[];
 	/** Tags overlapping the copied range, stored relative to the copied range. */
 	tags: AnimationTag[];
+	/** Resolved slice geometry for each copied frame, keyed by slice id. */
+	sliceGeometries: Record<string, SliceGeometry>[];
 }
 
 /** In-memory copy of selected pixels, independent of the OS clipboard. */
@@ -851,6 +865,11 @@ export class EditorState {
 		);
 	}
 
+	get activeSliceGeometry(): SliceGeometry | null {
+		const slice = this.activeSlice;
+		return slice ? sliceGeometryAt(slice, this.activeFrame) : null;
+	}
+
 	get slices(): Slice[] {
 		return this.doc.slices ?? [];
 	}
@@ -860,7 +879,7 @@ export class EditorState {
 	}
 
 	sliceAtPoint(x: number, y: number): Slice | null {
-		return findSliceAtPoint(this.doc.slices, x, y);
+		return findSliceAtPoint(this.doc.slices, x, y, this.activeFrame);
 	}
 
 	/** Replaces the crop area, clamping it to the current canvas. */
@@ -4471,13 +4490,14 @@ export class EditorState {
 			: null;
 	}
 
-	/** Creates a disjoint slice inside the canvas and selects it. */
+	/** Creates a slice inside the canvas and selects it. Slices may overlap/escape. */
 	addSlice(
 		rect: { x: number; y: number; width: number; height: number },
 		options: {
 			name?: string;
 			color?: string | null;
 			userData?: string | null;
+			properties?: SliceProperties | null;
 		} = {},
 	): Slice | null {
 		const candidate = {
@@ -4487,20 +4507,16 @@ export class EditorState {
 			height: Math.round(rect.height),
 		};
 		const slices = this.doc.slices ?? [];
-		if (
-			validateSliceRect(
-				slices,
-				candidate,
-				this.doc.width,
-				this.doc.height,
-			) !== null
-		) {
+		if (validateSliceRect(slices, candidate) !== null) {
 			return null;
 		}
 		const requestedName = options.name?.trim().slice(0, MAX_SLICE_NAME);
 		const color = options.color ? normalizeSliceColor(options.color) : undefined;
 		const userData = options.userData
 			? normalizeUserData(options.userData)
+			: undefined;
+		const properties = options.properties
+			? normalizeSliceProperties(options.properties)
 			: undefined;
 		this.pushHistory("Create slice");
 		const slice: Slice = {
@@ -4509,6 +4525,7 @@ export class EditorState {
 			...candidate,
 			...(color ? { color } : {}),
 			...(userData ? { userData } : {}),
+			...(properties ? { properties } : {}),
 		};
 		if (!this.doc.slices) this.doc.slices = [];
 		this.doc.slices.push(slice);
@@ -4517,23 +4534,27 @@ export class EditorState {
 	}
 
 	/**
-	 * Updates a slice's properties. Returns an error message when validation
-	 * fails, or null on success. Changes are undoable in one entry.
+	 * Updates a slice's properties and its geometry at `frame` (the active frame
+	 * by default). Geometry edits on later frames create or update a slice key;
+	 * name, color, user data, and properties apply to the whole slice. Returns
+	 * an error message when validation fails, or null on success.
 	 */
 	updateSlice(
 		id: string,
 		patch: SlicePatch,
 		label = "Edit slice",
+		frame = this.activeFrame,
 	): string | null {
 		const slices = this.doc.slices;
 		const index = slices?.findIndex((slice) => slice.id === id) ?? -1;
 		const current = slices && index >= 0 ? slices[index]! : null;
 		if (!slices || !current) return "Slice not found.";
 
-		const nextX = patch.x ?? current.x;
-		const nextY = patch.y ?? current.y;
-		const nextWidth = patch.width ?? current.width;
-		const nextHeight = patch.height ?? current.height;
+		const currentGeometry = sliceGeometryAt(current, frame);
+		const nextX = patch.x ?? currentGeometry.x;
+		const nextY = patch.y ?? currentGeometry.y;
+		const nextWidth = patch.width ?? currentGeometry.width;
+		const nextHeight = patch.height ?? currentGeometry.height;
 		if (
 			![nextX, nextY, nextWidth, nextHeight].every((value) =>
 				Number.isFinite(value),
@@ -4547,13 +4568,7 @@ export class EditorState {
 			width: Math.round(nextWidth),
 			height: Math.round(nextHeight),
 		};
-		const geometryError = validateSliceRect(
-			slices,
-			rect,
-			this.doc.width,
-			this.doc.height,
-			id,
-		);
+		const geometryError = validateSliceRect(slices, rect, undefined, undefined, id);
 		if (geometryError) return geometryError;
 
 		let name = current.name;
@@ -4568,13 +4583,13 @@ export class EditorState {
 			if (patch.color === null) color = undefined;
 			else {
 				const normalized = normalizeSliceColor(patch.color);
-				if (!normalized) return "Color must be a #rrggbb hex value.";
+				if (!normalized) return "Color must be a #rrggbb or #rrggbbaa hex value.";
 				color = normalized;
 			}
 		}
 
-		let nineSlice = current.nineSlice
-			? { ...current.nineSlice }
+		let nineSlice = currentGeometry.nineSlice
+			? { ...currentGeometry.nineSlice }
 			: undefined;
 		if (patch.nineSlice !== undefined) {
 			if (patch.nineSlice === null) nineSlice = undefined;
@@ -4589,24 +4604,21 @@ export class EditorState {
 			}
 		} else if (
 			nineSlice &&
-			(rect.width !== current.width || rect.height !== current.height)
+			(rect.width !== currentGeometry.width || rect.height !== currentGeometry.height)
 		) {
 			nineSlice = clampNineSlice(nineSlice, rect.width, rect.height);
 		}
 
-		let pivot = current.pivot ? { ...current.pivot } : undefined;
+		let pivot = currentGeometry.pivot
+			? { ...currentGeometry.pivot }
+			: undefined;
 		if (patch.pivot !== undefined) {
 			if (patch.pivot === null) pivot = undefined;
 			else {
-				const error = validatePivot(patch.pivot, rect.width, rect.height);
+				const error = validatePivot(patch.pivot);
 				if (error) return error;
 				pivot = { ...patch.pivot };
 			}
-		} else if (
-			pivot &&
-			(rect.width !== current.width || rect.height !== current.height)
-		) {
-			pivot = clampPivot(pivot, rect.width, rect.height);
 		}
 
 		let userData = current.userData;
@@ -4617,32 +4629,82 @@ export class EditorState {
 					: normalizeUserData(patch.userData);
 		}
 
-		const next: Slice = {
-			id: current.id,
-			name,
+		let properties = current.properties
+			? { ...current.properties }
+			: undefined;
+		if (patch.properties !== undefined) {
+			if (patch.properties === null) properties = undefined;
+			else properties = normalizeSliceProperties(patch.properties);
+		}
+
+		const nextGeometry: SliceGeometry = {
 			...rect,
-			...(color ? { color } : {}),
 			...(nineSlice ? { nineSlice } : {}),
 			...(pivot ? { pivot } : {}),
-			...(userData ? { userData } : {}),
 		};
+		const geometryChanged = !sameSliceGeometry(currentGeometry, nextGeometry);
+
+		let next = cloneSlice(current);
+		next.name = name;
+		if (color) next.color = color;
+		else delete next.color;
+		if (userData) next.userData = userData;
+		else delete next.userData;
+		if (properties) next.properties = properties;
+		else delete next.properties;
+		if (geometryChanged) {
+			next = withSliceGeometryAtFrame(next, frame, nextGeometry);
+		}
+
 		const unchanged =
 			current.name === next.name &&
+			(current.color ?? null) === (next.color ?? null) &&
+			(current.userData ?? null) === (next.userData ?? null) &&
+			JSON.stringify(current.properties ?? null) ===
+				JSON.stringify(next.properties ?? null) &&
 			current.x === next.x &&
 			current.y === next.y &&
 			current.width === next.width &&
 			current.height === next.height &&
-			(current.color ?? null) === (next.color ?? null) &&
 			JSON.stringify(current.nineSlice ?? null) ===
 				JSON.stringify(next.nineSlice ?? null) &&
 			JSON.stringify(current.pivot ?? null) ===
 				JSON.stringify(next.pivot ?? null) &&
-			(current.userData ?? null) === (next.userData ?? null);
+			JSON.stringify(current.keys ?? null) === JSON.stringify(next.keys ?? null);
 		if (unchanged) return null;
 
 		this.pushHistory(label);
 		slices[index] = next;
 		return null;
+	}
+
+	/** Adds an explicit key at a later frame with the currently resolved geometry. */
+	addSliceKey(id: string, frame = this.activeFrame): boolean {
+		const slices = this.doc.slices;
+		const index = slices?.findIndex((slice) => slice.id === id) ?? -1;
+		const current = slices && index >= 0 ? slices[index]! : null;
+		if (!slices || !current || frame <= 0 || sliceHasKey(current, frame)) {
+			return false;
+		}
+		const geometry = sliceGeometryAt(current, frame);
+		this.pushHistory("Add slice key");
+		slices[index] = withSliceGeometryAtFrame(current, frame, geometry);
+		this.revision++;
+		return true;
+	}
+
+	/** Removes a per-frame key override (frame 0 cannot be removed). */
+	removeSliceKey(id: string, frame = this.activeFrame): boolean {
+		const slices = this.doc.slices;
+		const index = slices?.findIndex((slice) => slice.id === id) ?? -1;
+		const current = slices && index >= 0 ? slices[index]! : null;
+		if (!slices || !current || frame <= 0 || !sliceHasKey(current, frame)) {
+			return false;
+		}
+		this.pushHistory("Remove slice key");
+		slices[index] = withoutSliceKey(current, frame);
+		this.revision++;
+		return true;
 	}
 
 	deleteSlice(id: string): boolean {
@@ -7709,6 +7771,13 @@ export class EditorState {
 		const celClones = new Map<Cel, Cel>();
 		const tilemapClones = new Map<TilemapCel, TilemapCel>();
 
+		const sliceGeometries = indices.map((index) => {
+			const snapshot: Record<string, SliceGeometry> = {};
+			for (const slice of this.doc.slices ?? []) {
+				snapshot[slice.id] = sliceGeometryAt(slice, index);
+			}
+			return snapshot;
+		});
 		this.#frameClipboard = {
 			frames: indices.map((index) => {
 				const frame = this.doc.frames[index]!;
@@ -7746,6 +7815,7 @@ export class EditorState {
 				};
 			}),
 			tags: cloneTagsForRange(this.tags, first, last, 0),
+			sliceGeometries,
 		};
 		this.hasFrameClipboard = true;
 		return true;
@@ -7766,7 +7836,30 @@ export class EditorState {
 			(selected.length > 0
 				? selected[selected.length - 1]!
 				: this.activeFrame) + 1;
+		const oldFrameCount = this.doc.frames.length;
+		const insertedCount = clipboard.frames.length;
+		const oldSlices = this.doc.slices ?? [];
+		const nextSlices = oldSlices.map((slice) => {
+			const geometries: SliceGeometry[] = [];
+			let previous = sliceGeometryAt(slice, 0);
+			for (let index = 0; index < oldFrameCount + insertedCount; index++) {
+				let geometry: SliceGeometry;
+				if (index >= insertAt && index < insertAt + insertedCount) {
+					const copied = clipboard.sliceGeometries[index - insertAt]?.[slice.id];
+					geometry = copied
+						? cloneSliceGeometry(copied)
+						: cloneSliceGeometry(previous);
+				} else {
+					const oldIndex = index < insertAt ? index : index - insertedCount;
+					geometry = sliceGeometryAt(slice, oldIndex);
+				}
+				geometries.push(geometry);
+				previous = geometry;
+			}
+			return sliceWithFrameGeometries(slice, geometries);
+		});
 		this.pushHistory("Paste frames");
+		if (oldSlices.length > 0) this.doc.slices = nextSlices;
 		this.doc.tags = shiftTagsForInsert(
 			this.tags,
 			insertAt,
@@ -7862,7 +7955,17 @@ export class EditorState {
 		const dx = Number.isFinite(offsetX) ? Math.round(offsetX) : 0;
 		const dy = Number.isFinite(offsetY) ? Math.round(offsetY) : 0;
 
+		const oldFrameCount = this.doc.frames.length;
+		const mapping: (number | null)[] = [];
+		for (let index = 0; index < oldFrameCount + indices.length; index++) {
+			if (index < insertAt) mapping.push(index);
+			else if (index < insertAt + indices.length) {
+				mapping.push(indices[index - insertAt]!);
+			} else mapping.push(index - indices.length);
+		}
+		const nextSlices = remapSlicesForFrameMapping(this.doc.slices, mapping);
 		this.pushHistory("Duplicate frames");
+		if (this.doc.slices?.length) this.doc.slices = nextSlices;
 		const duplicatedTags = cloneTagsForRange(
 			this.tags,
 			indices[0]!,
@@ -7946,7 +8049,14 @@ export class EditorState {
 
 		const activeId = this.doc.frames[this.activeFrame]?.id;
 		const oldFrameCount = this.doc.frames.length;
+		const removedIndices = new Set(indices);
+		const frameMapping: (number | null)[] = [];
+		for (let index = 0; index < oldFrameCount; index++) {
+			if (!removedIndices.has(index)) frameMapping.push(index);
+		}
+		const nextSlices = remapSlicesForFrameMapping(this.doc.slices, frameMapping);
 		this.pushHistory("Delete frames");
+		if (this.doc.slices?.length) this.doc.slices = nextSlices;
 		this.doc.tags = tagsAfterDelete(this.tags, indices, oldFrameCount);
 		const removedFrameIds = new Set<string>();
 		for (let position = indices.length - 1; position >= 0; position--) {
@@ -8030,6 +8140,9 @@ export class EditorState {
 		const activeId = this.doc.frames[this.activeFrame]!.id;
 		this.pushHistory("Reorder frames");
 		this.doc.tags = tagsAfterReorder(this.tags, order);
+		if (this.doc.slices?.length) {
+			this.doc.slices = remapSlicesForFrameMapping(this.doc.slices, order);
+		}
 
 		const frames = this.doc.frames.slice();
 		this.doc.frames.splice(
@@ -8282,7 +8395,14 @@ export class EditorState {
 	/** Adds an empty frame at the end of the timeline and makes it active. */
 	addFrame(): void {
 		if (this.doc.frames.length >= MAX_PROJECT_FRAMES) return;
+		const oldFrameCount = this.doc.frames.length;
+		const mapping = [
+			...Array.from({ length: oldFrameCount }, (_, index) => index),
+			oldFrameCount - 1,
+		];
+		const nextSlices = remapSlicesForFrameMapping(this.doc.slices, mapping);
 		this.pushHistory("Add frame");
+		if (this.doc.slices?.length) this.doc.slices = nextSlices;
 		const index = this.doc.frames.length;
 		const sourceIndex = this.activeFrame;
 		const sourceFrame = this.doc.frames[sourceIndex]!;

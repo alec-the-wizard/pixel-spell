@@ -1184,7 +1184,7 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 	const slices: Slice[] = [];
 	const usedSliceIds = new Set<string>();
 	for (const rawSlice of rawSlices) {
-		const slice = parseStoredSlice(rawSlice, width, height);
+		const slice = parseStoredSlice(rawSlice, width, height, frames.length);
 		if (!slice) continue;
 		let id = slice.id || uid("slice");
 		if (usedSliceIds.has(id)) id = uid("slice");

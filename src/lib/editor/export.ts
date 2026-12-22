@@ -6,6 +6,12 @@ import { fileBase } from "./file.js";
 import { encodeGrayscalePng } from "./grayscale-png.js";
 import { encodeIndexedPng } from "./indexed-png.js";
 import { drawPixels } from "./render.js";
+import {
+	nineSliceToCenterRect,
+	sliceAsepriteColor,
+	sliceGeometryAt,
+	sliceKeyList,
+} from "./slice.js";
 import { tagsCoveringFrame } from "./tags.js";
 import type { Layer, PixelDoc, Slice } from "./types.js";
 
@@ -374,18 +380,28 @@ export function exportDocForLayers(
 	};
 }
 
-/** Copies a sub-rectangle out of a packed RGBA buffer. */
+/**
+ * Copies a sub-rectangle out of a packed RGBA buffer. Areas outside the source
+ * buffer stay transparent so slices may extend past the canvas.
+ */
 function cropPixelsToRect(
 	pixels: Uint32Array,
 	sourceWidth: number,
+	sourceHeight: number,
 	rect: PixelBounds,
 ): Uint32Array {
 	const output = new Uint32Array(rect.width * rect.height);
-	for (let row = 0; row < rect.height; row++) {
-		const sourceStart = (rect.y + row) * sourceWidth + rect.x;
+	const startX = Math.max(0, -rect.x);
+	const endX = Math.min(rect.width, sourceWidth - rect.x);
+	const startY = Math.max(0, -rect.y);
+	const endY = Math.min(rect.height, sourceHeight - rect.y);
+	if (endX <= startX || endY <= startY) return output;
+	for (let row = startY; row < endY; row++) {
+		const sourceStart = (rect.y + row) * sourceWidth + (rect.x + startX);
+		const targetStart = row * rect.width + startX;
 		output.set(
-			pixels.subarray(sourceStart, sourceStart + rect.width),
-			row * rect.width,
+			pixels.subarray(sourceStart, sourceStart + (endX - startX)),
+			targetStart,
 		);
 	}
 	return output;
@@ -395,21 +411,25 @@ function cropPixelsToRect(
  * Returns a document flattened to the given canvas rectangle. The crop happens
  * after compositing, so blend modes, clipping masks, and group effects match
  * what the full canvas shows. A full-canvas rect returns the document as-is.
+ * Rectangles outside the canvas keep their size with transparent padding.
  * Frame durations, tags, animation settings, and color mode are preserved.
  */
 export function cropExportDocToRect(doc: PixelDoc, rect: PixelBounds): PixelDoc {
-	const x = clampInt(rect.x, 0, doc.width - 1);
-	const y = clampInt(rect.y, 0, doc.height - 1);
-	const width = clampInt(rect.width, 1, doc.width - x);
-	const height = clampInt(rect.height, 1, doc.height - y);
+	const x = Math.round(rect.x);
+	const y = Math.round(rect.y);
+	const width = Math.max(1, Math.round(rect.width));
+	const height = Math.max(1, Math.round(rect.height));
 	if (x === 0 && y === 0 && width === doc.width && height === doc.height) {
 		return doc;
 	}
 
 	const crop: PixelBounds = { x, y, width, height };
-	const cels = doc.frames.map((_, frameIndex) =>
+	const composed = doc.frames.map((_, frameIndex) =>
+		compositeFrame(doc, frameIndex),
+	);
+	const cels = composed.map((pixels) =>
 		createCel(
-			cropPixelsToRect(compositeFrame(doc, frameIndex), doc.width, crop),
+			cropPixelsToRect(pixels, doc.width, doc.height, crop),
 			width,
 			height,
 		),
@@ -1070,6 +1090,52 @@ export function sheetMetadata(
 			};
 		}
 
+		const docSlices = (doc.slices ?? []).map((slice) => {
+			const color = sliceAsepriteColor(slice);
+			const properties = slice.properties;
+			const keys = sliceKeyList(slice).map((key) => {
+				const center = key.nineSlice
+					? nineSliceToCenterRect(key.nineSlice, key.width, key.height)
+					: null;
+				const hasCenter =
+					center !== null && center.width > 0 && center.height > 0;
+				return {
+					frame: key.frame,
+					bounds: {
+						x: Math.round(key.x * scale),
+						y: Math.round(key.y * scale),
+						w: Math.round(key.width * scale),
+						h: Math.round(key.height * scale),
+					},
+					...(hasCenter
+						? {
+								center: {
+									x: Math.round(center.x * scale),
+									y: Math.round(center.y * scale),
+									w: Math.round(center.width * scale),
+									h: Math.round(center.height * scale),
+								},
+							}
+						: {}),
+					...(key.pivot
+						? {
+								pivot: {
+									x: Math.round(key.pivot.x * scale),
+									y: Math.round(key.pivot.y * scale),
+								},
+							}
+						: {}),
+				};
+			});
+			return {
+				name: slice.name,
+				...(color ? { color } : {}),
+				...(slice.userData ? { data: slice.userData } : {}),
+				...(properties ? { properties: { ...properties } } : {}),
+				keys,
+			};
+		});
+
 		payload = {
 			frames: frameHash,
 			meta: {
@@ -1098,6 +1164,7 @@ export function sheetMetadata(
 							},
 						})),
 					},
+					...docSlices,
 				],
 			},
 		};
@@ -1209,8 +1276,9 @@ export function sheetMetadata(
 /**
  * Builds a JSON sidecar for slice exports. Each slice records its exported
  * image file, source document rectangle, exported pixel size, optional
- * nine-slice insets, optional pivot, and user data. Insets and pivots are
- * scaled to match the exported image, so engines can apply them directly.
+ * nine-slice insets and Aseprite-style center rect, optional pivot, RGBA color,
+ * user data, properties, and every per-frame key in source coordinates. Insets
+ * and pivots for the exported frame are scaled to match the exported image.
  */
 export function sliceMetadata(options: SliceMetadataOptions): string {
 	const scale =
@@ -1218,46 +1286,97 @@ export function sliceMetadata(options: SliceMetadataOptions): string {
 	const frame =
 		options.frame !== undefined && Number.isFinite(options.frame)
 			? Math.max(0, Math.round(options.frame))
-			: undefined;
+			: 0;
 	const entries = options.slices.map(({ slice, image }) => {
-		const nineSlice = slice.nineSlice
+		const geometry = sliceGeometryAt(slice, frame);
+		const nineSlice = geometry.nineSlice
 			? {
-					left: Math.round(slice.nineSlice.left * scale),
-					top: Math.round(slice.nineSlice.top * scale),
-					right: Math.round(slice.nineSlice.right * scale),
-					bottom: Math.round(slice.nineSlice.bottom * scale),
+					left: Math.round(geometry.nineSlice.left * scale),
+					top: Math.round(geometry.nineSlice.top * scale),
+					right: Math.round(geometry.nineSlice.right * scale),
+					bottom: Math.round(geometry.nineSlice.bottom * scale),
 				}
 			: undefined;
-		const pivot = slice.pivot
+		const centerRect = geometry.nineSlice
+			? nineSliceToCenterRect(
+					geometry.nineSlice,
+					geometry.width,
+					geometry.height,
+				)
+			: null;
+		const center = centerRect
 			? {
-					x: Math.round(slice.pivot.x * scale),
-					y: Math.round(slice.pivot.y * scale),
+					x: Math.round(centerRect.x * scale),
+					y: Math.round(centerRect.y * scale),
+					w: Math.round(centerRect.width * scale),
+					h: Math.round(centerRect.height * scale),
 				}
 			: undefined;
+		const pivot = geometry.pivot
+			? {
+					x: Math.round(geometry.pivot.x * scale),
+					y: Math.round(geometry.pivot.y * scale),
+				}
+			: undefined;
+		const color = sliceAsepriteColor(slice);
+		const properties = slice.properties;
+		const keys = sliceKeyList(slice).map((key) => {
+			const keyCenter = key.nineSlice
+				? nineSliceToCenterRect(key.nineSlice, key.width, key.height)
+				: null;
+			return {
+				frame: key.frame,
+				bounds: {
+					x: key.x,
+					y: key.y,
+					w: key.width,
+					h: key.height,
+				},
+				...(keyCenter
+					? {
+							center: {
+								x: keyCenter.x,
+								y: keyCenter.y,
+								w: keyCenter.width,
+								h: keyCenter.height,
+							},
+						}
+					: {}),
+				...(key.pivot
+					? { pivot: { x: key.pivot.x, y: key.pivot.y } }
+					: {}),
+			};
+		});
 		return {
 			name: slice.name,
 			image,
+			...(color ? { color } : {}),
 			source: {
-				x: slice.x,
-				y: slice.y,
-				w: slice.width,
-				h: slice.height,
+				x: geometry.x,
+				y: geometry.y,
+				w: geometry.width,
+				h: geometry.height,
 			},
 			size: {
-				w: Math.round(slice.width * scale),
-				h: Math.round(slice.height * scale),
+				w: Math.round(geometry.width * scale),
+				h: Math.round(geometry.height * scale),
 			},
 			...(nineSlice ? { nineSlice } : {}),
+			...(center ? { center } : {}),
 			...(pivot ? { pivot } : {}),
-			...(slice.userData ? { userData: slice.userData } : {}),
+			...(slice.userData
+				? { userData: slice.userData, data: slice.userData }
+				: {}),
+			...(properties ? { properties: { ...properties } } : {}),
+			keys,
 		};
 	});
 	const payload = {
 		generator: "Pixel Spell",
-		version: 1,
+		version: 2,
 		format: "pixel-spell-ui",
 		scale,
-		...(frame !== undefined ? { frame } : {}),
+		frame,
 		slices: entries,
 	};
 	return `${JSON.stringify(payload, null, 2)}\n`;

@@ -81,9 +81,10 @@
 		snapGuidePosition,
 	} from "$lib/editor/rulers.js";
 	import {
-		DEFAULT_SLICE_COLOR,
 		nextSliceName,
 		sliceColor,
+		sliceColorWithAlpha,
+		sliceGeometryAt,
 		validateSliceRect,
 	} from "$lib/editor/slice.js";
 	import { editor, type FloatingSelection } from "$lib/editor/editor.svelte.js";
@@ -99,6 +100,7 @@
 		RadialSymmetry,
 		ReferenceImage,
 		Slice,
+		SliceGeometry,
 		ToolId,
 	} from "$lib/editor/types.js";
 	import { cn } from "$lib/utils.js";
@@ -366,6 +368,57 @@
 	let sliceDrag = $state<SliceDragState | null>(null);
 	let sliceCursor = $state("cursor-crosshair");
 	let sliceLastClick = { time: 0, id: "", x: 0, y: 0 };
+	/** Extra document-pixel padding around the canvas for off-canvas slices. */
+	const MAX_SLICE_OVERLAY_PAD = 1024;
+	let overlayPad = $derived.by(() => {
+		const docWidth = editor.doc.width;
+		const docHeight = editor.doc.height;
+		let minX = 0;
+		let minY = 0;
+		let maxX = docWidth;
+		let maxY = docHeight;
+		const include = (rect: SliceRectState) => {
+			minX = Math.min(minX, rect.x);
+			minY = Math.min(minY, rect.y);
+			maxX = Math.max(maxX, rect.x + rect.width);
+			maxY = Math.max(maxY, rect.y + rect.height);
+		};
+		for (const slice of editor.doc.slices ?? []) {
+			const geometry = sliceGeometryAt(slice, editor.activeFrame);
+			include(geometry);
+			if (geometry.pivot) {
+				include({
+					x: geometry.x + geometry.pivot.x,
+					y: geometry.y + geometry.pivot.y,
+					width: 0,
+					height: 0,
+				});
+			}
+		}
+		const drag = sliceDrag;
+		if (drag) {
+			if (drag.mode === "create") {
+				include({
+					x: Math.min(drag.start.x, drag.current.x),
+					y: Math.min(drag.start.y, drag.current.y),
+					width: Math.abs(drag.start.x - drag.current.x) + 1,
+					height: Math.abs(drag.start.y - drag.current.y) + 1,
+				});
+			} else {
+				include(drag.bounds);
+			}
+		}
+		const extra = (distance: number) =>
+			distance > 0
+				? Math.min(MAX_SLICE_OVERLAY_PAD, Math.ceil(distance) + 8)
+				: 0;
+		return {
+			left: extra(-minX),
+			top: extra(-minY),
+			right: extra(maxX - docWidth),
+			bottom: extra(maxY - docHeight),
+		};
+	});
 
 	type CropDragState =
 		| { mode: "create"; start: Point; current: Point }
@@ -951,21 +1004,24 @@
 		editor.structureRevision;
 		editor.activeSliceId;
 		editor.showSlices;
+		const sliceFrame = editor.activeFrame;
+		const pad = overlayPad;
 		if (editor.tool === "slice" || editor.showSlices) {
 			for (const slice of editor.doc.slices ?? []) {
 				slice.id;
 				slice.name;
-				slice.x;
-				slice.y;
-				slice.width;
-				slice.height;
 				slice.color;
-				slice.nineSlice?.left;
-				slice.nineSlice?.top;
-				slice.nineSlice?.right;
-				slice.nineSlice?.bottom;
-				slice.pivot?.x;
-				slice.pivot?.y;
+				const geometry = sliceGeometryAt(slice, sliceFrame);
+				geometry.x;
+				geometry.y;
+				geometry.width;
+				geometry.height;
+				geometry.nineSlice?.left;
+				geometry.nineSlice?.top;
+				geometry.nineSlice?.right;
+				geometry.nineSlice?.bottom;
+				geometry.pivot?.x;
+				geometry.pivot?.y;
 			}
 			if (editor.tool === "slice") sliceDrag;
 		}
@@ -1003,8 +1059,10 @@
 				}
 			}
 			const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
-			const bufferWidth = Math.max(1, Math.round(docWidth * currentZoom * dpr));
-			const bufferHeight = Math.max(1, Math.round(docHeight * currentZoom * dpr));
+			const totalWidth = docWidth + pad.left + pad.right;
+			const totalHeight = docHeight + pad.top + pad.bottom;
+			const bufferWidth = Math.max(1, Math.round(totalWidth * currentZoom * dpr));
+			const bufferHeight = Math.max(1, Math.round(totalHeight * currentZoom * dpr));
 			if (overlayCanvas.width !== bufferWidth) overlayCanvas.width = bufferWidth;
 			if (overlayCanvas.height !== bufferHeight) overlayCanvas.height = bufferHeight;
 
@@ -1019,6 +1077,7 @@
 				docWidth,
 				docHeight,
 				isoPreview,
+				pad,
 			);
 			if (animate) frameId = requestAnimationFrame(frame);
 		};
@@ -1383,6 +1442,16 @@
 		const scale = editor.effectiveZoom;
 		if (!local || scale <= 0) return null;
 		return { x: local.x / scale, y: local.y / scale };
+	}
+
+	/**
+	 * Maps a pointer event to a floored document pixel without clamping, so
+	 * slices can be created and dragged outside the canvas.
+	 */
+	function slicePointFromEvent(event: PointerEvent): Point | null {
+		const point = documentPointFromEvent(event);
+		if (!point) return null;
+		return { x: Math.floor(point.x), y: Math.floor(point.y) };
 	}
 
 	/** Tracks the snapped document point used by the green mouse guides. */
@@ -3704,15 +3773,10 @@
 		}
 	}
 
-	function withHexAlpha(hex: string, alpha: number): string {
-		const safe = /^#[0-9a-f]{6}$/i.test(hex) ? hex : DEFAULT_SLICE_COLOR;
-		const byte = Math.max(0, Math.min(255, Math.round(alpha * 255)));
-		return `${safe}${byte.toString(16).padStart(2, "0")}`;
-	}
-
 	function drawSliceOverlay(
 		context: CanvasRenderingContext2D,
 		slice: Slice,
+		geometry: SliceGeometry,
 		rect: SliceRectState,
 		selected: boolean,
 		invalid: boolean,
@@ -3723,6 +3787,10 @@
 		dpr: number,
 	): void {
 		const baseColor = invalid ? "#ef4444" : sliceColor(slice);
+		const strokeColor = invalid ? "#ef4444" : sliceColorWithAlpha(slice, 1);
+		const fillColor = invalid
+			? `rgba(239, 68, 68, ${selected ? 0.16 : 0.08})`
+			: sliceColorWithAlpha(slice, selected ? 0.16 : 0.08);
 		const rx = rect.x * scaleX;
 		const ry = rect.y * scaleY;
 		const rw = rect.width * scaleX;
@@ -3735,14 +3803,14 @@
 			context.save();
 			context.lineWidth = Math.max(1, dpr);
 			context.setLineDash([]);
-			context.strokeStyle = baseColor;
+			context.strokeStyle = strokeColor;
 			context.strokeRect(rx, ry, rw, rh);
 			context.restore();
 			return;
 		}
 
 		context.save();
-		context.fillStyle = withHexAlpha(baseColor, selected ? 0.16 : 0.08);
+		context.fillStyle = fillColor;
 		context.fillRect(rx, ry, rw, rh);
 
 		const borderWidth = (selected ? 2.5 : 1.5) * dpr;
@@ -3751,13 +3819,13 @@
 		context.strokeStyle = "rgba(0, 0, 0, 0.55)";
 		context.strokeRect(rx, ry, rw, rh);
 		context.lineWidth = borderWidth;
-		context.strokeStyle = baseColor;
+		context.strokeStyle = strokeColor;
 		context.setLineDash(selected ? [] : [4 * dpr, 3 * dpr]);
 		context.strokeRect(rx, ry, rw, rh);
 		context.setLineDash([]);
 
-		if (slice.nineSlice) {
-			const { left, top, right, bottom } = slice.nineSlice;
+		if (geometry.nineSlice) {
+			const { left, top, right, bottom } = geometry.nineSlice;
 			const verticals: number[] = [];
 			const horizontals: number[] = [];
 			if (left > 0) verticals.push(rect.x + Math.min(left, rect.width));
@@ -3783,14 +3851,14 @@
 			}
 			context.lineWidth = Math.max(1, dpr);
 			context.setLineDash([3 * dpr, 3 * dpr]);
-			context.strokeStyle = withHexAlpha(baseColor, 0.85);
+			context.strokeStyle = sliceColorWithAlpha(slice, 0.85);
 			context.stroke();
 			context.setLineDash([]);
 		}
 
-		if (slice.pivot) {
-			const px = (rect.x + slice.pivot.x) * scaleX;
-			const py = (rect.y + slice.pivot.y) * scaleY;
+		if (geometry.pivot) {
+			const px = (rect.x + geometry.pivot.x) * scaleX;
+			const py = (rect.y + geometry.pivot.y) * scaleY;
 			const arm = 4 * dpr;
 			context.beginPath();
 			context.moveTo(px - arm, py);
@@ -3866,13 +3934,20 @@
 		const drawExisting = (slice: Slice) => {
 			const selected =
 				sliceToolActive && (slice.id === activeId || slice.id === dragId);
+			const geometry = sliceGeometryAt(slice, editor.activeFrame);
 			const rect =
 				drag && drag.mode !== "create" && drag.id === slice.id
 					? drag.bounds
-					: { x: slice.x, y: slice.y, width: slice.width, height: slice.height };
+					: {
+							x: geometry.x,
+							y: geometry.y,
+							width: geometry.width,
+							height: geometry.height,
+						};
 			drawSliceOverlay(
 				context,
 				slice,
+				geometry,
 				rect,
 				selected,
 				false,
@@ -3910,6 +3985,7 @@
 			drawSliceOverlay(
 				context,
 				preview,
+				{ ...rect },
 				rect,
 				true,
 				invalid,
@@ -4101,15 +4177,24 @@
 		docWidth: number,
 		docHeight: number,
 		isoPreview: IsoBoxOverlayPreview | null = null,
+		pad: { left: number; top: number; right: number; bottom: number } = {
+			left: 0,
+			top: 0,
+			right: 0,
+			bottom: 0,
+		},
 	): void {
-		const scaleX = context.canvas.width / docWidth;
-		const scaleY = context.canvas.height / docHeight;
+		const totalWidth = docWidth + pad.left + pad.right;
+		const totalHeight = docHeight + pad.top + pad.bottom;
+		const scaleX = context.canvas.width / totalWidth;
+		const scaleY = context.canvas.height / totalHeight;
 		const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
 		const lineWidth = Math.max(2, dpr * 1.5);
 
 		context.save();
 		context.setTransform(1, 0, 0, 1, 0, 0);
 		context.clearRect(0, 0, context.canvas.width, context.canvas.height);
+		context.translate(pad.left * scaleX, pad.top * scaleY);
 		context.lineJoin = "round";
 		context.lineCap = "butt";
 
@@ -4588,11 +4673,12 @@
 	}
 
 	function sliceBoundsOf(slice: Slice): SliceRectState {
+		const geometry = sliceGeometryAt(slice, editor.activeFrame);
 		return {
-			x: slice.x,
-			y: slice.y,
-			width: slice.width,
-			height: slice.height,
+			x: geometry.x,
+			y: geometry.y,
+			width: geometry.width,
+			height: geometry.height,
 		};
 	}
 
@@ -4631,13 +4717,13 @@
 	}
 
 	function sliceHandleAtPoint(
-		slice: Slice,
+		rect: SliceRectState,
 		point: Point,
 	): SliceHandle | null {
 		const tolerance = 7 / Math.max(0.01, editor.effectiveZoom);
 		let best: SliceHandle | null = null;
 		let bestDistance = Number.POSITIVE_INFINITY;
-		for (const entry of sliceHandlePositions(slice)) {
+		for (const entry of sliceHandlePositions(rect)) {
 			const dx = Math.abs(point.x - entry.x);
 			const dy = Math.abs(point.y - entry.y);
 			if (dx > tolerance || dy > tolerance) continue;
@@ -4659,14 +4745,12 @@
 
 	function handleSlicePointerDown(event: PointerEvent): void {
 		const docPoint = documentPointFromEvent(event);
-		const point = pixelFromEvent(event, true);
+		const point = slicePointFromEvent(event);
 		if (!docPoint || !point) return;
 		const now = performance.now();
-		const insidePoint = pixelFromEvent(event);
-		const hit = insidePoint
-			? editor.sliceAtPoint(insidePoint.x, insidePoint.y)
-			: null;
+		const hit = editor.sliceAtPoint(point.x, point.y);
 		const active = editor.activeSlice;
+		const activeBounds = active ? sliceBoundsOf(active) : null;
 		const doubleClickTolerance =
 			4 / Math.max(0.01, editor.effectiveZoom);
 
@@ -4684,9 +4768,12 @@
 			return;
 		}
 
-		const handle = active ? sliceHandleAtPoint(active, docPoint) : null;
+		const handle =
+			active && activeBounds
+				? sliceHandleAtPoint(activeBounds, docPoint)
+				: null;
 		if (active && handle) {
-			const bounds = sliceBoundsOf(active);
+			const bounds = activeBounds ?? sliceBoundsOf(active);
 			editor.selectSlice(active.id);
 			sliceDrag = {
 				mode: "resize",
@@ -4741,7 +4828,7 @@
 	function updateSliceDrag(event: PointerEvent): void {
 		const drag = sliceDrag;
 		if (!drag) return;
-		const point = pixelFromEvent(event, true);
+		const point = slicePointFromEvent(event);
 		if (!point) return;
 		setCursor(point);
 
@@ -4759,8 +4846,8 @@
 			const dx = point.x - drag.startPoint.x;
 			const dy = point.y - drag.startPoint.y;
 			const candidate: SliceRectState = {
-				x: Math.max(0, Math.min(docWidth - origin.width, origin.x + dx)),
-				y: Math.max(0, Math.min(docHeight - origin.height, origin.y + dy)),
+				x: origin.x + dx,
+				y: origin.y + dy,
 				width: origin.width,
 				height: origin.height,
 			};
@@ -4800,16 +4887,16 @@
 		const north = handle === "nw" || handle === "n" || handle === "ne";
 		const south = handle === "sw" || handle === "s" || handle === "se";
 		const left = west
-			? Math.max(0, Math.min(right0 - 1, left0 + dx))
+			? Math.min(right0 - 1, left0 + dx)
 			: left0;
 		const right = east
-			? Math.max(left + 1, Math.min(docWidth, right0 + dx))
+			? Math.max(left + 1, right0 + dx)
 			: right0;
 		const top = north
-			? Math.max(0, Math.min(bottom0 - 1, top0 + dy))
+			? Math.min(bottom0 - 1, top0 + dy)
 			: top0;
 		const bottom = south
-			? Math.max(top + 1, Math.min(docHeight, bottom0 + dy))
+			? Math.max(top + 1, bottom0 + dy)
 			: bottom0;
 		const candidate: SliceRectState = {
 			x: left,
@@ -4844,7 +4931,7 @@
 		if (!drag) return;
 		sliceDrag = null;
 		releasePointer(event);
-		const point = pixelFromEvent(event, true);
+		const point = slicePointFromEvent(event);
 		if (point) setCursor(point);
 
 		if (drag.mode === "create") {
@@ -4891,12 +4978,16 @@
 			return;
 		}
 		const active = editor.activeSlice;
-		const handle = active ? sliceHandleAtPoint(active, docPoint) : null;
+		const activeBounds = active ? sliceBoundsOf(active) : null;
+		const handle =
+			activeBounds && active
+				? sliceHandleAtPoint(activeBounds, docPoint)
+				: null;
 		if (handle) {
 			sliceCursor = sliceHandleCursor(handle);
 			return;
 		}
-		const point = pixelFromEvent(event);
+		const point = slicePointFromEvent(event);
 		const hit = point ? editor.sliceAtPoint(point.x, point.y) : null;
 		sliceCursor = hit ? "cursor-move" : "cursor-crosshair";
 	}
@@ -6065,9 +6156,11 @@
 
 			<canvas
 				bind:this={overlayCanvas}
-				class="pointer-events-none absolute inset-0 block"
-				style:width={`${canvasWidth}px`}
-				style:height={`${canvasHeight}px`}
+				class="pointer-events-none absolute block"
+				style:left={`${-overlayPad.left * zoom}px`}
+				style:top={`${-overlayPad.top * zoom}px`}
+				style:width={`${(editor.doc.width + overlayPad.left + overlayPad.right) * zoom}px`}
+				style:height={`${(editor.doc.height + overlayPad.top + overlayPad.bottom) * zoom}px`}
 				aria-hidden="true"
 			></canvas>
 

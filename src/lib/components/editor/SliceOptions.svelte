@@ -5,6 +5,7 @@
 	import { Input } from "$lib/components/ui/input/index.js";
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
+	import { sliceGeometryAt, sliceHasKey } from "$lib/editor/slice.js";
 
 	let name = $state("");
 	let x = $state<string | number>(0);
@@ -16,16 +17,22 @@
 
 	let slices = $derived(editor.slices);
 	let slice = $derived(editor.activeSlice);
+	let geometry = $derived(editor.activeSliceGeometry);
+	let hasFrameKey = $derived(
+		slice ? sliceHasKey(slice, editor.activeFrame) : false,
+	);
 
 	$effect(() => {
 		const current = editor.activeSlice;
-		const key = current
-			? `${current.id}:${current.name}:${current.x}:${current.y}:${current.width}:${current.height}`
+		const resolved = editor.activeSliceGeometry;
+		const frame = editor.activeFrame;
+		const key = current && resolved
+			? `${current.id}:${frame}:${current.name}:${resolved.x}:${resolved.y}:${resolved.width}:${resolved.height}`
 			: "";
 		if (key === lastKey) return;
 		lastKey = key;
 		error = null;
-		if (!current) {
+		if (!current || !resolved) {
 			name = "";
 			x = 0;
 			y = 0;
@@ -34,10 +41,10 @@
 			return;
 		}
 		name = current.name;
-		x = current.x;
-		y = current.y;
-		width = current.width;
-		height = current.height;
+		x = resolved.x;
+		y = resolved.y;
+		width = resolved.width;
+		height = resolved.height;
 	});
 
 	function selectSlice(id: string): void {
@@ -101,19 +108,34 @@
 				{slices.length === 0 ? "No slices yet" : "Select a slice…"}
 			</option>
 			{#each slices as entry (entry.id)}
+				{@const entryGeometry = sliceGeometryAt(entry, editor.activeFrame)}
 				<option value={entry.id}>
-					{entry.name} · {entry.x}, {entry.y} · {entry.width}×{entry.height}
+					{entry.name} · {entryGeometry.x}, {entryGeometry.y} · {entryGeometry.width}×{entryGeometry.height}
 				</option>
 			{/each}
 		</select>
 		<p class="text-[0.625rem] leading-relaxed text-muted-foreground">
 			Drag on empty canvas to create a slice. Click a slice to select it, drag inside to move,
-			and drag its handles to resize. Slices cannot overlap.
+			and drag its handles to resize. Slices may overlap and extend outside the canvas.
 		</p>
 	</div>
 
-	{#if slice}
+	{#if slice && geometry}
 		<div class="space-y-3 rounded-lg border p-3">
+			<div class="flex items-center justify-between gap-2">
+				<span class="text-[0.625rem] font-medium text-muted-foreground">
+					Frame {editor.activeFrame + 1}
+				</span>
+				<span
+					class="rounded border px-1.5 py-0.5 text-[0.5625rem] font-medium uppercase tracking-wide text-muted-foreground"
+				>
+					{editor.activeFrame === 0
+						? "Base key"
+						: hasFrameKey
+							? "Key on this frame"
+							: "Editing creates key"}
+				</span>
+			</div>
 			<div class="grid gap-1.5">
 				<Label for="slice-tool-name">Name</Label>
 				<Input
