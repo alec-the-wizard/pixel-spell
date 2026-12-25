@@ -1,6 +1,15 @@
+import {
+	AUDIO_EXTENSIONS,
+	audioExtensionForMime,
+	audioMimeForExtension,
+	isAudioExtension,
+	loadAudioSource,
+	sniffAudioExtension,
+} from "./audio.js";
 import { MAX_CANVAS_SIZE } from "./canvas.js";
 import { normalizeHex, rgbToHex } from "./color.js";
 import { MAX_PALETTE_COLORS } from "./palette.js";
+import type { AudioSource } from "./types.js";
 
 /** Raster image formats that browsers can generally decode in a canvas. */
 export const IMAGE_IMPORT_EXTENSIONS = [
@@ -24,8 +33,13 @@ export const IMAGE_IMPORT_ACCEPT = IMAGE_IMPORT_EXTENSIONS.map(
 	(extension) => `.${extension}`,
 ).join(",");
 
-export const IMPORT_ACCEPT = [...IMAGE_IMPORT_EXTENSIONS, ...PALETTE_EXTENSIONS]
+export const IMPORT_ACCEPT = [
+	...IMAGE_IMPORT_EXTENSIONS,
+	...PALETTE_EXTENSIONS,
+	...AUDIO_EXTENSIONS,
+]
 	.map((extension) => `.${extension}`)
+	.concat("audio/*")
 	.join(",");
 
 /** Imported images are cropped to this many pixels in each dimension. */
@@ -54,7 +68,8 @@ export type ImportTabId =
 	| "layer"
 	| "frames"
 	| "reference-board"
-	| "palette";
+	| "palette"
+	| "audio";
 
 export interface ImportProjectData {
 	name: string;
@@ -99,6 +114,7 @@ export interface ImportAnalysis {
 	project: ImportProjectData | null;
 	reference: ImportReferenceData | null;
 	palette: ImportPaletteData | null;
+	audio: AudioSource | null;
 	error: string | null;
 }
 
@@ -117,7 +133,7 @@ interface DecodedImage {
 }
 
 const UNSUPPORTED_MESSAGE =
-	"This file type can't be imported. Choose an image (PNG, JPEG, GIF, WebP, BMP, AVIF, ICO, SVG) or a palette (JASC .pal, GIMP .gpl, or .hex).";
+	"This file type can't be imported. Choose an image (PNG, JPEG, GIF, WebP, BMP, AVIF, ICO, SVG), an audio file (WAV, MP3, OGG, M4A, FLAC), or a palette (JASC .pal, GIMP .gpl, or .hex).";
 
 function fileExtension(name: string): string {
 	const base = name.split(/[\\/]/).pop() ?? name;
@@ -194,7 +210,7 @@ function mimeExtension(type: string): string {
 		case "image/svg+xml":
 			return "svg";
 		default:
-			return "";
+			return audioExtensionForMime(type);
 	}
 }
 
@@ -226,7 +242,9 @@ function resolvedMime(file: File, extension: string): string {
 		case "svg":
 			return "image/svg+xml";
 		default:
-			return "application/octet-stream";
+			return isAudioExtension(extension)
+				? audioMimeForExtension(extension)
+				: "application/octet-stream";
 	}
 }
 
@@ -544,17 +562,21 @@ export async function analyzeImportFile(file: File): Promise<ImportAnalysis> {
 			project: null,
 			reference: null,
 			palette: null,
-			error: `This file is larger than ${Math.round(MAX_IMPORT_FILE_BYTES / (1024 * 1024))} MB. Choose a smaller image or palette.`,
+			audio: null,
+			error: `This file is larger than ${Math.round(MAX_IMPORT_FILE_BYTES / (1024 * 1024))} MB. Choose a smaller file.`,
 		};
 	}
 
 	const extension = resolvedExtension(file);
 	const isImage = IMAGE_EXTENSIONS.has(extension);
 	const isPalette = PALETTE_EXTENSIONS.has(extension);
+	const isAudio =
+		isAudioExtension(extension) || file.type.toLowerCase().startsWith("audio/");
 
 	let project: ImportProjectData | null = null;
 	let reference: ImportReferenceData | null = null;
 	let palette: ImportPaletteData | null = null;
+	let audio: AudioSource | null = null;
 	let error: string | null = null;
 
 	if (isImage) {
@@ -635,19 +657,40 @@ export async function analyzeImportFile(file: File): Promise<ImportAnalysis> {
 		} catch {
 			error = "This palette file could not be read.";
 		}
+	} else if (isAudio) {
+		try {
+			const bytes = new Uint8Array(await file.arrayBuffer());
+			audio = await loadAudioSource(
+				bytes,
+				file.name,
+				resolvedMime(file, extension),
+			);
+		} catch (audioError) {
+			error =
+				audioError instanceof Error
+					? audioError.message
+					: "This audio file could not be read.";
+		}
 	} else {
 		error = UNSUPPORTED_MESSAGE;
 	}
 
-	if (!project && !palette) {
+	if (!project && !palette && !audio) {
 		error ??= UNSUPPORTED_MESSAGE;
 	}
 
-	return { fileName: file.name, project, reference, palette, error };
+	return { fileName: file.name, project, reference, palette, audio, error };
 }
 
 function failedAnalysis(fileName: string, error: string): ImportAnalysis {
-	return { fileName, project: null, reference: null, palette: null, error };
+	return {
+		fileName,
+		project: null,
+		reference: null,
+		palette: null,
+		audio: null,
+		error,
+	};
 }
 
 /**
@@ -700,13 +743,18 @@ export async function analyzeImportUrl(rawUrl: string): Promise<ImportAnalysis> 
 		const bytes = new Uint8Array(await blob.arrayBuffer());
 		const urlExtension = fileExtension(url.pathname);
 		const knownExtension =
-			IMAGE_EXTENSIONS.has(urlExtension) || PALETTE_EXTENSIONS.has(urlExtension)
+			IMAGE_EXTENSIONS.has(urlExtension) ||
+			PALETTE_EXTENSIONS.has(urlExtension) ||
+			isAudioExtension(urlExtension)
 				? urlExtension
 				: "";
 		// The declared type and magic bytes describe the payload better than a
 		// URL that may end in a query string or a script name.
 		const extension =
-			mimeExtension(blob.type) || sniffImageExtension(bytes) || knownExtension;
+			mimeExtension(blob.type) ||
+			sniffImageExtension(bytes) ||
+			sniffAudioExtension(bytes) ||
+			knownExtension;
 		const fileName = extension ? `${stem}.${extension}` : stem;
 
 		return await analyzeImportFile(

@@ -13,6 +13,7 @@ import {
 	sliceKeyList,
 } from "./slice.js";
 import { tagsCoveringFrame } from "./tags.js";
+import { isAudioLayer } from "./audio.js";
 import type { Layer, PixelDoc, Slice } from "./types.js";
 
 export type ExportTabId = "image" | "spritesheet" | "video" | "icon";
@@ -195,17 +196,19 @@ export interface VideoFormatInfo {
 	quality: boolean;
 	/** True when the format is captured by MediaRecorder in real time. */
 	realtime: boolean;
+	/** True when exported audio layers can be mixed into the container. */
+	audio: boolean;
 }
 
 export const VIDEO_FORMATS: VideoFormatInfo[] = [
-	{ id: "gif", label: "GIF", extension: "gif", mime: "image/gif", alpha: true, frameRate: true, loop: true, quality: false, realtime: false },
-	{ id: "apng", label: "APNG", extension: "apng", mime: "image/apng", alpha: true, frameRate: false, loop: true, quality: false, realtime: false },
-	{ id: "webp", label: "Animated WebP", extension: "webp", mime: "image/webp", alpha: true, frameRate: false, loop: true, quality: true, realtime: false },
-	{ id: "webm", label: "WebM", extension: "webm", mime: "video/webm", alpha: false, frameRate: false, loop: false, quality: true, realtime: true },
-	{ id: "mp4", label: "MP4", extension: "mp4", mime: "video/mp4", alpha: false, frameRate: false, loop: false, quality: true, realtime: true },
-	{ id: "mov", label: "MOV", extension: "mov", mime: "video/quicktime", alpha: false, frameRate: false, loop: false, quality: true, realtime: false },
-	{ id: "avi", label: "AVI", extension: "avi", mime: "video/x-msvideo", alpha: false, frameRate: true, loop: false, quality: true, realtime: false },
-	{ id: "mkv", label: "MKV", extension: "mkv", mime: "video/x-matroska", alpha: false, frameRate: false, loop: false, quality: true, realtime: false },
+	{ id: "gif", label: "GIF", extension: "gif", mime: "image/gif", alpha: true, frameRate: true, loop: true, quality: false, realtime: false, audio: false },
+	{ id: "apng", label: "APNG", extension: "apng", mime: "image/apng", alpha: true, frameRate: false, loop: true, quality: false, realtime: false, audio: false },
+	{ id: "webp", label: "Animated WebP", extension: "webp", mime: "image/webp", alpha: true, frameRate: false, loop: true, quality: true, realtime: false, audio: false },
+	{ id: "webm", label: "WebM", extension: "webm", mime: "video/webm", alpha: false, frameRate: false, loop: false, quality: true, realtime: true, audio: true },
+	{ id: "mp4", label: "MP4", extension: "mp4", mime: "video/mp4", alpha: false, frameRate: false, loop: false, quality: true, realtime: true, audio: true },
+	{ id: "mov", label: "MOV", extension: "mov", mime: "video/quicktime", alpha: false, frameRate: false, loop: false, quality: true, realtime: false, audio: false },
+	{ id: "avi", label: "AVI", extension: "avi", mime: "video/x-msvideo", alpha: false, frameRate: true, loop: false, quality: true, realtime: false, audio: false },
+	{ id: "mkv", label: "MKV", extension: "mkv", mime: "video/x-matroska", alpha: false, frameRate: false, loop: false, quality: true, realtime: false, audio: false },
 ];
 
 export interface IconFormatInfo {
@@ -223,6 +226,11 @@ export const ICON_FORMATS: IconFormatInfo[] = [
 /** Looks up a video format by id. */
 export function videoFormatInfo(id: VideoFormat): VideoFormatInfo {
 	return VIDEO_FORMATS.find((entry) => entry.id === id) ?? VIDEO_FORMATS[0]!;
+}
+
+/** True when the chosen video container can include audio layers. */
+export function videoFormatSupportsAudio(id: VideoFormat): boolean {
+	return videoFormatInfo(id).audio;
 }
 
 /** Looks up an icon format by id. */
@@ -465,7 +473,7 @@ export function cropExportDocToRect(doc: PixelDoc, rect: PixelBounds): PixelDoc 
 			: {}),
 		...(doc.activePaletteId ? { activePaletteId: doc.activePaletteId } : {}),
 		...(doc.paletteLocked ? { paletteLocked: true } : {}),
-		layers: [layer],
+		layers: [layer, ...doc.layers.filter(isAudioLayer)],
 		references: [],
 		...(doc.animationMode !== undefined
 			? { animationMode: doc.animationMode }

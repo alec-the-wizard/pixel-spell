@@ -4,6 +4,7 @@
 	import ArrowLeftRight from "@lucide/svelte/icons/arrow-left-right";
 	import ArrowRight from "@lucide/svelte/icons/arrow-right";
 	import ArrowUp from "@lucide/svelte/icons/arrow-up";
+	import BellPlus from "@lucide/svelte/icons/bell-plus";
 	import ChevronDown from "@lucide/svelte/icons/chevron-down";
 	import Columns2PlusRight from "@lucide/svelte/icons/columns-2-plus-right";
 	import Copy from "@lucide/svelte/icons/copy";
@@ -708,6 +709,16 @@
 		>
 			<Plus class="size-3.5" />
 		</Button>
+		<Button
+			variant="ghost"
+			size="icon-xs"
+			class="text-muted-foreground"
+			onclick={() => editor.addAudioLayer()}
+			title="Add Audio Layer"
+			aria-label="Add Audio Layer"
+		>
+			<BellPlus class="size-3.5" />
+		</Button>
 		<DropdownMenu.Root>
 			<DropdownMenu.Trigger
 				class="grid size-7 place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-foreground"
@@ -733,6 +744,10 @@
 				<DropdownMenu.Item onSelect={() => editor.add3dLayer()}>
 					<PackagePlus class="size-3.5 text-muted-foreground" />
 					Add 3D Layer
+				</DropdownMenu.Item>
+				<DropdownMenu.Item onSelect={() => editor.addAudioLayer()}>
+					<BellPlus class="size-3.5 text-muted-foreground" />
+					Add Audio Layer
 				</DropdownMenu.Item>
 			</DropdownMenu.Content>
 		</DropdownMenu.Root>
@@ -1442,6 +1457,16 @@
 								aria-label="Add 3D Layer"
 							>
 								<PackagePlus class="size-3.5" />
+							</Button>
+							<Button
+								variant="ghost"
+								size="icon-xs"
+								class="flex size-7 text-muted-foreground"
+								onclick={() => editor.addAudioLayer()}
+								title="New audio layer"
+								aria-label="New audio layer"
+							>
+								<BellPlus class="size-3.5" />
 							</Button>
 						</div>
 					</th>

@@ -259,7 +259,8 @@ const ACTION_COMMANDS: CommandDef[] = [
 		group: "Edit",
 		defaultKeys: ["escape"],
 		run: () => {
-			editor.playing = false;
+			if (editor.playing) editor.stopPlayback();
+			editor.stopPlaybackAudio();
 			editor.clearSelection();
 			editor.clearReferenceSelection();
 			if (editor.tool === "slice") editor.selectSlice(null);
@@ -907,6 +908,13 @@ const ACTION_COMMANDS: CommandDef[] = [
 		group: "Layers",
 		keywords: "3d layer objects meshes primitives lights camera environment model",
 		run: () => editor.add3dLayer(),
+	},
+	{
+		id: "layer.add-audio",
+		label: "Add audio layer",
+		group: "Layers",
+		keywords: "sound music wav mp3 ogg audio layer sync",
+		run: () => editor.addAudioLayer(),
 	},
 	{
 		id: "layer.group",

@@ -43,6 +43,7 @@
 		sliceMetadata,
 		validateExportSize,
 		videoFormatInfo,
+		videoFormatSupportsAudio,
 		type ExportBackground,
 		type ExportFormat,
 		type ExportLayerScope,
@@ -147,6 +148,7 @@
 	let videoScale = $state(1);
 	let videoFps = $state(12);
 	let videoLoop = $state(true);
+	let videoIncludeAudio = $state(false);
 	let videoBackground = $state<ExportBackground>("transparent");
 	let videoQuality = $state(90);
 	let videoFileName = $state("");
@@ -254,6 +256,8 @@
 	);
 
 	let videoInfo = $derived(videoFormatInfo(videoFormat));
+	let videoSupportsAudio = $derived(videoFormatSupportsAudio(videoFormat));
+	let hasAudioLayers = $derived(editor.audioLayers.length > 0);
 	let iconInfo = $derived(iconFormatInfo(iconFormat));
 
 	let paletteColors = $derived(editor.activePalette.colors);
@@ -411,13 +415,14 @@
 			sheetGrayscale = false;
 			sheetIndexed = editor.indexedMode;
 
-			videoFormat = "gif";
+			videoFormat = hasAudioLayers ? "webm" : "gif";
 			videoScale = 1;
 			videoFps = editor.doc.fps;
 			videoLoop = true;
+			videoIncludeAudio = hasAudioLayers;
 			videoBackground = "transparent";
 			videoQuality = 90;
-			videoFileName = `${exportBaseName(editor.name)}.gif`;
+			videoFileName = `${exportBaseName(editor.name)}.${hasAudioLayers ? "webm" : "gif"}`;
 
 			iconFormat = "ico";
 			iconFrame = editor.activeFrame;
@@ -427,7 +432,21 @@
 			error = null;
 			exporting = false;
 			lastStoredRevision = exportSettingsEvents.importRevision;
-			applyExportConfig(loadStoredExportConfig());
+			const stored = loadStoredExportConfig();
+			if (
+				hasAudioLayers &&
+				stored.videoIncludeAudio === undefined &&
+				(stored.videoFormat === undefined ||
+					!videoFormatSupportsAudio(stored.videoFormat))
+			) {
+				// Projects with audio default to an audio-capable video container.
+				delete stored.videoFormat;
+				stored.videoIncludeAudio = true;
+				if (stored.videoFileName) {
+					stored.videoFileName = exportFileName(stored.videoFileName, "webm");
+				}
+			}
+			applyExportConfig(stored);
 		} else if (!open && wasOpen) {
 			storeExportSettings(collectExportConfig());
 		}
@@ -526,6 +545,9 @@
 		if (config.videoScale !== undefined) videoScale = config.videoScale;
 		if (config.videoFps !== undefined) videoFps = config.videoFps;
 		if (config.videoLoop !== undefined) videoLoop = config.videoLoop;
+		if (config.videoIncludeAudio !== undefined) {
+			videoIncludeAudio = config.videoIncludeAudio;
+		}
 		if (config.videoBackground !== undefined) videoBackground = config.videoBackground;
 		if (config.videoQuality !== undefined) videoQuality = config.videoQuality;
 		if (config.videoFileName !== undefined) videoFileName = config.videoFileName;
@@ -555,6 +577,9 @@
 		}
 		if (!videoFormatInfo(videoFormat).alpha && videoBackground === "transparent") {
 			videoBackground = "black";
+		}
+		if (!videoFormatSupportsAudio(videoFormat)) {
+			videoIncludeAudio = false;
 		}
 		if (imageIndexed && imageGrayscale) imageGrayscale = false;
 		if (sheetIndexed && sheetGrayscale) sheetGrayscale = false;
@@ -605,6 +630,7 @@
 			videoScale,
 			videoFps,
 			videoLoop,
+			videoIncludeAudio,
 			videoBackground,
 			videoQuality,
 			videoFileName,
@@ -1073,6 +1099,10 @@
 						background: videoBackground,
 						frames: videoFrames,
 						quality: videoQuality,
+						includeAudio:
+							videoIncludeAudio &&
+							videoSupportsAudio &&
+							hasAudioLayers,
 						signal,
 					});
 					files.push({
@@ -1897,6 +1927,31 @@
 						</span>
 						<Switch bind:checked={videoLoop} />
 					</label>
+				{/if}
+
+				<label
+					class="flex items-center justify-between gap-3 rounded-lg border px-3 py-2"
+				>
+					<span class="grid gap-0.5">
+						<span class="text-xs font-medium">Include audio</span>
+						<span class="text-[0.625rem] text-muted-foreground">
+							Use the sound from unmuted audio layers in WebM and MP4 exports.
+						</span>
+					</span>
+					<Switch
+						bind:checked={videoIncludeAudio}
+						disabled={!videoSupportsAudio || !hasAudioLayers}
+						aria-label="Include audio"
+					/>
+				</label>
+				{#if !videoSupportsAudio}
+					<p class="text-[0.625rem] text-muted-foreground">
+						{videoInfo.label} cannot store audio. Choose WebM or MP4 to include sound.
+					</p>
+				{:else if !hasAudioLayers}
+					<p class="text-[0.625rem] text-muted-foreground">
+						Add an audio layer to the project to include sound in exports.
+					</p>
 				{/if}
 
 				<div class="grid gap-2">

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import AlertTriangle from "@lucide/svelte/icons/alert-triangle";
+	import BellPlus from "@lucide/svelte/icons/bell-plus";
 	import Film from "@lucide/svelte/icons/film";
 	import ImageIcon from "@lucide/svelte/icons/image";
 	import Images from "@lucide/svelte/icons/images";
@@ -16,9 +17,11 @@
 		MAX_IMPORT_DIMENSION,
 		analyzeImportFile,
 		analyzeImportUrl,
+		importNameFromFile,
 		type ImportAnalysis,
 		type ImportTabId,
 	} from "$lib/editor/import.js";
+	import { formatAudioDuration } from "$lib/editor/audio.js";
 	import { cn } from "$lib/utils.js";
 
 	let { open = $bindable(false), file = null }: { open?: boolean; file?: File | null } = $props();
@@ -31,6 +34,7 @@
 	let paletteName = $state("");
 	let layerName = $state("");
 	let referenceName = $state("");
+	let audioLayerName = $state("");
 	let urlInput = $state("");
 	let loadToken = 0;
 
@@ -40,6 +44,7 @@
 		frames: "Frames",
 		"reference-board": "Reference Board",
 		palette: "Palette",
+		audio: "Audio Layer",
 	};
 
 	const ACTION_LABELS: Record<ImportTabId, string> = {
@@ -48,6 +53,7 @@
 		frames: "Add Frame",
 		"reference-board": "Add to Reference Board",
 		palette: "Import Palette",
+		audio: "Add Audio Layer",
 	};
 
 	const PALETTE_SOURCE_LABELS = {
@@ -64,6 +70,7 @@
 		if (tab === "reference-board") {
 			return Boolean(analysis?.reference);
 		}
+		if (tab === "audio") return Boolean(analysis?.audio);
 		return Boolean(analysis?.palette);
 	}
 
@@ -72,6 +79,7 @@
 		if (analysis?.project) tabs.push("project", "layer", "frames");
 		if (analysis?.reference) tabs.push("reference-board");
 		if (analysis?.palette) tabs.push("palette");
+		if (analysis?.audio) tabs.push("audio");
 		return tabs;
 	});
 
@@ -86,6 +94,7 @@
 		paletteName = "";
 		layerName = "";
 		referenceName = "";
+		audioLayerName = "";
 	}
 
 	function startAnalysis(task: Promise<ImportAnalysis>, label: string): void {
@@ -103,11 +112,20 @@
 
 				analysis = result;
 				loading = false;
-				activeTab = result.project ? "project" : result.palette ? "palette" : "project";
+				activeTab = result.project
+					? "project"
+					: result.palette
+						? "palette"
+						: result.audio
+							? "audio"
+							: "project";
 				projectName = result.project?.name ?? "";
 				paletteName = result.palette?.name ?? "";
 				layerName = result.project?.name ?? "";
 				referenceName = result.reference?.name ?? "";
+				audioLayerName = result.audio
+					? importNameFromFile(result.audio.name || result.fileName)
+					: "";
 			})
 			.catch(() => {
 				if (token !== loadToken) return;
@@ -116,6 +134,7 @@
 					project: null,
 					reference: null,
 					palette: null,
+					audio: null,
 					error: "This file could not be read.",
 				};
 				loading = false;
@@ -192,6 +211,8 @@
 			});
 		} else if (activeTab === "palette" && analysis.palette) {
 			editor.importPalette(paletteName, analysis.palette.colors);
+		} else if (activeTab === "audio" && analysis.audio) {
+			editor.importAudioLayer(analysis.audio, { name: audioLayerName });
 		}
 
 		open = false;
@@ -207,7 +228,7 @@
 					<span class="font-medium break-all text-foreground">{file.name}</span>
 					— Choose how you want to use this file.
 				{:else}
-					Load an image from a URL, then choose how to use it.
+					Load an image or audio file from a URL, then choose how to use it.
 				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
@@ -220,12 +241,12 @@
 					loadUrl();
 				}}
 			>
-				<Label for="import-url">Image URL</Label>
+				<Label for="import-url">Image or audio URL</Label>
 				<div class="flex gap-2">
 					<Input
 						id="import-url"
 						bind:value={urlInput}
-						placeholder="https://example.com/sprite.png"
+						placeholder="https://example.com/sprite.png or song.mp3"
 						autocomplete="off"
 						spellcheck={false}
 						disabled={loading}
@@ -244,8 +265,9 @@
 					</Button>
 				</div>
 				<p class="text-xs text-muted-foreground">
-					Direct links to PNG, JPEG, GIF, WebP, BMP, AVIF, ICO, or SVG images. You can
-					also drop an image anywhere or paste one from the clipboard.
+					Direct links to PNG, JPEG, GIF, WebP, BMP, AVIF, ICO, SVG, WAV, MP3,
+					OGG, M4A, or FLAC files. You can also drop a file anywhere or paste an
+					image from the clipboard.
 				</p>
 			</form>
 		{/if}
@@ -295,6 +317,8 @@
 								<Film class="size-3.5 shrink-0" />
 							{:else if tab === "reference-board"}
 								<Images class="size-3.5 shrink-0" />
+							{:else if tab === "audio"}
+								<BellPlus class="size-3.5 shrink-0" />
 							{:else}
 								<PaletteIcon class="size-3.5 shrink-0" />
 							{/if}
@@ -472,6 +496,46 @@
 								{reference.width} × {reference.height} px source
 							</span>
 							<span>Full resolution is embedded in the project</span>
+						</div>
+					</div>
+				{:else if activeTab === "audio" && analysis.audio}
+					{@const audio = analysis.audio}
+					<div role="tabpanel" aria-label="Audio layer import" class="grid gap-4">
+						<div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
+							<div class="grid content-start gap-1.5">
+								<Label for="import-audio-layer-name">Layer name</Label>
+								<Input
+									id="import-audio-layer-name"
+									bind:value={audioLayerName}
+									maxlength={60}
+									placeholder="Imported audio"
+									autocomplete="off"
+								/>
+								<p class="text-xs text-muted-foreground">
+									Adds a new audio layer to the active project. Use the timeline
+									visualizer and audio layer properties to adjust timing, gain,
+									pan, and speed.
+								</p>
+							</div>
+							<div class="flex h-24 flex-col items-center justify-center gap-1 rounded-lg border bg-muted/30 px-3 text-center">
+								<BellPlus class="size-5 text-primary" />
+								<span class="max-w-full truncate text-[0.6875rem] font-medium">{audio.name}</span>
+								<span class="font-mono text-[0.625rem] text-muted-foreground">
+									{formatAudioDuration(audio.duration)}
+								</span>
+							</div>
+						</div>
+						<div
+							class="flex items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3 py-2 text-[0.6875rem] text-muted-foreground"
+						>
+							<span class="font-mono tabular-nums">
+								{formatAudioDuration(audio.duration)}
+								{#if audio.channels} ? {audio.channels} ch{/if}
+								{#if audio.sampleRate} ? {(audio.sampleRate / 1000).toFixed(1)} kHz{/if}
+							</span>
+							<span>
+								Fits the timeline ({editor.doc.frames.length} frames at {editor.doc.fps} fps)
+							</span>
 						</div>
 					</div>
 				{:else if activeTab === "palette" && analysis.palette}

@@ -7,6 +7,12 @@
  * The harness bundles this file with rolldown and executes it in Node so the
  * exact TypeScript sources used by the app are measured.
  */
+import {
+	audioLayerWindow,
+	isAudioLayer,
+	isAudioLayerAudible,
+	parseWavAudio,
+} from "../src/lib/editor/audio.js";
 import { MAX_CANVAS_SIZE } from "../src/lib/editor/canvas.js";
 import { CANVAS_SIZE_PRESETS } from "../src/lib/editor/canvas-presets.js";
 import {
@@ -29,6 +35,7 @@ import {
 	cloneDoc,
 	compositeFrame,
 	compositeFrameCachedIncremental,
+	createAudioLayer,
 	createDoc,
 	createGroup,
 	createLayer,
@@ -613,6 +620,40 @@ function assertProjectRoundtrip(doc: PixelDoc, label: string): void {
 		if (originalLayer.locked !== restoredLayer.locked) {
 			throw new Error(`${label}: layer lock changed`);
 		}
+		if (isAudioLayer(originalLayer) !== isAudioLayer(restoredLayer)) {
+			throw new Error(`${label}: audio layer kind changed`);
+		}
+		if (isAudioLayer(originalLayer)) {
+			if (
+				(originalLayer.audioStartFrame ?? 0) !== (restoredLayer.audioStartFrame ?? 0) ||
+				(originalLayer.audioGain ?? 1) !== (restoredLayer.audioGain ?? 1) ||
+				(originalLayer.audioPan ?? 0) !== (restoredLayer.audioPan ?? 0) ||
+				(originalLayer.audioSpeed ?? 1) !== (restoredLayer.audioSpeed ?? 1)
+			) {
+				throw new Error(`${label}: audio layer settings changed`);
+			}
+			const originalAudio = originalLayer.audio;
+			const restoredAudio = restoredLayer.audio;
+			if (!!originalAudio !== !!restoredAudio) {
+				throw new Error(`${label}: audio presence changed`);
+			}
+			if (originalAudio && restoredAudio) {
+				if (
+					originalAudio.name !== restoredAudio.name ||
+					originalAudio.mime !== restoredAudio.mime ||
+					originalAudio.duration !== restoredAudio.duration ||
+					JSON.stringify(originalAudio.peaks) !== JSON.stringify(restoredAudio.peaks) ||
+					originalAudio.bytes.length !== restoredAudio.bytes.length
+				) {
+					throw new Error(`${label}: audio metadata changed`);
+				}
+				for (let index = 0; index < originalAudio.bytes.length; index++) {
+					if (originalAudio.bytes[index] !== restoredAudio.bytes[index]) {
+						throw new Error(`${label}: audio bytes changed`);
+					}
+				}
+			}
+		}
 		for (let frame = 0; frame < doc.frames.length; frame++) {
 			const original = originalLayer.cels[frame] ?? null;
 			const restored = restoredLayer.cels[frame] ?? null;
@@ -695,6 +736,74 @@ function assertProjectRoundtrip(doc: PixelDoc, label: string): void {
 			throw new Error(`${label}: reference transform changed`);
 		}
 	}
+}
+
+function assertAudioLayers(): void {
+	const sampleRate = 8000;
+	const frames = 800;
+	const bytes = new Uint8Array(44 + frames * 2);
+	const view = new DataView(bytes.buffer);
+	const writeText = (offset: number, text: string): void => {
+		for (let index = 0; index < text.length; index++) {
+			view.setUint8(offset + index, text.charCodeAt(index));
+		}
+	};
+	writeText(0, "RIFF");
+	view.setUint32(4, 36 + frames * 2, true);
+	writeText(8, "WAVE");
+	writeText(12, "fmt ");
+	view.setUint32(16, 16, true);
+	view.setUint16(20, 1, true);
+	view.setUint16(22, 1, true);
+	view.setUint32(24, sampleRate, true);
+	view.setUint32(28, sampleRate * 2, true);
+	view.setUint16(32, 2, true);
+	view.setUint16(34, 16, true);
+	writeText(36, "data");
+	view.setUint32(40, frames * 2, true);
+	for (let index = 0; index < frames; index++) {
+		view.setInt16(44 + index * 2, Math.round(Math.sin(index / 20) * 12000), true);
+	}
+	const wav = parseWavAudio(bytes);
+	if (!wav || Math.abs(wav.duration - 0.1) > 0.0001) {
+		throw new Error("WAV parsing changed");
+	}
+	if (wav.peaks.length !== 512 || !wav.peaks.some((value) => value > 0)) {
+		throw new Error("WAV peaks changed");
+	}
+	const doc = createDoc(8, 8);
+	doc.fps = 10;
+	doc.frames.push({ id: "audio-frame-2" });
+	doc.layers[0]!.cels.push(null);
+	const audio = createAudioLayer("Sound", 2);
+	audio.audio = {
+		name: "test.wav",
+		mime: "audio/wav",
+		bytes,
+		duration: wav.duration,
+		peaks: wav.peaks,
+		sampleRate,
+		channels: 1,
+	};
+	audio.audioStartFrame = 1;
+	audio.audioGain = 0.5;
+	audio.audioPan = -0.25;
+	audio.audioSpeed = 2;
+	doc.layers.push(audio);
+	const window = audioLayerWindow(doc, audio, 0, 2);
+	if (
+		!window ||
+		Math.abs(window.delay - 0.1) > 0.0001 ||
+		Math.abs(window.documentDuration - 0.05) > 0.0001 ||
+		window.playbackRate !== 2
+	) {
+		throw new Error("Audio timeline window changed");
+	}
+	if (!isAudioLayerAudible(doc, audio)) throw new Error("Audible audio layer hidden");
+	audio.visible = false;
+	if (isAudioLayerAudible(doc, audio)) throw new Error("Muted audio layer audible");
+	audio.visible = true;
+	assertProjectRoundtrip(doc, "audio layers");
 }
 
 function assertLayerGroups(): void {
@@ -3038,6 +3147,7 @@ referenceDoc.references.push({
 	locked: false,
 });
 assertProjectRoundtrip(referenceDoc, "reference board");
+assertAudioLayers();
 
 const timingDoc = makeDoc(32, 32, 2, 4, 44);
 timingDoc.frames[0]!.duration = 250;

@@ -54,6 +54,7 @@
 		type PixelSpellDesktopApi,
 	} from "$lib/desktop/desktop.js";
 	import { COMMAND_BY_ID, setCommandHost } from "$lib/editor/commands.js";
+	import { isAudioLayer } from "$lib/editor/audio.js";
 	import {
 		is3dLayer,
 		isGroupLayer,
@@ -422,7 +423,7 @@
 		if (file) showImport(file);
 	}
 
-	type ActiveLayerKind = "pixel" | "group" | "tilemap" | "3d";
+	type ActiveLayerKind = "pixel" | "group" | "tilemap" | "3d" | "audio";
 	let lastLayerKind: ActiveLayerKind | null = null;
 
 	$effect(() => {
@@ -433,11 +434,13 @@
 			? "pixel"
 			: isGroupLayer(layer)
 				? "group"
-				: is3dLayer(layer)
-					? "3d"
-					: isTilemapLayer(layer)
-						? "tilemap"
-						: "pixel";
+				: isAudioLayer(layer)
+					? "audio"
+					: is3dLayer(layer)
+						? "3d"
+						: isTilemapLayer(layer)
+							? "tilemap"
+							: "pixel";
 		if (lastLayerKind === null) {
 			lastLayerKind = kind;
 			return;
@@ -446,6 +449,12 @@
 		const previous = lastLayerKind;
 		lastLayerKind = kind;
 		untrack(() => editor.handleActiveLayerKindChange(previous, kind));
+	});
+
+	$effect(() => {
+		// Any direct stop (playback end, tool switch, history restore) also
+		// silences animation audio voices.
+		if (!editor.playing) editor.stopPlaybackAudio();
 	});
 
 	$effect(() => {
@@ -893,8 +902,8 @@
 				<FileUp class="size-6 text-primary" />
 				<p class="text-sm font-medium">Drop to import</p>
 				<p class="max-w-xs text-xs text-muted-foreground">
-					Pixel Spell projects, images, GIMP/JASC/HEX palettes, and .ini
-					settings files
+					Pixel Spell projects, images, audio files, GIMP/JASC/HEX palettes,
+					and .ini settings files
 				</p>
 			</div>
 		</div>

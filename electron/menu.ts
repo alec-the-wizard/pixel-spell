@@ -192,6 +192,7 @@ function template(): MenuItemConstructorOptions[] {
 				{ type: "separator" },
 				command("layer.add-tilemap", "New Tilemap Layer"),
 				command("layer.add-3d", "New 3D Layer"),
+				command("layer.add-audio", "New Audio Layer"),
 				command("tileset.import", "Import Tileset…"),
 				command("tileset.export", "Export Tileset…"),
 			],

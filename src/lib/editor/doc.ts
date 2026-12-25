@@ -11,6 +11,7 @@ import { applyGroupEffectChain, cloneGroupEffects } from "./group-effects.js";
 import { createDefaultPalette, DEFAULT_PALETTE_ID } from "./palette.js";
 import { cloneScene3d } from "./scene3d.js";
 import { cloneSlice } from "./slice.js";
+import { isAudioLayer } from "./audio.js";
 import {
 	cloneTilemapCel,
 	cloneTileset,
@@ -27,6 +28,20 @@ import type {
 } from "./types.js";
 
 export { uid } from "./ids.js";
+export { isAudioLayer } from "./audio.js";
+
+/** Creates an empty audio layer with no sound assigned yet. */
+export function createAudioLayer(name: string, frameCount: number): Layer {
+	return {
+		id: uid("layer"),
+		name,
+		visible: true,
+		locked: false,
+		opacity: 1,
+		cels: Array.from({ length: frameCount }, () => null),
+		isAudio: true,
+	};
+}
 
 export function createLayer(
 	name: string,
@@ -329,6 +344,23 @@ export function cloneDoc(doc: PixelDoc): PixelDoc {
 				: {}),
 			...(layer.is3d ? { is3d: true } : {}),
 			...(layer.scene3d ? { scene3d: cloneScene3d(layer.scene3d) } : {}),
+			...(layer.isAudio ? { isAudio: true } : {}),
+			...(layer.audio
+				? {
+						audio: {
+							...layer.audio,
+							// Encoded audio bytes are immutable and shared across snapshots.
+							bytes: layer.audio.bytes,
+							peaks: [...layer.audio.peaks],
+						},
+					}
+				: {}),
+			...(layer.audioStartFrame !== undefined
+				? { audioStartFrame: layer.audioStartFrame }
+				: {}),
+			...(layer.audioGain !== undefined ? { audioGain: layer.audioGain } : {}),
+			...(layer.audioPan !== undefined ? { audioPan: layer.audioPan } : {}),
+			...(layer.audioSpeed !== undefined ? { audioSpeed: layer.audioSpeed } : {}),
 		};
 	});
 
@@ -444,7 +476,7 @@ function compositeLayers(
 ): CompositeLayer[] {
 	const layers: CompositeLayer[] = [];
 	for (const layer of frameOrderedLayers(doc, frameIndex)) {
-		if (isGroupLayer(layer)) continue;
+		if (isGroupLayer(layer) || isAudioLayer(layer)) continue;
 		if (!layer.visible || layer.opacity <= 0) continue;
 		const cel = layer.cels[frameIndex];
 		if (!cel) continue;
@@ -675,7 +707,7 @@ function compositeNodeInto(
 		return;
 	}
 
-	if (!layer.visible || layer.opacity <= 0) return;
+	if (!layer.visible || layer.opacity <= 0 || isAudioLayer(layer)) return;
 	const cel = layer.cels[frameIndex];
 	if (!cel) return;
 	blendCelInto(
@@ -753,7 +785,7 @@ function blendNodePixelInto(
 		return blendPixelInto(layer, acc, output, opacityByteOf(layer));
 	}
 
-	if (!layer.visible || layer.opacity <= 0) return output;
+	if (!layer.visible || layer.opacity <= 0 || isAudioLayer(layer)) return output;
 	const cel = layer.cels[frameIndex];
 	if (!cel) return output;
 	const x = index % doc.width;

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Ban from "@lucide/svelte/icons/ban";
+	import BellPlus from "@lucide/svelte/icons/bell-plus";
 	import Check from "@lucide/svelte/icons/check";
 	import ChevronDown from "@lucide/svelte/icons/chevron-down";
 	import Scissors from "@lucide/svelte/icons/scissors";
@@ -10,6 +11,15 @@
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { Slider } from "$lib/components/ui/slider/index.js";
 	import { Switch } from "$lib/components/ui/switch/index.js";
+	import {
+		AUDIO_IMPORT_ACCEPT,
+		audioLayerGain,
+		audioLayerPan,
+		audioLayerSpeed,
+		formatAudioDuration,
+		isAudioLayer,
+		loadAudioSource,
+	} from "$lib/editor/audio.js";
 	import { BLEND_MODE_LABELS, BLEND_MODES } from "$lib/editor/blend.js";
 	import { isGroupLayer } from "$lib/editor/doc.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
@@ -23,6 +33,7 @@
 		layerColorName,
 	} from "$lib/editor/layer-color.js";
 	import type {
+		AudioSource,
 		BlendMode,
 		TileHexOrientation,
 		TileShape,
@@ -43,11 +54,21 @@
 	let tileHeight = $state(16);
 	let tileShape = $state<TileShape>("square");
 	let tileHex = $state<TileHexOrientation>("pointy");
+	let audioSource = $state<AudioSource | null>(null);
+	let audioDirty = $state(false);
+	let audioStartFrame = $state(1);
+	let audioGain = $state(100);
+	let audioPan = $state(0);
+	let audioSpeed = $state(1);
+	let audioBusy = $state(false);
+	let audioError = $state<string | null>(null);
+	let audioInput = $state<HTMLInputElement | undefined>();
 	let wasOpen = false;
 
 	let layer = $derived(editor.activeLayer);
 	let isGroup = $derived(isGroupLayer(editor.activeLayer));
 	let isTilemap = $derived(isTilemapLayer(editor.activeLayer));
+	let isAudio = $derived(isAudioLayer(editor.activeLayer));
 	let tilesets = $derived(editor.doc.tilesets ?? []);
 
 	let blendLabel = $derived(BLEND_MODE_LABELS[blendMode] ?? "Normal");
@@ -70,9 +91,53 @@
 			tileHeight = active.tileHeight ?? tileset?.tileHeight ?? 16;
 			tileShape = active.tileShape ?? tileset?.shape ?? "square";
 			tileHex = active.tileHexOrientation ?? tileset?.hexOrientation ?? "pointy";
+			audioSource = active.audio ?? null;
+			audioDirty = false;
+			audioError = null;
+			audioBusy = false;
+			audioStartFrame =
+				Math.max(
+					0,
+					Math.min(editor.frameCount - 1, Math.round(active.audioStartFrame ?? 0)),
+				) + 1;
+			audioGain = Math.round(audioLayerGain(active) * 100);
+			audioPan = Math.round(audioLayerPan(active) * 100);
+			audioSpeed = Math.round(audioLayerSpeed(active) * 100) / 100;
 		}
 		wasOpen = open;
 	});
+
+	function pickAudioFile(): void {
+		audioInput?.click();
+	}
+
+	async function handleAudioInput(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = "";
+		if (!file) return;
+		audioBusy = true;
+		audioError = null;
+		try {
+			const bytes = new Uint8Array(await file.arrayBuffer());
+			const source = await loadAudioSource(bytes, file.name, file.type);
+			audioSource = source;
+			audioDirty = true;
+		} catch (error) {
+			audioError =
+				error instanceof Error
+					? error.message
+					: "This audio file could not be read.";
+		} finally {
+			audioBusy = false;
+		}
+	}
+
+	function removeAudio(): void {
+		audioSource = null;
+		audioDirty = true;
+		audioError = null;
+	}
 
 	function choose(next: string | null): void {
 		color = next;
@@ -85,14 +150,16 @@
 			editor.renameLayer(active.id, trimmed);
 		}
 		editor.setLayerUserData(active.id, userData);
-		if (opacity !== Math.round(active.opacity * 100)) {
-			editor.setLayerOpacity(active.id, opacity / 100);
+		if (!isAudio) {
+			if (opacity !== Math.round(active.opacity * 100)) {
+				editor.setLayerOpacity(active.id, opacity / 100);
+			}
+			editor.setLayerBlendMode(active.id, blendMode);
+			if (clipping !== (active.clipping === true)) {
+				editor.toggleLayerClipping(active.id);
+			}
 		}
 		editor.setLayerColor(active.id, color);
-		editor.setLayerBlendMode(active.id, blendMode);
-		if (clipping !== (active.clipping === true)) {
-			editor.toggleLayerClipping(active.id);
-		}
 		if (isTilemap) {
 			if (tileTilesetId && tileTilesetId !== active.tilesetId) {
 				editor.setLayerTileset(active.id, tileTilesetId);
@@ -114,16 +181,44 @@
 				editor.setTilemapPlaceOnly(active.id, tilePlaceOnly, overrides);
 			}
 		}
+		if (isAudio) {
+			const clampedFrame =
+				Math.max(
+					1,
+					Math.min(editor.frameCount, Math.round(Number(audioStartFrame) || 1)),
+				) - 1;
+			const patch: {
+				audio?: AudioSource | null;
+				audioStartFrame?: number;
+				audioGain?: number;
+				audioPan?: number;
+				audioSpeed?: number;
+			} = {
+				audioStartFrame: clampedFrame,
+				audioGain: Math.max(0, Math.min(200, Number(audioGain) || 0)) / 100,
+				audioPan: Math.max(-100, Math.min(100, Number(audioPan) || 0)) / 100,
+				audioSpeed: Math.max(
+					0.25,
+					Math.min(4, Number(audioSpeed) || 1),
+				),
+			};
+			if (audioDirty) patch.audio = audioSource;
+			editor.updateAudioLayer(active.id, patch);
+		}
 		open = false;
 	}
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="sm:max-w-md">
+	<Dialog.Content class="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-md">
 		<Dialog.Header>
-			<Dialog.Title>{isGroup ? "Group properties" : "Layer properties"}</Dialog.Title>
+			<Dialog.Title>{isAudio ? "Audio layer properties" : isGroup ? "Group properties" : "Layer properties"}</Dialog.Title>
 			<Dialog.Description>
-				Set the name, opacity, blend mode, and timeline identity color for {layer.name}.
+				{#if isAudio}
+					Set the name, audio file, starting frame, gain, pan, and speed for {layer.name}.
+				{:else}
+					Set the name, opacity, blend mode, and timeline identity color for {layer.name}.
+				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
 
@@ -152,6 +247,151 @@
 				</p>
 			</div>
 
+			{#if isAudio}
+				<div class="grid gap-3 rounded-lg border p-3">
+					<div class="flex items-center justify-between gap-2">
+						<Label for="layer-audio-file">Audio file</Label>
+						<span class="font-mono text-[0.625rem] tabular-nums text-muted-foreground">
+							{audioSource
+								? formatAudioDuration(audioSource.duration)
+								: "No sound set"}
+						</span>
+					</div>
+					{#if audioSource}
+						<div class="flex min-w-0 items-center gap-2 rounded-md border bg-muted/30 px-2.5 py-2">
+							<BellPlus class="size-4 shrink-0 text-primary" />
+							<div class="min-w-0">
+								<div class="truncate text-xs font-medium">{audioSource.name}</div>
+								<div class="font-mono text-[0.625rem] text-muted-foreground">
+									{formatAudioDuration(audioSource.duration)}
+									{#if audioSource.channels}
+										· {audioSource.channels} ch
+									{/if}
+									{#if audioSource.sampleRate}
+										· {(audioSource.sampleRate / 1000).toFixed(1)} kHz
+									{/if}
+								</div>
+							</div>
+						</div>
+					{:else}
+						<div class="flex items-center gap-2 rounded-md border border-dashed px-2.5 py-2 text-xs text-muted-foreground">
+							<BellPlus class="size-4 shrink-0 text-muted-foreground" />
+							No audio file selected. Choose a sound to enable this layer.
+						</div>
+					{/if}
+					<div class="flex flex-wrap items-center gap-2">
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={audioBusy}
+							onclick={pickAudioFile}
+						>
+							<BellPlus class="size-3.5" />
+							{audioBusy
+								? "Reading audio…"
+								: audioSource
+									? "Replace audio…"
+									: "Choose audio…"}
+						</Button>
+						{#if audioSource}
+							<Button variant="ghost" size="sm" onclick={removeAudio}>
+								Remove audio
+							</Button>
+						{/if}
+					</div>
+					<input
+						bind:this={audioInput}
+						id="layer-audio-file"
+						type="file"
+						accept={AUDIO_IMPORT_ACCEPT}
+						class="hidden"
+						aria-label="Audio file"
+						onchange={handleAudioInput}
+					/>
+					{#if audioError}
+						<p class="text-xs text-destructive">{audioError}</p>
+					{/if}
+				</div>
+
+				<div class="grid grid-cols-2 gap-2">
+					<div class="grid gap-1.5">
+						<Label for="layer-audio-start-frame">Starting frame</Label>
+						<Input
+							id="layer-audio-start-frame"
+							type="number"
+							min={1}
+							max={editor.frameCount}
+							step={1}
+							bind:value={audioStartFrame}
+							class="tabular-nums"
+						/>
+					</div>
+					<div class="grid content-start gap-1">
+						<span class="text-xs font-medium">Timing</span>
+						<p class="text-[0.625rem] leading-snug text-muted-foreground">
+							{editor.frameCount} frames at {editor.doc.fps} fps
+							({formatAudioDuration(editor.frameCount / Math.max(1, editor.doc.fps))}
+							timeline). Frame 1 is the first frame.
+						</p>
+					</div>
+				</div>
+
+				<div class="grid gap-1.5">
+					<div class="flex items-center justify-between">
+						<Label for="layer-audio-gain">Gain</Label>
+						<span class="font-mono text-[0.625rem] tabular-nums text-muted-foreground">
+							{audioGain}%
+						</span>
+					</div>
+					<Input
+						id="layer-audio-gain"
+						type="number"
+						min={0}
+						max={200}
+						step={1}
+						bind:value={audioGain}
+						class="tabular-nums"
+					/>
+				</div>
+
+				<div class="grid gap-1.5">
+					<div class="flex items-center justify-between">
+						<Label for="layer-audio-pan">Pan</Label>
+						<span class="font-mono text-[0.625rem] tabular-nums text-muted-foreground">
+							{audioPan > 0 ? `+${audioPan}` : audioPan}%
+						</span>
+					</div>
+					<Input
+						id="layer-audio-pan"
+						type="number"
+						min={-100}
+						max={100}
+						step={1}
+						bind:value={audioPan}
+						class="tabular-nums"
+					/>
+				</div>
+
+				<div class="grid gap-1.5">
+					<div class="flex items-center justify-between">
+						<Label for="layer-audio-speed">Speed</Label>
+						<span class="font-mono text-[0.625rem] tabular-nums text-muted-foreground">
+							{Number(audioSpeed).toFixed(2)}×
+						</span>
+					</div>
+					<Input
+						id="layer-audio-speed"
+						type="number"
+						min={0.25}
+						max={4}
+						step={0.05}
+						bind:value={audioSpeed}
+						class="tabular-nums"
+					/>
+				</div>
+			{/if}
+
+			{#if !isAudio}
 			<div class="grid gap-1.5">
 				<div class="flex items-center justify-between">
 					<Label for="layer-opacity">Opacity</Label>
@@ -211,6 +451,7 @@
 					</label>
 				</div>
 			</div>
+			{/if}
 
 			{#if isTilemap}
 				<div class="grid gap-3 rounded-lg border p-3">
@@ -362,7 +603,7 @@
 
 		<Dialog.Footer>
 			<Button variant="outline" onclick={() => (open = false)}>Cancel</Button>
-			<Button onclick={apply}>Apply</Button>
+			<Button onclick={apply} disabled={audioBusy}>Apply</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

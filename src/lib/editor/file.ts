@@ -1,4 +1,10 @@
 import { MAX_CANVAS_SIZE } from "./canvas.js";
+import {
+	MAX_AUDIO_FILE_BYTES,
+	MAX_TOTAL_AUDIO_BYTES,
+	isAudioLayer,
+	normalizeAudioPeaks,
+} from "./audio.js";
 import { normalizeBlendMode } from "./blend.js";
 import {
 	MAX_CEL_DIMENSION,
@@ -48,6 +54,7 @@ import {
 } from "./tilemap.js";
 import type {
 	AnimationTag,
+	AudioSource,
 	Cel,
 	Frame,
 	GroupEffect,
@@ -72,7 +79,7 @@ export interface LoadedProject {
 
 const MAGIC = [0x50, 0x58, 0x53, 0x50]; // "PXSP"
 /** Only the current format is accepted; this app has no released legacy files. */
-const FORMAT_VERSION = 12;
+const FORMAT_VERSION = 13;
 const METHOD_RAW = 0;
 const METHOD_RLE = 1;
 const HEADER_SIZE = 4 + 1 + 1 + 2 + 2 + 1 + 2 + 2 + 4;
@@ -123,6 +130,20 @@ interface ProjectMeta {
 		tileHexOrientation?: TileHexOrientation;
 		is3d?: boolean;
 		scene3d?: unknown;
+		isAudio?: boolean;
+		audio?: {
+			name?: string;
+			mime?: string;
+			duration?: number;
+			sampleRate?: number;
+			channels?: number;
+			peaks?: number[];
+			byteLength?: number;
+		};
+		audioStartFrame?: number;
+		audioGain?: number;
+		audioPan?: number;
+		audioSpeed?: number;
 	}[];
 	/** Per-cel properties, keyed by frame index (frame ids are regenerated). */
 	celProps?: {
@@ -424,6 +445,36 @@ export function serializeProject(
 			...(layer.is3d && layer.scene3d
 				? { scene3d: serializeScene3d(layer.scene3d) }
 				: {}),
+			...(layer.isAudio ? { isAudio: true } : {}),
+			...(layer.isAudio && layer.audio
+				? {
+						audio: {
+							name: layer.audio.name,
+							mime: layer.audio.mime,
+							duration: layer.audio.duration,
+							...(layer.audio.sampleRate !== undefined
+								? { sampleRate: layer.audio.sampleRate }
+								: {}),
+							...(layer.audio.channels !== undefined
+								? { channels: layer.audio.channels }
+								: {}),
+							peaks: layer.audio.peaks,
+							byteLength: layer.audio.bytes.length,
+						},
+					}
+				: {}),
+			...(layer.isAudio && layer.audioStartFrame !== undefined
+				? { audioStartFrame: layer.audioStartFrame }
+				: {}),
+			...(layer.isAudio && layer.audioGain !== undefined
+				? { audioGain: layer.audioGain }
+				: {}),
+			...(layer.isAudio && layer.audioPan !== undefined
+				? { audioPan: layer.audioPan }
+				: {}),
+			...(layer.isAudio && layer.audioSpeed !== undefined
+				? { audioSpeed: layer.audioSpeed }
+				: {}),
 		})),
 	};
 
@@ -453,7 +504,7 @@ export function serializeProject(
 	const celMetas: CelMeta[] = [];
 	const cels: EncodedCel[] = [];
 	for (const layer of doc.layers) {
-		if (isGroupLayer(layer) || is3dLayer(layer)) continue;
+		if (isGroupLayer(layer) || is3dLayer(layer) || isAudioLayer(layer)) continue;
 		const sharedCounts = new Map<Cel, number>();
 		for (const cel of layer.cels) {
 			if (cel) sharedCounts.set(cel, (sharedCounts.get(cel) ?? 0) + 1);
@@ -580,6 +631,26 @@ export function serializeProject(
 			total += 4 + count * 5;
 		}
 	}
+	const audioLayers = doc.layers.filter(
+		(layer) => isAudioLayer(layer) && !!layer.audio,
+	);
+	let totalAudioBytes = 0;
+	for (const layer of audioLayers) {
+		const audio = layer.audio!;
+		if (audio.bytes.length > MAX_AUDIO_FILE_BYTES) {
+			throw new Error(
+				`"${audio.name}" is too large to embed in a project file (limit ${Math.round(MAX_AUDIO_FILE_BYTES / (1024 * 1024))} MB per audio file).`,
+			);
+		}
+		totalAudioBytes += audio.bytes.length;
+	}
+	if (totalAudioBytes > MAX_TOTAL_AUDIO_BYTES) {
+		throw new Error(
+			`Audio layers exceed the ${Math.round(MAX_TOTAL_AUDIO_BYTES / (1024 * 1024))} MB project limit.`,
+		);
+	}
+	total += 4;
+	for (const layer of audioLayers) total += 4 + layer.audio!.bytes.length;
 	if (total > MAX_PROJECT_FILE_BYTES) {
 		throw new Error(
 			`This project is too large to save (${Math.round(MAX_PROJECT_FILE_BYTES / (1024 * 1024))} MB limit).`,
@@ -663,6 +734,16 @@ export function serializeProject(
 		}
 	}
 
+	view.setUint32(offset, audioLayers.length, true);
+	offset += 4;
+	for (const layer of audioLayers) {
+		const audioBytes = layer.audio!.bytes;
+		view.setUint32(offset, audioBytes.length, true);
+		offset += 4;
+		bytes.set(audioBytes, offset);
+		offset += audioBytes.length;
+	}
+
 	return bytes;
 }
 
@@ -732,10 +813,12 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 
 	const layers: Layer[] = [];
 	const usedLayerIds = new Set<string>();
+	const storedAudio: { layer: Layer; byteLength: number }[] = [];
 	for (let layerIndex = 0; layerIndex < layerCount; layerIndex++) {
 		const rawLayer = meta.layers[layerIndex];
 		if (!rawLayer || typeof rawLayer !== "object") return null;
 		const isGroup = rawLayer.isGroup === true;
+		const isAudio = rawLayer.isAudio === true && !isGroup;
 		const cels: (Cel | null)[] = isGroup
 			? []
 			: Array.from({ length: frameCount }, () => null);
@@ -749,10 +832,61 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 		const userData = normalizeUserData(rawLayer.userData);
 		const blendMode = normalizeBlendMode(rawLayer.blendMode);
 		const effects = isGroup ? normalizeGroupEffects(rawLayer.effects) : [];
-		const is3d = rawLayer.is3d === true && !isGroup;
+		const is3d = rawLayer.is3d === true && !isGroup && !isAudio;
 		const scene3d = is3d
 			? (parseScene3d(rawLayer.scene3d) ?? createScene3d())
 			: undefined;
+		let audio: AudioSource | undefined;
+		if (isAudio && rawLayer.audio && typeof rawLayer.audio === "object") {
+			const rawAudio = rawLayer.audio;
+			const duration = Number(rawAudio.duration);
+			const byteLength = Number(rawAudio.byteLength);
+			if (
+				Number.isFinite(duration) &&
+				duration > 0 &&
+				Number.isFinite(byteLength) &&
+				byteLength > 0 &&
+				byteLength <= MAX_AUDIO_FILE_BYTES
+			) {
+				const sampleRate = Number(rawAudio.sampleRate);
+				const channels = Number(rawAudio.channels);
+				audio = {
+					name:
+						typeof rawAudio.name === "string" && rawAudio.name.trim()
+							? rawAudio.name.trim().slice(0, 160)
+							: "Audio",
+					mime:
+						typeof rawAudio.mime === "string" && rawAudio.mime.trim()
+							? rawAudio.mime.trim().slice(0, 120)
+							: "audio/wav",
+					bytes: new Uint8Array(0),
+					duration: clamp(duration, 0, 24 * 60 * 60),
+					peaks: normalizeAudioPeaks(rawAudio.peaks),
+					...(Number.isFinite(sampleRate) && sampleRate > 0
+						? { sampleRate: Math.round(sampleRate) }
+						: {}),
+					...(Number.isFinite(channels) && channels > 0
+						? { channels: Math.min(32, Math.round(channels)) }
+						: {}),
+				};
+			}
+		}
+		const audioStartFrame =
+			isAudio && Number.isFinite(Number(rawLayer.audioStartFrame))
+				? Math.max(0, Math.round(Number(rawLayer.audioStartFrame)))
+				: undefined;
+		const audioGain =
+			isAudio && Number.isFinite(Number(rawLayer.audioGain))
+				? Math.max(0, Math.min(2, Number(rawLayer.audioGain)))
+				: undefined;
+		const audioPan =
+			isAudio && Number.isFinite(Number(rawLayer.audioPan))
+				? Math.max(-1, Math.min(1, Number(rawLayer.audioPan)))
+				: undefined;
+		const audioSpeed =
+			isAudio && Number.isFinite(Number(rawLayer.audioSpeed))
+				? Math.max(0.25, Math.min(4, Number(rawLayer.audioSpeed)))
+				: undefined;
 		// A parent must already be parsed (parents precede children), which also
 		// makes malformed or cyclic trees impossible.
 		const parentId =
@@ -760,7 +894,7 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 				? rawLayer.parentId
 				: undefined;
 
-		layers.push({
+		const layer: Layer = {
 			id,
 			name:
 				typeof rawLayer.name === "string" && rawLayer.name.trim()
@@ -779,9 +913,12 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 			...(rawLayer.collapsed === true ? { collapsed: true } : {}),
 			...(rawLayer.continuous === true ? { continuous: true } : {}),
 			...(effects.length > 0 ? { effects } : {}),
-			...(rawLayer.isTilemap === true && !isGroup ? { isTilemap: true } : {}),
+			...(rawLayer.isTilemap === true && !isGroup && !isAudio
+				? { isTilemap: true }
+				: {}),
 			...(rawLayer.isTilemap === true &&
 			!isGroup &&
+			!isAudio &&
 			typeof rawLayer.tilesetId === "string" &&
 			rawLayer.tilesetId
 				? { tilesetId: rawLayer.tilesetId }
@@ -822,7 +959,21 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 				: {}),
 			...(is3d ? { is3d: true } : {}),
 			...(scene3d ? { scene3d } : {}),
-		});
+			...(isAudio ? { isAudio: true } : {}),
+			...(audio ? { audio } : {}),
+			...(audioStartFrame !== undefined ? { audioStartFrame } : {}),
+			...(audioGain !== undefined && audioGain !== 1 ? { audioGain } : {}),
+			...(audioPan !== undefined && audioPan !== 0 ? { audioPan } : {}),
+			...(audioSpeed !== undefined && audioSpeed !== 1 ? { audioSpeed } : {}),
+		};
+		layers.push(layer);
+		if (audio) {
+			const rawAudio = rawLayer.audio!;
+			storedAudio.push({
+				layer,
+				byteLength: Math.round(Number(rawAudio.byteLength)),
+			});
+		}
 	}
 
 	// Decode sparse/offset cels and explicit link sets. Entries are stored in
@@ -843,6 +994,7 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 			!layer ||
 			isGroupLayer(layer) ||
 			is3dLayer(layer) ||
+			isAudioLayer(layer) ||
 			!Number.isInteger(frame) ||
 			frame < 0 ||
 			frame >= frameCount
@@ -1123,6 +1275,28 @@ function parseProjectBinary(bytes: Uint8Array): LoadedProject | null {
 			);
 		}
 		layer.tilemaps = grids;
+	}
+
+	if (offset + 4 > bytes.length) return null;
+	const storedAudioCount = view.getUint32(offset, true);
+	offset += 4;
+	if (storedAudioCount !== storedAudio.length) return null;
+	let totalAudioBytes = 0;
+	for (const entry of storedAudio) {
+		if (offset + 4 > bytes.length) return null;
+		const length = view.getUint32(offset, true);
+		offset += 4;
+		if (
+			length !== entry.byteLength ||
+			length > MAX_AUDIO_FILE_BYTES ||
+			length > bytes.length - offset
+		) {
+			return null;
+		}
+		totalAudioBytes += length;
+		if (totalAudioBytes > MAX_TOTAL_AUDIO_BYTES) return null;
+		entry.layer.audio!.bytes = bytes.slice(offset, offset + length);
+		offset += length;
 	}
 
 	if (offset !== bytes.length) return null;

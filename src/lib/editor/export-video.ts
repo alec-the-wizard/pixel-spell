@@ -1,3 +1,5 @@
+import { audioFrameTime } from "./audio.js";
+import { prepareAudioExport, type AudioExportHandle } from "./audio-playback.js";
 import { compositeFrame, frameDurationMs } from "./doc.js";
 import {
 	animationFrameIndices,
@@ -22,6 +24,8 @@ export interface VideoExportOptions {
 	frames?: readonly number[];
 	/** Lossy quality 0–100 for WebP, WebM/MP4, and the JPEG video containers. */
 	quality: number;
+	/** Mix unmuted audio layers into WebM/MP4 exports. */
+	includeAudio?: boolean;
 	/** Cancels an in-progress export (used by the real-time video recorder). */
 	signal?: AbortSignal;
 }
@@ -596,6 +600,7 @@ async function encodeMediaVideo(
 	quality: number,
 	candidates: string[],
 	signal?: AbortSignal,
+	includeAudio = false,
 ): Promise<Blob> {
 	const mimeType = pickMimeType(candidates);
 	if (!mimeType) {
@@ -620,9 +625,26 @@ async function encodeMediaVideo(
 	const source = document.createElement("canvas");
 	let recorder: MediaRecorder | null = null;
 	let stream: MediaStream | null = null;
+	let audioHandle: AudioExportHandle | null = null;
 
 	try {
-		stream = canvas.captureStream(30);
+		if (includeAudio && frameIndices.length > 0) {
+			const exportDurationMs = frameIndices.reduce(
+				(sum, index) => sum + Math.max(10, frameDurationMs(doc, index)),
+				0,
+			);
+			const startTime = audioFrameTime(doc, frameIndices[0]!);
+			audioHandle = await prepareAudioExport(
+				doc,
+				startTime,
+				startTime + exportDurationMs / 1000,
+			);
+		}
+		const videoStream = canvas.captureStream(30);
+		stream = new MediaStream([
+			...videoStream.getVideoTracks(),
+			...(audioHandle?.audioTracks ?? []),
+		]);
 		const videoBitsPerSecond = Math.round(
 			500_000 * (0.25 + (Math.max(0, Math.min(100, quality)) / 100) * 7.75),
 		);
@@ -638,6 +660,7 @@ async function encodeMediaVideo(
 
 		drawVideoFrame(canvas, source, doc, frameIndices[0]!, scale, background);
 		rec.start(100);
+		audioHandle?.start();
 
 		for (let index = 0; index < frameIndices.length; index++) {
 			if (signal?.aborted) throw abortError();
@@ -658,6 +681,7 @@ async function encodeMediaVideo(
 		// Guarantee teardown even if a frame draw throws mid-recording, so a
 		// live recorder and its capture stream are never leaked.
 		if (recorder && recorder.state !== "inactive") recorder.stop();
+		audioHandle?.stop();
 		stream?.getTracks().forEach((track) => track.stop());
 		canvas.remove();
 	}
@@ -709,8 +733,16 @@ export async function exportVideo(
 				scale,
 				options.background,
 				options.quality,
-				["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"],
+				[
+					...(options.includeAudio
+						? ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus"]
+						: []),
+					"video/webm;codecs=vp9",
+					"video/webm;codecs=vp8",
+					"video/webm",
+				],
 				options.signal,
+				options.includeAudio === true,
 			);
 		case "mp4":
 			return encodeMediaVideo(
@@ -719,8 +751,16 @@ export async function exportVideo(
 				scale,
 				options.background,
 				options.quality,
-				["video/mp4;codecs=avc1.42E01E", "video/mp4", "video/mp4;codecs=avc1"],
+				[
+					...(options.includeAudio
+						? ["video/mp4;codecs=avc1.42E01E,mp4a.40.2"]
+						: []),
+					"video/mp4;codecs=avc1.42E01E",
+					"video/mp4",
+					"video/mp4;codecs=avc1",
+				],
 				options.signal,
+				options.includeAudio === true,
 			);
 		case "mov": {
 			const frames = await encodeJpegFrames(

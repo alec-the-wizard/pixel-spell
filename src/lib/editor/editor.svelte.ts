@@ -47,6 +47,7 @@ import {
 	celPropsOf,
 	cloneDoc,
 	compositeFrame,
+	createAudioLayer,
 	createDoc,
 	createGroup,
 	createLayer,
@@ -58,6 +59,20 @@ import {
 	uid,
 	type LayerRow,
 } from "./doc.js";
+import {
+	audioFrameTime,
+	audioLayerGain,
+	audioLayerPan,
+	audioLayerSpeed,
+	audioSelectionTimeRange,
+	isAudioLayer,
+	isAudioLayerAudible,
+} from "./audio.js";
+import {
+	playAudioRange,
+	stopAudioLayers,
+	stopAudioPlayback,
+} from "./audio-playback.js";
 import { normalizeBlendMode } from "./blend.js";
 import {
 	MAX_GROUP_EFFECTS,
@@ -252,6 +267,7 @@ import {
 import type {
 	AnimationMode,
 	AnimationTag,
+	AudioSource,
 	BackgroundKind,
 	BlendMode,
 	Cel,
@@ -817,6 +833,8 @@ export class EditorState {
 	rotation = $state(0);
 	viewport = $state<ViewportSize>({ w: 0, h: 0 });
 	playing = $state(false);
+	/** Document timeline time (seconds) of active audio playback, or null. */
+	audioPlayheadTime = $state<number | null>(null);
 
 	cursor = $state<Point | null>(null);
 	/** Last cursor position over the canvas, kept for the menu bar readout. */
@@ -864,6 +882,7 @@ export class EditorState {
 	#playbackSequence: number[] = [];
 	#playbackCursor = -1;
 	#playbackLoop = true;
+	#audioPreviewToken = 0;
 
 	constructor() {
 		const id = uid("project");
@@ -1021,6 +1040,12 @@ export class EditorState {
 		return isTilemapLayer(this.activeLayer) ? this.activeLayer : null;
 	}
 
+	/** The active layer when it is an audio layer, otherwise null. */
+	get activeAudioLayer(): Layer | null {
+		const layer = this.activeLayer;
+		return layer && isAudioLayer(layer) ? layer : null;
+	}
+
 	/** The active layer when it is a 3D layer, otherwise null. */
 	get active3dLayer(): Layer | null {
 		const layer = this.activeLayer;
@@ -1097,7 +1122,26 @@ export class EditorState {
 
 	get activeLayerDrawable(): boolean {
 		const layer = this.activeLayer;
-		return !!layer && !isGroupLayer(layer) && !layer.locked && layer.visible;
+		return (
+			!!layer &&
+			!isGroupLayer(layer) &&
+			!isAudioLayer(layer) &&
+			!layer.locked &&
+			layer.visible
+		);
+	}
+
+	/** Audio layers in the active project, bottom-to-top. */
+	get audioLayers(): Layer[] {
+		return this.doc.layers.filter((layer) => isAudioLayer(layer));
+	}
+
+	get hasAudioLayers(): boolean {
+		return this.audioLayers.length > 0;
+	}
+
+	get hasAudibleAudioLayers(): boolean {
+		return this.audioLayers.some((layer) => isAudioLayerAudible(this.doc, layer));
 	}
 
 	/** The timeline's flattened, top-to-bottom layer list (groups expanded). */
@@ -2703,7 +2747,7 @@ export class EditorState {
 			(index) => index >= 0 && index < this.doc.frames.length,
 		);
 		const layers = this.doc.layers.filter(
-			(layer) => !isGroupLayer(layer) && layer.visible,
+			(layer) => !isGroupLayer(layer) && !isAudioLayer(layer) && layer.visible,
 		);
 		if (targets.length === 0 || layers.length === 0) return 0;
 
@@ -2791,6 +2835,10 @@ export class EditorState {
 			this.doc.frames.splice(target, 0, frame);
 			for (const layer of this.doc.layers) {
 				if (isGroupLayer(layer)) continue;
+				if (isAudioLayer(layer)) {
+					layer.cels.splice(target, 0, null);
+					continue;
+				}
 				const source = layer.cels[sourceIndex];
 				if (!source) {
 					layer.cels.splice(target, 0, createEmptyCel());
@@ -3742,6 +3790,7 @@ export class EditorState {
 		// The selection may no longer match the restored pixels.
 		this.selection = null;
 		this.selectionRevision++;
+		this.stopPlaybackAudio();
 		this.structureRevision++;
 		this.historyActionRevision++;
 		this.revision++;
@@ -3873,6 +3922,7 @@ export class EditorState {
 		const snapshot = this.#states.get(id);
 		if (!tab || !snapshot) return;
 
+		this.stopPlaybackAudio();
 		this.activeProjectId = id;
 		this.doc = snapshot.doc;
 		this.activeLayerId = snapshot.activeLayerId;
@@ -4369,7 +4419,11 @@ export class EditorState {
 
 		const active = this.activeLayer;
 		let target =
-			active && !active.locked && !is3dLayer(active) && !isTilemapLayer(active)
+			active &&
+			!active.locked &&
+			!is3dLayer(active) &&
+			!isTilemapLayer(active) &&
+			!isAudioLayer(active)
 				? active
 				: null;
 		if (!target) {
@@ -4380,7 +4434,8 @@ export class EditorState {
 					layer.visible &&
 					!isGroupLayer(layer) &&
 					!is3dLayer(layer) &&
-					!isTilemapLayer(layer)
+					!isTilemapLayer(layer) &&
+					!isAudioLayer(layer)
 				) {
 					target = layer;
 					break;
@@ -4412,6 +4467,10 @@ export class EditorState {
 		this.doc.frames.splice(index, 0, frame);
 		for (const layer of this.doc.layers) {
 			if (isGroupLayer(layer)) continue;
+			if (isAudioLayer(layer)) {
+				layer.cels.splice(index, 0, null);
+				continue;
+			}
 			layer.cels.splice(index, 0, createEmptyCel());
 			if (isTilemapLayer(layer)) {
 				const sourceGrid = layer.tilemaps?.[this.activeFrame];
@@ -4898,7 +4957,7 @@ export class EditorState {
 	): void {
 		const layer = this.doc.layers.find((item) => item.id === layerId);
 		const frame = this.doc.frames[frameIndex];
-		if (!layer || isGroupLayer(layer) || !frame) return;
+		if (!layer || isGroupLayer(layer) || isAudioLayer(layer) || !frame) return;
 		const next = normalizeUserData(value);
 		const key = celKey(layerId, frame.id);
 		const entry = this.doc.celProps?.[key];
@@ -5139,6 +5198,7 @@ export class EditorState {
 		this.activeFrame = next;
 		this.frameSelection = this.#frameIdsBetween(fromFrame, next);
 		this.heal3dSelection();
+		this.#previewSelectedAudio();
 	}
 
 	/**
@@ -5171,6 +5231,7 @@ export class EditorState {
 		this.layerSelection = this.#layerRange(fromLayerId, toLayerId);
 		this.activeFrame = lastFrame;
 		this.frameSelection = this.#frameIdsBetween(firstFrame, lastFrame);
+		this.#previewSelectedAudio();
 	}
 
 	#frameIdsBetween(a: number, b: number): string[] {
@@ -5203,13 +5264,16 @@ export class EditorState {
 			? this.layerSubtreeIds(layer.id)
 			: null;
 		let changed = false;
+		const mutedLayerIds: string[] = [];
 		for (const item of this.doc.layers) {
 			if (subtree ? !subtree.has(item.id) : item !== layer) continue;
 			if (item.visible === visible) continue;
 			item.visible = visible;
 			changed = true;
+			if (!visible && isAudioLayer(item)) mutedLayerIds.push(item.id);
 		}
 		if (!changed) return;
+		if (mutedLayerIds.length > 0) this.#stopAudioLayers(mutedLayerIds);
 		this.dirty = true;
 		this.modified = true;
 		this.revision++;
@@ -5246,6 +5310,10 @@ export class EditorState {
 			changed = true;
 		}
 		if (!changed) return;
+		if (!visible) {
+			stopAudioPlayback();
+			this.audioPlayheadTime = null;
+		}
 		this.dirty = true;
 		this.modified = true;
 		this.revision++;
@@ -5269,7 +5337,7 @@ export class EditorState {
 	setAllLayersContinuous(continuous: boolean): void {
 		let changed = false;
 		for (const layer of this.doc.layers) {
-			if (isGroupLayer(layer)) continue;
+			if (isGroupLayer(layer) || isAudioLayer(layer)) continue;
 			if ((layer.continuous === true) === continuous) continue;
 			if (continuous) layer.continuous = true;
 			else delete layer.continuous;
@@ -5422,7 +5490,8 @@ export class EditorState {
 			(layer) =>
 				selected.has(layer.id) &&
 				!isGroupLayer(layer) &&
-				!is3dLayer(layer),
+				!is3dLayer(layer) &&
+				!isAudioLayer(layer),
 		);
 	}
 
@@ -5459,7 +5528,8 @@ export class EditorState {
 			(layer) =>
 				selected.has(layer.id) &&
 				!isGroupLayer(layer) &&
-				!is3dLayer(layer),
+				!is3dLayer(layer) &&
+				!isAudioLayer(layer),
 		);
 	}
 
@@ -5549,7 +5619,7 @@ export class EditorState {
 	 */
 	linkCels(layerId: string, frameIndices: readonly number[]): boolean {
 		const layer = this.doc.layers.find((item) => item.id === layerId);
-		if (!layer || isGroupLayer(layer) || is3dLayer(layer)) return false;
+		if (!layer || isGroupLayer(layer) || is3dLayer(layer) || isAudioLayer(layer)) return false;
 		const frames = [...new Set(frameIndices)]
 			.filter(
 				(frame) =>
@@ -5607,7 +5677,7 @@ export class EditorState {
 	/** Unlinks an arbitrary set of frame indices on one layer. */
 	unlinkCels(layerId: string, frameIndices: readonly number[]): boolean {
 		const layer = this.doc.layers.find((item) => item.id === layerId);
-		if (!layer || isGroupLayer(layer) || is3dLayer(layer)) return false;
+		if (!layer || isGroupLayer(layer) || is3dLayer(layer) || isAudioLayer(layer)) return false;
 		const frames = [...new Set(frameIndices)].filter(
 			(frame) =>
 				Number.isInteger(frame) &&
@@ -5638,7 +5708,7 @@ export class EditorState {
 	 */
 	tightenCel(layerId: string, frameIndex: number): boolean {
 		const layer = this.doc.layers.find((item) => item.id === layerId);
-		if (!layer || isGroupLayer(layer)) return false;
+		if (!layer || isGroupLayer(layer) || isAudioLayer(layer)) return false;
 		const cel = layer.cels[frameIndex] ?? null;
 		if (!cel) return false;
 		return tightenCelInPlace(cel);
@@ -5647,7 +5717,7 @@ export class EditorState {
 	/** Tightens the active paint cel; tilemap raster cels are rebuilt instead. */
 	tightenActiveCel(): boolean {
 		const layer = this.activeLayer;
-		if (!layer || isGroupLayer(layer) || isTilemapLayer(layer) || is3dLayer(layer)) return false;
+		if (!layer || isGroupLayer(layer) || isTilemapLayer(layer) || is3dLayer(layer) || isAudioLayer(layer)) return false;
 		const cel = layer.cels[this.activeFrame] ?? null;
 		if (!cel) return false;
 		return tightenCelInPlace(cel);
@@ -5656,7 +5726,7 @@ export class EditorState {
 	/** Snapshots a cel's pixels that currently sit outside the canvas. */
 	celOutsideCanvas(layerId: string, frameIndex: number): Cel | null {
 		const layer = this.doc.layers.find((item) => item.id === layerId);
-		if (!layer || isGroupLayer(layer) || isTilemapLayer(layer) || is3dLayer(layer)) return null;
+		if (!layer || isGroupLayer(layer) || isTilemapLayer(layer) || is3dLayer(layer) || isAudioLayer(layer)) return null;
 		const cel = layer.cels[frameIndex] ?? null;
 		if (!cel) return null;
 		return extractCelOutsideCanvas(cel, this.doc.width, this.doc.height);
@@ -5677,7 +5747,7 @@ export class EditorState {
 		outside: Cel | null,
 	): boolean {
 		const layer = this.doc.layers.find((item) => item.id === layerId);
-		if (!layer || isGroupLayer(layer) || isTilemapLayer(layer)) return false;
+		if (!layer || isGroupLayer(layer) || isTilemapLayer(layer) || isAudioLayer(layer)) return false;
 		let cel = layer.cels[frameIndex] ?? null;
 		if (!cel) {
 			if (!outside) return false;
@@ -5707,6 +5777,7 @@ export class EditorState {
 			!layer ||
 			isGroupLayer(layer) ||
 			isTilemapLayer(layer) ||
+			isAudioLayer(layer) ||
 			!frame
 		) {
 			return false;
@@ -5736,6 +5807,7 @@ export class EditorState {
 		if (
 			!layer ||
 			isGroupLayer(layer) ||
+			isAudioLayer(layer) ||
 			frameIndex < 0 ||
 			frameIndex >= this.doc.frames.length
 		) {
@@ -5757,7 +5829,9 @@ export class EditorState {
 	celCanvasPixels(layerId: string, frameIndex: number): Uint32Array {
 		const layer = this.doc.layers.find((item) => item.id === layerId);
 		const cel =
-			layer && !isGroupLayer(layer) ? (layer.cels[frameIndex] ?? null) : null;
+			layer && !isGroupLayer(layer) && !isAudioLayer(layer)
+				? (layer.cels[frameIndex] ?? null)
+				: null;
 		const width = this.doc.width;
 		const height = this.doc.height;
 		return cel
@@ -5783,6 +5857,7 @@ export class EditorState {
 		if (
 			!layer ||
 			isGroupLayer(layer) ||
+			isAudioLayer(layer) ||
 			frameIndex < 0 ||
 			frameIndex >= this.doc.frames.length
 		) {
@@ -5812,7 +5887,7 @@ export class EditorState {
 	): void {
 		const layer = this.doc.layers.find((item) => item.id === layerId);
 		const frame = this.doc.frames[frameIndex];
-		if (!layer || isGroupLayer(layer) || !frame) return;
+		if (!layer || isGroupLayer(layer) || isAudioLayer(layer) || !frame) return;
 
 		const value =
 			opacity === null || !Number.isFinite(opacity)
@@ -5846,7 +5921,7 @@ export class EditorState {
 	): void {
 		const layer = this.doc.layers.find((item) => item.id === layerId);
 		const frame = this.doc.frames[frameIndex];
-		if (!layer || isGroupLayer(layer) || !frame) return;
+		if (!layer || isGroupLayer(layer) || isAudioLayer(layer) || !frame) return;
 
 		const value =
 			zIndex === null || !Number.isFinite(zIndex)
@@ -6185,6 +6260,163 @@ export class EditorState {
 		this.structureRevision++;
 		this.revision++;
 		return true;
+	}
+
+	#nextAudioLayerName(): string {
+		const names = new Set(
+			this.doc.layers.map((layer) => layer.name.toLowerCase()),
+		);
+		let index = 1;
+		while (names.has(`audio layer ${index}`)) index++;
+		return `Audio Layer ${index}`;
+	}
+
+	/** Adds an empty audio layer at the bottom of the stack. */
+	addAudioLayer(): boolean {
+		if (this.doc.layers.length >= MAX_PROJECT_LAYERS) return false;
+		this.pushHistory("Add audio layer");
+		const layer = createAudioLayer(
+			this.#nextAudioLayerName(),
+			this.doc.frames.length,
+		);
+		this.doc.layers.unshift(layer);
+		this.#setActiveLayer(layer.id);
+		this.activeReferenceId = null;
+		this.active3dObjectId = null;
+		this.hovered3dObjectId = null;
+		this.structureRevision++;
+		this.revision++;
+		return true;
+	}
+
+	/**
+	 * Adds a decoded audio clip as a new audio layer. Used by the import
+	 * dialog and drag-and-drop audio imports.
+	 */
+	importAudioLayer(
+		source: AudioSource,
+		options: { name?: string } = {},
+	): string | null {
+		if (this.doc.layers.length >= MAX_PROJECT_LAYERS) return null;
+		this.pushHistory("Import audio layer");
+		const layer = createAudioLayer(
+			options.name?.trim().slice(0, 60) || this.#nextAudioLayerName(),
+			this.doc.frames.length,
+		);
+		layer.audio = source;
+		this.doc.layers.unshift(layer);
+		this.#setActiveLayer(layer.id);
+		this.activeReferenceId = null;
+		this.active3dObjectId = null;
+		this.hovered3dObjectId = null;
+		this.structureRevision++;
+		this.revision++;
+		return layer.id;
+	}
+
+	/** Assigns or clears the audio file on an existing audio layer. */
+	setAudioSource(layerId: string, source: AudioSource | null): boolean {
+		return this.updateAudioLayer(layerId, { audio: source });
+	}
+
+	/** Updates any audio layer properties in one undoable document edit. */
+	updateAudioLayer(
+		layerId: string,
+		patch: {
+			audio?: AudioSource | null;
+			audioStartFrame?: number;
+			audioGain?: number;
+			audioPan?: number;
+			audioSpeed?: number;
+		},
+	): boolean {
+		const layer = this.doc.layers.find((item) => item.id === layerId);
+		if (!layer || !isAudioLayer(layer)) return false;
+		const lastFrame = Math.max(0, this.doc.frames.length - 1);
+		const currentStart = Math.max(
+			0,
+			Math.min(
+				lastFrame,
+				Number.isFinite(Number(layer.audioStartFrame ?? 0))
+					? Math.round(Number(layer.audioStartFrame ?? 0))
+					: 0,
+			),
+		);
+		const nextStart =
+			patch.audioStartFrame !== undefined &&
+			Number.isFinite(patch.audioStartFrame)
+				? Math.max(0, Math.min(lastFrame, Math.round(patch.audioStartFrame)))
+				: currentStart;
+		const currentGain = audioLayerGain(layer);
+		const nextGain =
+			patch.audioGain !== undefined && Number.isFinite(patch.audioGain)
+				? Math.max(0, Math.min(2, patch.audioGain))
+				: currentGain;
+		const currentPan = audioLayerPan(layer);
+		const nextPan =
+			patch.audioPan !== undefined && Number.isFinite(patch.audioPan)
+				? Math.max(-1, Math.min(1, patch.audioPan))
+				: currentPan;
+		const currentSpeed = audioLayerSpeed(layer);
+		const nextSpeed =
+			patch.audioSpeed !== undefined && Number.isFinite(patch.audioSpeed)
+				? Math.max(0.25, Math.min(4, patch.audioSpeed))
+				: currentSpeed;
+		const currentAudio = layer.audio ?? null;
+		const nextAudio =
+			patch.audio === undefined ? currentAudio : patch.audio;
+		const sourceChanged = nextAudio !== currentAudio;
+		const startChanged = nextStart !== currentStart;
+		const gainChanged = nextGain !== currentGain;
+		const panChanged = nextPan !== currentPan;
+		const speedChanged = nextSpeed !== currentSpeed;
+		if (
+			!sourceChanged &&
+			!startChanged &&
+			!gainChanged &&
+			!panChanged &&
+			!speedChanged
+		) {
+			return false;
+		}
+
+		this.pushHistory("Edit audio layer");
+		if (sourceChanged) {
+			if (nextAudio) layer.audio = nextAudio;
+			else delete layer.audio;
+		}
+		if (nextStart === 0) delete layer.audioStartFrame;
+		else if (startChanged) layer.audioStartFrame = nextStart;
+		if (nextGain === 1) delete layer.audioGain;
+		else if (gainChanged) layer.audioGain = nextGain;
+		if (nextPan === 0) delete layer.audioPan;
+		else if (panChanged) layer.audioPan = nextPan;
+		if (nextSpeed === 1) delete layer.audioSpeed;
+		else if (speedChanged) layer.audioSpeed = nextSpeed;
+		// Changing an audio layer stops any stale preview and refreshes the row.
+		this.#clearAudioPreview();
+		if (sourceChanged || startChanged) this.structureRevision++;
+		this.revision++;
+		this.dirty = true;
+		this.modified = true;
+		return true;
+	}
+
+	/** Convenience setters for audio layer properties (undoable). */
+	setAudioStartFrame(layerId: string, frame: number): boolean {
+		return this.updateAudioLayer(layerId, { audioStartFrame: frame });
+	}
+
+	setAudioGain(layerId: string, gain: number): boolean {
+		return this.updateAudioLayer(layerId, { audioGain: gain });
+	}
+
+	setAudioPan(layerId: string, pan: number): boolean {
+		return this.updateAudioLayer(layerId, { audioPan: pan });
+	}
+
+	setAudioSpeed(layerId: string, speed: number): boolean {
+		return this.updateAudioLayer(layerId, { audioSpeed: speed });
 	}
 
 	/** Re-renders one or all frames of a 3D layer into its existing raster cels. */
@@ -6643,8 +6875,8 @@ export class EditorState {
 
 	/** Applies the tool best suited to the new active layer type. */
 	handleActiveLayerKindChange(
-		_previous: "pixel" | "group" | "tilemap" | "3d",
-		current: "pixel" | "group" | "tilemap" | "3d",
+		_previous: "pixel" | "group" | "tilemap" | "3d" | "audio",
+		current: "pixel" | "group" | "tilemap" | "3d" | "audio",
 	): void {
 		if (current === "3d") {
 			const scene = this.active3dScene;
@@ -7520,6 +7752,7 @@ export class EditorState {
 			layers.splice(index, end - index);
 		}
 		this.#pruneCelMeta(removedLayerIds, undefined);
+		if (removedLayerIds.size > 0) this.#stopAudioLayers(removedLayerIds);
 
 		if (layers.length > 0) {
 			this.#setActiveLayer(
@@ -7943,7 +8176,7 @@ export class EditorState {
 
 	clearLayer(): void {
 		const layer = this.activeLayer;
-		if (!layer || isGroupLayer(layer)) return;
+		if (!layer || isGroupLayer(layer) || isAudioLayer(layer)) return;
 		if (is3dLayer(layer)) {
 			if (!layer.scene3d || layer.scene3d.objects.length === 0) return;
 			this.pushHistory("Clear layer");
@@ -7977,7 +8210,8 @@ export class EditorState {
 	clearFrame(): void {
 		const frame = this.activeFrame;
 		const editableLayers = this.doc.layers.filter(
-			(layer) => !isGroupLayer(layer) && !is3dLayer(layer),
+			(layer) =>
+				!isGroupLayer(layer) && !is3dLayer(layer) && !isAudioLayer(layer),
 		);
 		const hasTilemap = editableLayers.some((layer) => isTilemapLayer(layer));
 		if (hasTilemap) {
@@ -8053,6 +8287,7 @@ export class EditorState {
 				isGroupLayer(layer) ||
 				isTilemapLayer(layer) ||
 				is3dLayer(layer) ||
+				isAudioLayer(layer) ||
 				layer.locked ||
 				!layer.visible
 			) {
@@ -8066,6 +8301,7 @@ export class EditorState {
 				!isGroupLayer(layer) &&
 				!isTilemapLayer(layer) &&
 				!is3dLayer(layer) &&
+				!isAudioLayer(layer) &&
 				layer.visible &&
 				!layer.locked,
 		);
@@ -8185,6 +8421,7 @@ export class EditorState {
 				!isGroupLayer(layer) &&
 				!isTilemapLayer(layer) &&
 				!is3dLayer(layer) &&
+				!isAudioLayer(layer) &&
 				layer.visible &&
 				!layer.locked,
 		);
@@ -8361,7 +8598,7 @@ export class EditorState {
 			const allSourceCels = new Map<string, Cel | null>();
 			const allSourceGrids = new Map<string, TilemapCel | null>();
 			for (const layer of doc.layers) {
-				if (isGroupLayer(layer)) continue;
+				if (isGroupLayer(layer) || isAudioLayer(layer)) continue;
 				allSourceCels.set(layer.id, layer.cels[frameIndex] ?? null);
 				if (isTilemapLayer(layer)) {
 					allSourceGrids.set(
@@ -8383,6 +8620,14 @@ export class EditorState {
 
 			for (const layer of doc.layers) {
 				if (isGroupLayer(layer)) continue;
+				if (isAudioLayer(layer)) {
+					layer.cels.splice(
+						frameIndex,
+						0,
+						...Array.from({ length: generatedCount }, () => null),
+					);
+					continue;
+				}
 				const sourceCel = allSourceCels.get(layer.id) ?? null;
 				const insertedCels: Cel[] = [];
 				if (targetIds.has(layer.id)) {
@@ -8453,6 +8698,10 @@ export class EditorState {
 				}
 				for (const layer of doc.layers) {
 					if (isGroupLayer(layer)) continue;
+					if (isAudioLayer(layer)) {
+						for (let extra = 0; extra < appendCount; extra++) layer.cels.push(null);
+						continue;
+					}
 					const currentCel = layer.cels[frameIndex] ?? null;
 					const isTarget = targetIds.has(layer.id);
 					for (let extra = 0; extra < appendCount; extra++) {
@@ -8546,6 +8795,7 @@ export class EditorState {
 		const oldHeight = this.doc.height;
 		this.pushHistory(label);
 		for (const layer of this.doc.layers) {
+			if (isAudioLayer(layer)) continue;
 			if (is3dLayer(layer)) {
 				// 3D layers re-render from their scene after the canvas changes;
 				// resampling their cached raster would double-resample them.
@@ -8819,6 +9069,91 @@ export class EditorState {
 		);
 	}
 
+	/** Stops any audio selection preview or animation audio playback. */
+	stopPlaybackAudio(): void {
+		this.#audioPreviewToken++;
+		stopAudioPlayback();
+		this.audioPlayheadTime = null;
+	}
+
+	/** Stops preview voices for a set of layers (used when muting) without clearing time. */
+	#stopAudioLayers(ids: Iterable<string>): void {
+		stopAudioLayers(ids);
+	}
+
+	#clearAudioPreview(): void {
+		this.stopPlaybackAudio();
+	}
+
+	/**
+	 * Plays unmuted audio layers over the currently selected frame range. Called
+	 * automatically whenever a new frame selection is made.
+	 */
+	playSelectionAudio(): boolean {
+		if (this.playing) return false;
+		this.#audioPreviewToken++;
+		const range = audioSelectionTimeRange(
+			this.doc,
+			this.selectedFrameIndices,
+		);
+		if (!range) {
+			stopAudioPlayback();
+			this.audioPlayheadTime = null;
+			return false;
+		}
+		const token = this.#audioPreviewToken;
+		const started = playAudioRange(this.doc, range.start, range.end, {
+			onTime: (time) => {
+				if (token !== this.#audioPreviewToken) return;
+				this.audioPlayheadTime = time;
+			},
+		});
+		if (!started) {
+			this.audioPlayheadTime = null;
+			return false;
+		}
+		return true;
+	}
+
+	#previewSelectedAudio(): void {
+		if (this.playing) return;
+		this.playSelectionAudio();
+	}
+
+	/** Starts audio playback in sync with the running animation sequence. */
+	#startPlaybackAudio(): void {
+		this.#audioPreviewToken++;
+		const token = this.#audioPreviewToken;
+		const frames = this.animationFrameIndices;
+		if (frames.length === 0 || this.doc.frames.length === 0) {
+			stopAudioPlayback();
+			this.audioPlayheadTime = null;
+			return;
+		}
+		const sorted = [...frames].sort((a, b) => a - b);
+		const startTime = audioFrameTime(
+			this.doc,
+			Math.max(
+				sorted[0]!,
+				Math.min(sorted[sorted.length - 1]!, this.activeFrame),
+			),
+		);
+		const endTime = Math.max(
+			startTime,
+			audioFrameTime(this.doc, sorted[sorted.length - 1]! + 1),
+		);
+		const loopStart = audioFrameTime(this.doc, sorted[0]!);
+		const started = playAudioRange(this.doc, startTime, endTime, {
+			loop: this.animationLoop && !this.activeTag?.repeat,
+			loopStart,
+			onTime: (time) => {
+				if (token !== this.#audioPreviewToken) return;
+				this.audioPlayheadTime = time;
+			},
+		});
+		if (!started) this.audioPlayheadTime = null;
+	}
+
 	selectFrame(
 		index: number,
 		options: { extend?: boolean; preserveSelection?: boolean } = {},
@@ -8841,6 +9176,7 @@ export class EditorState {
 			this.frameSelection = this.doc.frames
 				.slice(start, end + 1)
 				.map((frame) => frame.id);
+			this.#previewSelectedAudio();
 			return;
 		}
 
@@ -8861,6 +9197,7 @@ export class EditorState {
 		this.activeFrame = next;
 		this.frameSelection = [nextId];
 		this.#frameAnchorId = nextId;
+		this.#previewSelectedAudio();
 	}
 
 	selectFrameRange(start: number, end: number): void {
@@ -8876,12 +9213,14 @@ export class EditorState {
 			.slice(from, to + 1)
 			.map((frame) => frame.id);
 		this.#frameAnchorId = this.doc.frames[from]!.id;
+		this.#previewSelectedAudio();
 	}
 
 	selectAllFrames(): void {
 		this.activeTagId = null;
 		this.frameSelection = this.doc.frames.map((frame) => frame.id);
 		this.#frameAnchorId = this.doc.frames[0]?.id ?? null;
+		this.#previewSelectedAudio();
 	}
 
 	isFrameSelected(index: number): boolean {
@@ -9040,6 +9379,10 @@ export class EditorState {
 			this.doc.frames.splice(target, 0, frame);
 			for (const layer of this.doc.layers) {
 				if (isGroupLayer(layer)) continue;
+				if (isAudioLayer(layer)) {
+					layer.cels.splice(target, 0, null);
+					continue;
+				}
 				const sourceCel = source.cels.get(layer.id) ?? null;
 				let cel: Cel = createEmptyCel();
 				if (sourceCel) {
@@ -9163,6 +9506,10 @@ export class EditorState {
 			this.doc.frames.splice(target, 0, frame);
 			for (const layer of this.doc.layers) {
 				if (isGroupLayer(layer)) continue;
+				if (isAudioLayer(layer)) {
+					layer.cels.splice(target, 0, null);
+					continue;
+				}
 				const sourceCel = layer.cels[sourceIndex] ?? null;
 				layer.cels.splice(
 					target,
@@ -9614,6 +9961,10 @@ export class EditorState {
 		this.doc.frames.splice(index, 0, frame);
 		for (const layer of this.doc.layers) {
 			if (isGroupLayer(layer)) continue;
+			if (isAudioLayer(layer)) {
+				layer.cels.splice(index, 0, null);
+				continue;
+			}
 			// A continuous layer links its new cel to the active frame so the two
 			// stay in sync. If both cells were sparse, create one shared empty cel.
 			const continuous = layer.continuous === true;
@@ -9683,6 +10034,7 @@ export class EditorState {
 		this.#playbackSequence = [];
 		this.#playbackCursor = -1;
 		this.#playbackLoop = true;
+		this.stopPlaybackAudio();
 	}
 
 	togglePlayback(): void {
@@ -9698,6 +10050,7 @@ export class EditorState {
 		}
 		this.preparePlayback();
 		this.playing = true;
+		this.#startPlaybackAudio();
 	}
 }
 

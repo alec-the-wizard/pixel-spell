@@ -471,6 +471,27 @@ export interface Cel {
 	linkSetId?: string;
 }
 
+/**
+ * One imported audio clip attached to an audio layer. Encoded bytes and peaks
+ * are immutable and shared across history snapshots, project saves, and file
+ * undo entries.
+ */
+export interface AudioSource {
+	/** Original file name, shown in the audio layer properties dialog. */
+	name: string;
+	mime: string;
+	/** Original compressed/container bytes embedded in the project file. */
+	bytes: Uint8Array;
+	/** Clip length in seconds. */
+	duration: number;
+	/** Normalized 0..1 waveform peaks sampled across the clip. */
+	peaks: number[];
+	/** Source sample rate when known. */
+	sampleRate?: number;
+	/** Source channel count when known. */
+	channels?: number;
+}
+
 export interface Layer {
 	id: string;
 	name: string;
@@ -518,6 +539,18 @@ export interface Layer {
 	is3d?: boolean;
 	/** Shared 3D scene for a 3D layer (camera, environment, objects, tracks). */
 	scene3d?: Scene3DData;
+	/** True when this layer plays an audio clip in sync with the timeline. */
+	isAudio?: boolean;
+	/** Imported audio clip; an audio layer may be empty (no sound set yet). */
+	audio?: AudioSource;
+	/** Zero-based frame where the clip starts. Missing means frame 0. */
+	audioStartFrame?: number;
+	/** Playback gain multiplier (0–2). Missing means 1. */
+	audioGain?: number;
+	/** Stereo pan from -1 (left) to 1 (right). Missing means centered. */
+	audioPan?: number;
+	/** Playback speed multiplier (0.25–4). Missing means 1. */
+	audioSpeed?: number;
 }
 
 /** Per-cel presentation properties (opacity and stacking order). */

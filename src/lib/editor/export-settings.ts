@@ -73,6 +73,7 @@ export interface ExportConfig {
 	videoBackground: ExportBackground;
 	videoQuality: number;
 	videoFileName: string;
+	videoIncludeAudio: boolean;
 	iconFormat: IconFormat;
 	iconFrame: number;
 	iconBackground: ExportBackground;
@@ -119,6 +120,7 @@ export const DEFAULT_EXPORT_CONFIG: ExportConfig = {
 	videoBackground: "transparent",
 	videoQuality: 90,
 	videoFileName: "pixel-spell.gif",
+	videoIncludeAudio: false,
 	iconFormat: "ico",
 	iconFrame: 0,
 	iconBackground: "transparent",
@@ -375,6 +377,9 @@ export function sanitizeExportConfigPartial(
 			set("videoFileName", name.replace(/[\r\n]/g, " ").slice(0, 120));
 		}
 	}
+	if ("videoIncludeAudio" in source) {
+		set("videoIncludeAudio", readBool(source.videoIncludeAudio));
+	}
 
 	if ("iconFormat" in source) {
 		set("iconFormat", readEnum(source.iconFormat, ICON_FORMAT_IDS));
@@ -452,6 +457,7 @@ export function parseExportSettingsIni(text: string): PartialExportConfig {
 	pick("video", ["background"], "videoBackground");
 	pick("video", ["quality"], "videoQuality");
 	pick("video", ["fileName"], "videoFileName");
+	pick("video", ["includeAudio"], "videoIncludeAudio");
 
 	pick("icon", ["format"], "iconFormat");
 	pick("icon", ["frame"], "iconFrame");
@@ -535,6 +541,7 @@ export function serializeExportConfig(config: ExportConfig): string {
 					["background", full.videoBackground],
 					["quality", full.videoQuality],
 					["fileName", full.videoFileName],
+					["includeAudio", full.videoIncludeAudio],
 				],
 			},
 			{

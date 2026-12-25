@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+	import BellPlus from "@lucide/svelte/icons/bell-plus";
 	import Blend from "@lucide/svelte/icons/blend";
 	import Blocks from "@lucide/svelte/icons/blocks";
 	import Box from "@lucide/svelte/icons/box";
@@ -50,6 +51,14 @@
 	import { Button } from "$lib/components/ui/button/index.js";
 	import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
 	import { BLEND_MODE_LABELS } from "$lib/editor/blend.js";
+	import {
+		AUDIO_IMPORT_ACCEPT,
+		audioLayerGain,
+		audioLayerPan,
+		audioLayerSpeed,
+		isAudioLayer,
+		loadAudioSource,
+	} from "$lib/editor/audio.js";
 	import { isGroupLayer } from "$lib/editor/doc.js";
 	import { editor } from "$lib/editor/editor.svelte.js";
 	import { preferences } from "$lib/editor/preferences.svelte.js";
@@ -66,6 +75,7 @@
 		Layer,
 	} from "$lib/editor/types.js";
 	import { cn } from "$lib/utils.js";
+	import AudioVisualizer from "./AudioVisualizer.svelte";
 	import CelThumb from "./CelThumb.svelte";
 
 	let {
@@ -117,6 +127,7 @@
 	} = $props();
 
 	let isGroup = $derived(isGroupLayer(layer));
+	let isAudio = $derived(isAudioLayer(layer));
 	let activeRow = $derived(layer.id === editor.activeLayerId);
 	let uiScale = $derived(preferences.scale);
 
@@ -139,6 +150,37 @@
 	let trailingFrames = $derived(
 		Math.max(0, editor.doc.frames.length - 1 - lastFrame),
 	);
+	let visibleFrameSpan = $derived(
+		Math.max(1, lastFrame >= firstFrame ? lastFrame - firstFrame + 1 : 0),
+	);
+
+	let audioInput = $state<HTMLInputElement | undefined>();
+	let audioBusy = $state(false);
+
+	function pickAudioFile(): void {
+		audioInput?.click();
+	}
+
+	async function handleAudioInput(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = "";
+		if (!file) return;
+		audioBusy = true;
+		try {
+			const bytes = new Uint8Array(await file.arrayBuffer());
+			const source = await loadAudioSource(bytes, file.name, file.type);
+			editor.setAudioSource(layer.id, source);
+		} catch (error) {
+			window.alert(
+				error instanceof Error
+					? error.message
+					: "This audio file could not be read.",
+			);
+		} finally {
+			audioBusy = false;
+		}
+	}
 
 	let headerBackground = $derived.by(() => {
 		if (selectedRow || !layer.color) return undefined;
@@ -200,6 +242,17 @@
 	}
 
 	function subtitle(): string {
+		if (isAudio) {
+			if (!layer.audio) return "Audio ? no sound";
+			const parts = [layer.audio.name];
+			const gain = Math.round(audioLayerGain(layer) * 100);
+			if (gain !== 100) parts.push(`gain ${gain}%`);
+			const pan = Math.round(audioLayerPan(layer) * 100);
+			if (pan !== 0) parts.push(`pan ${pan > 0 ? "+" : ""}${pan}`);
+			const speed = audioLayerSpeed(layer);
+			if (speed !== 1) parts.push(`speed ${speed.toFixed(2)}?`);
+			return parts.join(" ? ");
+		}
 		const parts = [`${Math.round(layer.opacity * 100)}%`];
 		const mode = layer.blendMode ?? "normal";
 		if (mode !== "normal") parts.push(BLEND_MODE_LABELS[mode]);
@@ -534,8 +587,21 @@
 						"size-7 shrink-0",
 						layer.visible ? "text-foreground" : "text-muted-foreground",
 					)}
-					title={layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`}
-					aria-label={layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`}
+					title={isAudio
+						? layer.visible
+							? `Mute ${layer.name}`
+							: `Unmute ${layer.name}`
+						: layer.visible
+							? `Hide ${layer.name}`
+							: `Show ${layer.name}`}
+					aria-label={isAudio
+						? layer.visible
+							? `Mute ${layer.name}`
+							: `Unmute ${layer.name}`
+						: layer.visible
+							? `Hide ${layer.name}`
+							: `Show ${layer.name}`}
+					aria-pressed={isAudio ? layer.visible : undefined}
 					data-layer-control
 					onclick={() => editor.toggleLayerVisibility(layer.id)}
 				>
@@ -618,8 +684,21 @@
 						"size-7 shrink-0",
 						layer.visible ? "text-foreground" : "text-muted-foreground",
 					)}
-					title={layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`}
-					aria-label={layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`}
+					title={isAudio
+						? layer.visible
+							? `Mute ${layer.name}`
+							: `Unmute ${layer.name}`
+						: layer.visible
+							? `Hide ${layer.name}`
+							: `Show ${layer.name}`}
+					aria-label={isAudio
+						? layer.visible
+							? `Mute ${layer.name}`
+							: `Unmute ${layer.name}`
+						: layer.visible
+							? `Hide ${layer.name}`
+							: `Show ${layer.name}`}
+					aria-pressed={isAudio ? layer.visible : undefined}
 					data-layer-control
 					onclick={() => editor.toggleLayerVisibility(layer.id)}
 				>
@@ -652,7 +731,7 @@
 					{/if}
 				</Button>
 
-				{#if !isGroup}
+				{#if !isGroup && !isAudio}
 					<Button
 						variant="ghost"
 						size="icon-xs"
@@ -696,105 +775,153 @@
 			</div>
 		</th>
 
-		{#if firstFrame > 0}
+		{#if isAudio}
+			{#if firstFrame > 0}
+				<td
+					colspan={firstFrame}
+					class="h-14 border-b"
+					style:background={layer.color ? layerTint(layer.color, 9) : undefined}
+				></td>
+			{/if}
 			<td
-				colspan={firstFrame}
-				class="h-14 border-b"
+				colspan={visibleFrameSpan}
+				class="relative h-14 border-b border-r p-0"
 				style:background={layer.color ? layerTint(layer.color, 9) : undefined}
-			></td>
-		{/if}
-
-		{#each visibleFrames as frame, offset (frame.id)}
-			{@const index = firstFrame + offset}
-			{@const activeFrame = index === editor.activeFrame}
-			{@const activeCel = activeRow && activeFrame}
-			{@const selectedFrame = editor.isFrameSelected(index)}
-			{@const selectedCel = selectedRow || selectedFrame}
-			{@const cel = layer.cels[index] ?? null}
-			{@const celProps = editor.getCelProps(layer.id, index)}
-			{@const celLink = editor.getCelLinkInfo(layer.id, index)}
-			{@const linkedLeft = editor.isCelLinkedTo(layer.id, index, -1)}
-			{@const linkedRight = editor.isCelLinkedTo(layer.id, index, 1)}
-
-			<td
-				class={cn(
-					"relative h-14 w-14 min-w-14 border-b border-r",
-					selectedCel && "bg-primary/15",
-				)}
-				style:background={cellBackground(selectedCel)}
-				onpointerenter={() => onCelPointerEnter(layer.id, index)}
+				oncontextmenu={(event) => onLayerContextMenu(event, layer)}
 			>
-				{#if linkedLeft}
-					<span
-						class="pointer-events-none absolute left-0 top-1/2 h-0.5 w-2 -translate-y-1/2 rounded-full bg-blue-500"
-						style:background={celLink?.color ?? undefined}
-						aria-hidden="true"
-					></span>
-				{/if}
-				{#if linkedRight}
-					<span
-						class="pointer-events-none absolute right-0 top-1/2 h-0.5 w-2 -translate-y-1/2 rounded-full bg-blue-500"
-						style:background={celLink?.color ?? undefined}
-						aria-hidden="true"
-					></span>
-				{/if}
-
-				<div class="absolute inset-0 flex items-center justify-center">
-					<button
-						type="button"
-						class={cn(
-							"checkerboard relative size-11 select-none overflow-hidden rounded-md transition-colors",
-							activeCel
-								? "border-2 border-primary"
-								: "border border-border/60 hover:border-muted-foreground/40",
-						)}
-						onpointerdown={(event) => onCelPointerDown(event, layer.id, index)}
-						onclick={(event) => {
-							// Mouse selection happens on pointerdown so dragging a block
-							// works; keep keyboard activation working.
-							if (event.detail === 0) editor.selectCel(layer.id, index);
-						}}
-						ondblclick={() => onCelDoubleClick?.(layer.id, index)}
-						oncontextmenu={(event) => onCelContextMenu(event, layer.id, index)}
-						aria-label={`${layer.name}, frame ${index + 1}`}
-						aria-pressed={activeCel}
-						title={`${layer.name} · frame ${index + 1}${editor.tagsAtFrame(index).length ? ` · ${editor.tagsAtFrame(index).map((tag) => tag.name).join(", ")}` : ""} · ${Math.round(editor.frameDurationAt(index))} ms${cel && (cel.x !== 0 || cel.y !== 0 || cel.width !== editor.doc.width || cel.height !== editor.doc.height) ? ` · offset ${cel.x}, ${cel.y} · ${cel.width}×${cel.height}` : ""}${celLink ? ` · linked with frame${celLink.members.length === 2 ? "" : "s"} ${celLink.members.map((member) => member + 1).join(", ")}` : ""}`}
-					>
-						<CelThumb {layer} frame={index} />
-					</button>
-				</div>
-
-				{#if celLink}
-					<span
-						class="pointer-events-none absolute right-0 top-0 z-10 flex size-4 items-center justify-center rounded-bl border border-border bg-background/90 shadow-sm"
-						style:color={celLink.color}
-						title={`Linked with frames ${celLink.members.map((member) => member + 1).join(", ")}`}
-					>
-						<Link2 class="size-3" aria-label="Linked cel" />
-					</span>
-				{/if}
-				{#if celProps?.opacity !== undefined}
-					<span
-						class="pointer-events-none absolute bottom-0 left-0 z-10 flex size-4 items-center justify-center rounded border bg-background/90 shadow-sm"
-					>
-						<Opacity
-							class="size-3 text-primary"
-							aria-label="Custom cel opacity"
+				{#if layer.audio}
+					<AudioVisualizer
+						{layer}
+						{firstFrame}
+						lastFrame={Math.max(firstFrame, lastFrame)}
+					/>
+				{:else}
+					<div class="absolute inset-0 flex items-center justify-center gap-2 px-2">
+						<button
+							type="button"
+							class="flex h-9 max-w-full items-center gap-1.5 rounded-md border border-dashed border-border bg-background/70 px-3 text-xs font-medium text-muted-foreground outline-none transition-colors hover:border-primary/50 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+							title="Import audio file"
+							aria-label={`Import audio file into ${layer.name}`}
+							disabled={audioBusy}
+							onclick={pickAudioFile}
+						>
+							<BellPlus class="size-4 shrink-0 text-primary" />
+							<span class="truncate">
+								{audioBusy ? "Reading audio…" : "Import audio file"}
+							</span>
+						</button>
+						<input
+							bind:this={audioInput}
+							type="file"
+							accept={AUDIO_IMPORT_ACCEPT}
+							class="hidden"
+							aria-label={`Choose audio file for ${layer.name}`}
+							onchange={handleAudioInput}
 						/>
-					</span>
-				{/if}
-				{#if celProps?.zIndex !== undefined}
-					<span
-						class="pointer-events-none absolute bottom-0 right-0 z-10 flex size-4 items-center justify-center rounded border bg-background/90 shadow-sm"
-					>
-						<LetterZ
-							class="size-3 text-primary"
-							aria-label="Custom cel z-index"
-						/>
-					</span>
+					</div>
 				{/if}
 			</td>
-		{/each}
+		{:else}
+			{#if firstFrame > 0}
+				<td
+					colspan={firstFrame}
+					class="h-14 border-b"
+					style:background={layer.color ? layerTint(layer.color, 9) : undefined}
+				></td>
+			{/if}
+
+			{#each visibleFrames as frame, offset (frame.id)}
+				{@const index = firstFrame + offset}
+				{@const activeFrame = index === editor.activeFrame}
+				{@const activeCel = activeRow && activeFrame}
+				{@const selectedFrame = editor.isFrameSelected(index)}
+				{@const selectedCel = selectedRow || selectedFrame}
+				{@const cel = layer.cels[index] ?? null}
+				{@const celProps = editor.getCelProps(layer.id, index)}
+				{@const celLink = editor.getCelLinkInfo(layer.id, index)}
+				{@const linkedLeft = editor.isCelLinkedTo(layer.id, index, -1)}
+				{@const linkedRight = editor.isCelLinkedTo(layer.id, index, 1)}
+
+				<td
+					class={cn(
+						"relative h-14 w-14 min-w-14 border-b border-r",
+						selectedCel && "bg-primary/15",
+					)}
+					style:background={cellBackground(selectedCel)}
+					onpointerenter={() => onCelPointerEnter(layer.id, index)}
+				>
+					{#if linkedLeft}
+						<span
+							class="pointer-events-none absolute left-0 top-1/2 h-0.5 w-2 -translate-y-1/2 rounded-full bg-blue-500"
+							style:background={celLink?.color ?? undefined}
+							aria-hidden="true"
+						></span>
+					{/if}
+					{#if linkedRight}
+						<span
+							class="pointer-events-none absolute right-0 top-1/2 h-0.5 w-2 -translate-y-1/2 rounded-full bg-blue-500"
+							style:background={celLink?.color ?? undefined}
+							aria-hidden="true"
+						></span>
+					{/if}
+
+					<div class="absolute inset-0 flex items-center justify-center">
+						<button
+							type="button"
+							class={cn(
+								"checkerboard relative size-11 select-none overflow-hidden rounded-md transition-colors",
+								activeCel
+									? "border-2 border-primary"
+									: "border border-border/60 hover:border-muted-foreground/40",
+							)}
+							onpointerdown={(event) => onCelPointerDown(event, layer.id, index)}
+							onclick={(event) => {
+								// Mouse selection happens on pointerdown so dragging a block
+								// works; keep keyboard activation working.
+								if (event.detail === 0) editor.selectCel(layer.id, index);
+							}}
+							ondblclick={() => onCelDoubleClick?.(layer.id, index)}
+							oncontextmenu={(event) => onCelContextMenu(event, layer.id, index)}
+							aria-label={`${layer.name}, frame ${index + 1}`}
+							aria-pressed={activeCel}
+							title={`${layer.name} · frame ${index + 1}${editor.tagsAtFrame(index).length ? ` · ${editor.tagsAtFrame(index).map((tag) => tag.name).join(", ")}` : ""} · ${Math.round(editor.frameDurationAt(index))} ms${cel && (cel.x !== 0 || cel.y !== 0 || cel.width !== editor.doc.width || cel.height !== editor.doc.height) ? ` · offset ${cel.x}, ${cel.y} · ${cel.width}×${cel.height}` : ""}${celLink ? ` · linked with frame${celLink.members.length === 2 ? "" : "s"} ${celLink.members.map((member) => member + 1).join(", ")}` : ""}`}
+						>
+							<CelThumb {layer} frame={index} />
+						</button>
+					</div>
+
+					{#if celLink}
+						<span
+							class="pointer-events-none absolute right-0 top-0 z-10 flex size-4 items-center justify-center rounded-bl border border-border bg-background/90 shadow-sm"
+							style:color={celLink.color}
+							title={`Linked with frames ${celLink.members.map((member) => member + 1).join(", ")}`}
+						>
+							<Link2 class="size-3" aria-label="Linked cel" />
+						</span>
+					{/if}
+					{#if celProps?.opacity !== undefined}
+						<span
+							class="pointer-events-none absolute bottom-0 left-0 z-10 flex size-4 items-center justify-center rounded border bg-background/90 shadow-sm"
+						>
+							<Opacity
+								class="size-3 text-primary"
+								aria-label="Custom cel opacity"
+							/>
+						</span>
+					{/if}
+					{#if celProps?.zIndex !== undefined}
+						<span
+							class="pointer-events-none absolute bottom-0 right-0 z-10 flex size-4 items-center justify-center rounded border bg-background/90 shadow-sm"
+						>
+							<LetterZ
+								class="size-3 text-primary"
+								aria-label="Custom cel z-index"
+							/>
+						</span>
+					{/if}
+				</td>
+			{/each}
+		{/if}
 
 		{#if trailingFrames > 0}
 			<td
