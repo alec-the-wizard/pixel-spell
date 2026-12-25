@@ -47,6 +47,7 @@ const GLOBAL_SECTIONS = [
 	"general",
 	"theme",
 	"canvas",
+	"accessibility",
 	"grid",
 	"view",
 	"tools",
@@ -155,6 +156,10 @@ export function serializeGlobalSettingsIni(): string {
 					["checkerPixelWidth", preferences.checkerPixelWidth],
 					["checkerPixelHeight", preferences.checkerPixelHeight],
 				],
+			},
+			{
+				name: "accessibility",
+				entries: [["reducedMotion", preferences.reducedMotion]],
 			},
 			{
 				name: "grid",
@@ -420,6 +425,11 @@ export function applyGlobalSettingsIni(text: string): GlobalSettingsImportResult
 				normalizeCheckerPixelSize(value, preferences.checkerPixelHeight),
 			),
 		{ min: 0, max: 1000, integer: true },
+	);
+
+	// Accessibility preferences.
+	boolValue("accessibility", "reducedMotion", (value) =>
+		preferences.setReducedMotion(value),
 	);
 
 	// Grid.

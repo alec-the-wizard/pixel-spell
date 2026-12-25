@@ -252,6 +252,7 @@ interface StoredPreferences {
 	checkerDark: string;
 	checkerPixelWidth: number;
 	checkerPixelHeight: number;
+	reducedMotion: boolean;
 }
 
 function legacyThemeMode(): ThemeMode {
@@ -276,6 +277,7 @@ function loadPreferences(): StoredPreferences {
 		checkerDark: DEFAULT_CHECKER_DARK,
 		checkerPixelWidth: DEFAULT_CHECKER_PIXEL_WIDTH,
 		checkerPixelHeight: DEFAULT_CHECKER_PIXEL_HEIGHT,
+		reducedMotion: false,
 	};
 	try {
 		const raw = localStorage.getItem(PREFERENCES_STORAGE_KEY);
@@ -309,6 +311,10 @@ function loadPreferences(): StoredPreferences {
 				source.checkerPixelHeight,
 				DEFAULT_CHECKER_PIXEL_HEIGHT,
 			),
+			reducedMotion:
+				typeof source.reducedMotion === "boolean"
+					? source.reducedMotion
+					: defaults.reducedMotion,
 		};
 	} catch {
 		return defaults;
@@ -325,6 +331,7 @@ class PreferencesState {
 	checkerDark = $state(DEFAULT_CHECKER_DARK);
 	checkerPixelWidth = $state(DEFAULT_CHECKER_PIXEL_WIDTH);
 	checkerPixelHeight = $state(DEFAULT_CHECKER_PIXEL_HEIGHT);
+	reducedMotion = $state(false);
 
 	constructor() {
 		const stored = loadPreferences();
@@ -337,6 +344,7 @@ class PreferencesState {
 		this.checkerDark = stored.checkerDark;
 		this.checkerPixelWidth = stored.checkerPixelWidth;
 		this.checkerPixelHeight = stored.checkerPixelHeight;
+		this.reducedMotion = stored.reducedMotion;
 	}
 
 	/** Root font-size multiplier applied to the workspace. */
@@ -394,9 +402,16 @@ class PreferencesState {
 		);
 	}
 
+	get accessibilityIsDefault(): boolean {
+		return !this.reducedMotion;
+	}
+
 	get allDefault(): boolean {
 		return (
-			this.generalIsDefault && this.themeIsDefault && this.canvasIsDefault
+			this.generalIsDefault &&
+			this.themeIsDefault &&
+			this.canvasIsDefault &&
+			this.accessibilityIsDefault
 		);
 	}
 
@@ -411,6 +426,7 @@ class PreferencesState {
 			checkerDark: this.checkerDark,
 			checkerPixelWidth: this.checkerPixelWidth,
 			checkerPixelHeight: this.checkerPixelHeight,
+			reducedMotion: this.reducedMotion,
 		};
 		try {
 			localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(payload));
@@ -492,6 +508,12 @@ class PreferencesState {
 		this.#persist();
 	}
 
+	setReducedMotion(enabled: boolean): void {
+		if (enabled === this.reducedMotion) return;
+		this.reducedMotion = enabled;
+		this.#persist();
+	}
+
 	swapCheckerColors(): void {
 		if (this.checkerLight === this.checkerDark) return;
 		const light = this.checkerLight;
@@ -521,6 +543,11 @@ class PreferencesState {
 		this.#persist();
 	}
 
+	resetAccessibility(): void {
+		this.reducedMotion = false;
+		this.#persist();
+	}
+
 	resetAll(): void {
 		this.uiScale = UI_SCALE_MIN;
 		this.openLastProjectOnStartup = false;
@@ -531,6 +558,7 @@ class PreferencesState {
 		this.checkerDark = DEFAULT_CHECKER_DARK;
 		this.checkerPixelWidth = DEFAULT_CHECKER_PIXEL_WIDTH;
 		this.checkerPixelHeight = DEFAULT_CHECKER_PIXEL_HEIGHT;
+		this.reducedMotion = false;
 		this.#persist();
 	}
 }

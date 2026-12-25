@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Accessibility from "@lucide/svelte/icons/accessibility";
 	import ArrowLeftRight from "@lucide/svelte/icons/arrow-left-right";
 	import Check from "@lucide/svelte/icons/check";
 	import Download from "@lucide/svelte/icons/download";
@@ -50,7 +51,13 @@
 
 	let { open = $bindable(false) } = $props();
 
-	type CategoryId = "general" | "theme" | "canvas" | "presets" | "reset";
+	type CategoryId =
+		| "general"
+		| "theme"
+		| "canvas"
+		| "accessibility"
+		| "presets"
+		| "reset";
 
 	const CATEGORIES: {
 		id: CategoryId;
@@ -75,6 +82,12 @@
 			label: "Canvas",
 			description: "Checkerboard behavior and colors.",
 			icon: Grid2x2,
+		},
+		{
+			id: "accessibility",
+			label: "Accessibility",
+			description: "Motion and comfort settings.",
+			icon: Accessibility,
 		},
 		{
 			id: "presets",
@@ -137,7 +150,7 @@
 	];
 
 	const RESET_SECTIONS: {
-		id: "general" | "theme" | "canvas";
+		id: "general" | "theme" | "canvas" | "accessibility";
 		label: string;
 		description: string;
 		isDefault: () => boolean;
@@ -163,6 +176,13 @@
 			description: "Checkerboard behavior and colors.",
 			isDefault: () => preferences.canvasIsDefault,
 			reset: () => preferences.resetCanvas(),
+		},
+		{
+			id: "accessibility",
+			label: "Accessibility",
+			description: "Reduced motion setting.",
+			isDefault: () => preferences.accessibilityIsDefault,
+			reset: () => preferences.resetAccessibility(),
 		},
 	];
 
@@ -312,6 +332,11 @@
 		);
 		preferences.setCheckerPixelHeight(value);
 		checkerHeightText = String(preferences.checkerPixelHeight);
+	}
+
+	function handleReducedMotionChange(event: Event): void {
+		const input = event.currentTarget as HTMLInputElement;
+		preferences.setReducedMotion(input.checked);
 	}
 </script>
 
@@ -639,6 +664,29 @@
 									</div>
 								</section>
 							</div>
+						{:else if activeCategory === "accessibility"}
+							<div class="grid gap-3">
+								<section class="rounded-lg border">
+									<label
+										class="flex cursor-pointer items-start justify-between gap-3 p-3"
+									>
+										<span class="grid gap-0.5">
+											<span class="text-xs font-medium">Reduced motion</span>
+											<span class="text-[0.625rem] text-muted-foreground">
+												Disable smooth sliding animations when the Timeline,
+												Tileset, and 3D Objects panels are shown or hidden.
+											</span>
+										</span>
+										<input
+											type="checkbox"
+											class="mt-0.5 size-4 shrink-0 cursor-pointer accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+											checked={preferences.reducedMotion}
+											onchange={handleReducedMotionChange}
+											aria-label="Reduced motion"
+										/>
+									</label>
+								</section>
+							</div>
 						{:else if activeCategory === "presets"}
 							<div class="grid gap-3">
 								<section class="grid gap-3 rounded-lg border p-3">
@@ -742,8 +790,8 @@
 									<div class="grid gap-0.5">
 										<span class="text-xs font-medium">Reset all settings</span>
 										<span class="text-[0.625rem] text-muted-foreground">
-											Restore General, Theme, and Canvas preferences to their
-											defaults.
+											Restore General, Theme, Canvas, and Accessibility preferences
+											to their defaults.
 										</span>
 									</div>
 									<Button

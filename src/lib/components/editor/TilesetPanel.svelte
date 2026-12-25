@@ -208,6 +208,16 @@
 		>
 			<Settings2 class="size-3.5" />
 		</Button>
+		<Button
+			variant="ghost"
+			size="icon-xs"
+			class="shrink-0 text-muted-foreground"
+			onclick={() => editor.setShowTileset(false)}
+			title="Hide Tileset panel"
+			aria-label="Hide Tileset panel"
+		>
+			<ChevronDown class="size-3.5" />
+		</Button>
 	</header>
 
 	{#if !tileset}

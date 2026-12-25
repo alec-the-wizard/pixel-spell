@@ -66,6 +66,7 @@
 		applyPreferencesToDocument,
 		preferences,
 	} from "$lib/editor/preferences.svelte.js";
+	import { panelSlide } from "$lib/editor/panel-motion.js";
 	import { parseProject, readProjectFile } from "$lib/editor/file.js";
 	import { parseExportSettingsIni } from "$lib/editor/export-settings.js";
 	import { importStoredExportSettings } from "$lib/editor/export-settings-store.svelte.js";
@@ -755,16 +756,40 @@
 	<div class="flex min-h-0 min-w-0 flex-1 flex-col">
 		<CanvasStage />
 		{#if editor.showTimeline}
-			<TimelineDock side="bottom" />
+			<div
+				class="grid min-h-0 min-w-0 shrink-0"
+				transition:panelSlide={{
+					side: "bottom",
+					reducedMotion: preferences.reducedMotion,
+				}}
+			>
+				<TimelineDock side="bottom" />
+			</div>
 		{/if}
 	</div>
 {/snippet}
 
 {#snippet sidePanel(side: "left" | "right" | "bottom")}
 	{#if editor.showTileset}
-		<TilesetDock {side} />
+		<div
+			class="grid min-h-0 min-w-0 shrink-0"
+			transition:panelSlide={{
+				side,
+				reducedMotion: preferences.reducedMotion,
+			}}
+		>
+			<TilesetDock {side} />
+		</div>
 	{:else if editor.show3dObjects}
-		<Object3DDock {side} />
+		<div
+			class="grid min-h-0 min-w-0 shrink-0"
+			transition:panelSlide={{
+				side,
+				reducedMotion: preferences.reducedMotion,
+			}}
+		>
+			<Object3DDock {side} />
+		</div>
 	{/if}
 {/snippet}
 
@@ -830,13 +855,37 @@
 						<div class="flex min-h-0 min-w-0 flex-1 flex-col">
 							<CanvasStage />
 							{#if editor.showTileset}
-								<TilesetDock side="bottom" />
+								<div
+									class="grid min-h-0 min-w-0 shrink-0"
+									transition:panelSlide={{
+										side: "bottom",
+										reducedMotion: preferences.reducedMotion,
+									}}
+								>
+									<TilesetDock side="bottom" />
+								</div>
 							{:else if editor.show3dObjects}
-								<Object3DDock side="bottom" />
+								<div
+									class="grid min-h-0 min-w-0 shrink-0"
+									transition:panelSlide={{
+										side: "bottom",
+										reducedMotion: preferences.reducedMotion,
+									}}
+								>
+									<Object3DDock side="bottom" />
+								</div>
 							{/if}
 						</div>
 						{#if editor.showTimeline}
-							<TimelineDock side="right" />
+							<div
+								class="grid min-h-0 min-w-0 shrink-0"
+								transition:panelSlide={{
+									side: "right",
+									reducedMotion: preferences.reducedMotion,
+								}}
+							>
+								<TimelineDock side="right" />
+							</div>
 						{/if}
 					</div>
 				</main>
