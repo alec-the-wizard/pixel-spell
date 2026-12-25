@@ -114,6 +114,8 @@
 		const speed = audioLayerSpeed(layer);
 		const gain = audioLayerGain(layer);
 		const playhead = editor.audioPlayheadTime ?? editor.activeFrame / fps;
+		const backwardPlayback =
+			editor.audioPlayheadTime !== null && editor.audioPlayheadBackward;
 		const centerY = cssHeight / 2;
 		const maxAmplitude = cssHeight * 0.4;
 		const audible = layer.visible !== false;
@@ -139,9 +141,13 @@
 				amplitude = Math.min(1, audioPeakAt(source, fraction) * gain);
 			}
 			if (amplitude <= 0.001) continue;
-			const played = playhead !== null && timelineTime <= playhead + 0.0001;
+			const played =
+				playhead !== null &&
+				(backwardPlayback
+					? timelineTime >= playhead - 0.0001
+					: timelineTime <= playhead + 0.0001);
 			context.fillStyle = played ? primary : mutedColor;
-			context.globalAlpha = played ? 1 : audible ? 0.65 : 0.28;
+			context.globalAlpha = played ? (audible ? 1 : 0.3) : audible ? 0.65 : 0.28;
 			const halfHeight = Math.max(0.75, amplitude * maxAmplitude);
 			context.fillRect(
 				x,
@@ -178,6 +184,7 @@
 		editor.activeFrame;
 		editor.playing;
 		editor.audioPlayheadTime;
+		editor.audioPlayheadBackward;
 		editor.darkTheme;
 		if (audio) {
 			audio.duration;

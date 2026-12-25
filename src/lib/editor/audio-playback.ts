@@ -25,6 +25,7 @@ const decodedBuffers = new WeakMap<
 	Uint8Array,
 	{ promise: Promise<AudioBuffer> }
 >();
+const reversedBuffers = new WeakMap<AudioBuffer, AudioBuffer>();
 
 function getDecodedBuffer(
 	context: AudioContext,
@@ -46,6 +47,28 @@ function getDecodedBuffer(
 	return promise;
 }
 
+function getReversedBuffer(
+	context: AudioContext,
+	buffer: AudioBuffer,
+): AudioBuffer {
+	const cached = reversedBuffers.get(buffer);
+	if (cached) return cached;
+	const reversed = context.createBuffer(
+		buffer.numberOfChannels,
+		buffer.length,
+		buffer.sampleRate,
+	);
+	for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+		const source = buffer.getChannelData(channel);
+		const target = reversed.getChannelData(channel);
+		for (let index = 0; index < source.length; index++) {
+			target[index] = source[source.length - 1 - index]!;
+		}
+	}
+	reversedBuffers.set(buffer, reversed);
+	return reversed;
+}
+
 function ensurePlaybackContext(): AudioContext | null {
 	if (playbackContext && playbackContext.state !== "closed") return playbackContext;
 	const Ctor = audioContextConstructor();
@@ -65,16 +88,37 @@ interface Voice {
 	panner: StereoPannerNode | null;
 }
 
+export type AudioPlaybackDirection =
+	| "forward"
+	| "backward"
+	| "ping-pong"
+	| "ping-pong-reverse";
+
+export type AudioPhaseDirection = "forward" | "backward";
+
+interface PlaybackPhase {
+	/** Document timeline time where the phase starts. */
+	from: number;
+	/** Document timeline time where the phase ends. */
+	to: number;
+	backward: boolean;
+}
+
 interface PlaybackSession {
 	generation: number;
 	doc: PixelDoc;
 	context: AudioContext;
 	destination: AudioNode;
 	voices: Voice[];
-	onTime: ((time: number | null) => void) | null;
+	onTime:
+		| ((time: number | null, direction?: AudioPhaseDirection) => void)
+		| null;
 	loop: boolean;
+	direction: AudioPlaybackDirection;
 	loopStart: number;
 	rangeEnd: number;
+	startTime: number;
+	completedPhases: number;
 	tickTimer: ReturnType<typeof setInterval> | null;
 	stopped: boolean;
 }
@@ -189,22 +233,70 @@ interface PendingLayer {
 async function resolvePendingLayers(
 	context: AudioContext,
 	doc: PixelDoc,
-	rangeStart: number,
-	rangeEnd: number,
+	phaseFrom: number,
+	phaseTo: number,
+	backward: boolean,
 ): Promise<PendingLayer[]> {
-	const targets: { layer: Layer; window: AudioClipWindow }[] = [];
+	const low = Math.min(phaseFrom, phaseTo);
+	const high = Math.max(phaseFrom, phaseTo);
+	const phaseDuration = high - low;
+	const targets: {
+		layer: Layer;
+		window: AudioClipWindow;
+		backward: boolean;
+	}[] = [];
 	for (const layer of doc.layers) {
 		if (!isAudioLayerAudible(doc, layer) || !layer.audio) continue;
-		const window = audioLayerWindow(doc, layer, rangeStart, rangeEnd);
-		if (!window) continue;
-		targets.push({ layer, window });
+		const forward = audioLayerWindow(doc, layer, low, high);
+		if (!forward) continue;
+		if (!backward) {
+			targets.push({ layer, window: forward, backward: false });
+			continue;
+		}
+		// Backward playback uses the reversed buffer: the segment that ended the
+		// forward window is played first, and the delay is measured from `high`.
+		const delay = Math.max(
+			0,
+			phaseDuration - forward.delay - forward.documentDuration,
+		);
+		targets.push({
+			layer,
+			window: {
+				...forward,
+				delay,
+			},
+			backward: true,
+		});
 	}
 	if (targets.length === 0) return [];
 	const resolved = await Promise.all(
 		targets.map(async (target) => {
 			try {
-				const buffer = await getDecodedBuffer(context, target.layer.audio!);
-				return { ...target, buffer };
+				const normal = await getDecodedBuffer(
+					context,
+					target.layer.audio!,
+				);
+				if (!target.backward) {
+					return {
+						layer: target.layer,
+						buffer: normal,
+						window: target.window,
+					};
+				}
+				const sourceHi =
+					(target.window.offset ?? 0) + target.window.sourceDuration;
+				const reversedOffset = Math.max(
+					0,
+					Math.min(normal.duration, normal.duration - sourceHi),
+				);
+				return {
+					layer: target.layer,
+					buffer: getReversedBuffer(context, normal),
+					window: {
+						...target.window,
+						offset: reversedOffset,
+					},
+				};
 			} catch {
 				return null;
 			}
@@ -213,17 +305,75 @@ async function resolvePendingLayers(
 	return resolved.filter((entry): entry is PendingLayer => entry !== null);
 }
 
+function firstPhase(session: PlaybackSession): PlaybackPhase {
+	const backward =
+		session.direction === "backward" ||
+		session.direction === "ping-pong-reverse";
+	if (backward) {
+		return {
+			from: session.startTime,
+			to: session.loopStart,
+			backward: true,
+		};
+	}
+	return {
+		from: session.startTime,
+		to: session.rangeEnd,
+		backward: false,
+	};
+}
+
+function nextPhase(
+	session: PlaybackSession,
+	completed: PlaybackPhase,
+): PlaybackPhase | null {
+	if (completed.to === completed.from) return null;
+	const isPingPong =
+		session.direction === "ping-pong" ||
+		session.direction === "ping-pong-reverse";
+	if (!isPingPong) {
+		if (!session.loop) return null;
+		if (session.direction === "backward") {
+			return {
+				from: session.rangeEnd,
+				to: session.loopStart,
+				backward: true,
+			};
+		}
+		return {
+			from: session.loopStart,
+			to: session.rangeEnd,
+			backward: false,
+		};
+	}
+	// Non-looping ping-pong makes one forward and one backward pass; looping
+	// ping-pong keeps alternating between them indefinitely.
+	if (!session.loop && session.completedPhases >= 2) return null;
+	if (completed.backward) {
+		return {
+			from: session.loopStart,
+			to: session.rangeEnd,
+			backward: false,
+		};
+	}
+	return {
+		from: session.rangeEnd,
+		to: session.loopStart,
+		backward: true,
+	};
+}
+
 async function schedulePhase(
 	session: PlaybackSession,
-	rangeStart: number,
-	rangeEnd: number,
+	phase: PlaybackPhase,
 ): Promise<void> {
 	if (session.stopped || session.generation !== playbackGeneration) return;
 	const pending = await resolvePendingLayers(
 		session.context,
 		session.doc,
-		rangeStart,
-		rangeEnd,
+		phase.from,
+		phase.to,
+		phase.backward,
 	);
 	if (session.stopped || session.generation !== playbackGeneration) return;
 	clearSessionTimers(session);
@@ -246,7 +396,10 @@ async function schedulePhase(
 			session.voices = session.voices.filter((item) => item !== voice);
 		});
 	}
-	const duration = Math.max(0, rangeEnd - rangeStart);
+	const duration = Math.max(0, Math.abs(phase.to - phase.from));
+	const phaseDirection: AudioPhaseDirection = phase.backward
+		? "backward"
+		: "forward";
 	const startedAt =
 		(typeof performance !== "undefined" ? performance.now() : Date.now()) + 15;
 	const tick = () => {
@@ -254,33 +407,61 @@ async function schedulePhase(
 		const now =
 			typeof performance !== "undefined" ? performance.now() : Date.now();
 		const elapsed = Math.max(0, (now - startedAt) / 1000);
-		if (elapsed < duration) {
-			session.onTime?.(rangeStart + elapsed);
+		if (duration > 0 && elapsed < duration) {
+			const progress = elapsed / duration;
+			session.onTime?.(
+				phase.from + (phase.to - phase.from) * progress,
+				phaseDirection,
+			);
 			return;
 		}
-		if (session.loop && session.loopStart < session.rangeEnd) {
+		session.completedPhases++;
+		const next = nextPhase(session, phase);
+		if (next) {
 			clearSessionTimers(session);
-			void schedulePhase(session, session.loopStart, session.rangeEnd);
+			void schedulePhase(session, next);
 			return;
 		}
 		session.onTime?.(null);
 		disposeSession(session, false);
 	};
-	session.onTime?.(rangeStart);
+	session.onTime?.(phase.from, phaseDirection);
+	if (duration <= 0) {
+		// Empty ranges still advance to the next phase (or finish) cleanly.
+		tick();
+		return;
+	}
 	session.tickTimer = setInterval(tick, 33);
-	if (duration <= 0) tick();
 }
 
 export interface AudioRangePlaybackOptions {
+	direction?: AudioPlaybackDirection;
 	loop?: boolean;
+	/** Lower timeline bound used when looping or pausing inside a range. */
 	loopStart?: number;
-	onTime?: (time: number | null) => void;
+	/** Initial document time for the first phase. */
+	startTime?: number;
+	onTime?: (time: number | null, direction?: AudioPhaseDirection) => void;
+}
+
+function normalizeDirection(
+	value: AudioPlaybackDirection | undefined,
+): AudioPlaybackDirection {
+	switch (value) {
+		case "backward":
+		case "ping-pong":
+		case "ping-pong-reverse":
+			return value;
+		default:
+			return "forward";
+	}
 }
 
 /**
  * Plays every unmuted audio layer over a document timeline window (seconds).
- * Returns false when the document has no audible audio layers or Web Audio is
- * unavailable. Starting a new range stops the previous one.
+ * Supports forward, backward, and ping-pong passes (including reversed audio
+ * buffers for backward phases). Returns false when the document has no
+ * audible audio layers or Web Audio is unavailable.
  */
 export function playAudioRange(
 	doc: PixelDoc,
@@ -298,8 +479,20 @@ export function playAudioRange(
 		options.onTime?.(null);
 		return false;
 	}
-	const start = Math.max(0, Number.isFinite(rangeStart) ? rangeStart : 0);
-	const end = Math.max(start, Number.isFinite(rangeEnd) ? rangeEnd : start);
+	const rawStart = Number.isFinite(rangeStart) ? rangeStart : 0;
+	const rawEnd = Number.isFinite(rangeEnd) ? rangeEnd : rawStart;
+	const start = Math.max(0, Math.min(rawStart, rawEnd));
+	const end = Math.max(0, Math.max(rawStart, rawEnd));
+	const loopStart = Math.max(start, Math.min(end, options.loopStart ?? start));
+	const direction = normalizeDirection(options.direction);
+	const defaultStart =
+		direction === "backward" || direction === "ping-pong-reverse"
+			? end
+			: start;
+	const startTime = Math.max(
+		loopStart,
+		Math.min(end, options.startTime ?? defaultStart),
+	);
 	stopAudioPlayback(false);
 	void context.resume?.().catch(() => {});
 	const generation = ++playbackGeneration;
@@ -311,14 +504,21 @@ export function playAudioRange(
 		voices: [],
 		onTime: options.onTime ?? null,
 		loop: options.loop === true,
-		loopStart: Math.max(0, options.loopStart ?? start),
+		direction,
+		loopStart,
 		rangeEnd: end,
+		startTime,
+		completedPhases: 0,
 		tickTimer: null,
 		stopped: false,
 	};
 	activeSession = session;
-	options.onTime?.(start);
-	void schedulePhase(session, start, end);
+	const phase = firstPhase(session);
+	const phaseDirection: AudioPhaseDirection = phase.backward
+		? "backward"
+		: "forward";
+	options.onTime?.(phase.from, phaseDirection);
+	void schedulePhase(session, phase);
 	return true;
 }
 
@@ -350,7 +550,7 @@ export async function prepareAudioExport(
 	}
 	const start = Math.max(0, Number.isFinite(rangeStart) ? rangeStart : 0);
 	const end = Math.max(start, Number.isFinite(rangeEnd) ? rangeEnd : start);
-	const pending = await resolvePendingLayers(context, doc, start, end);
+	const pending = await resolvePendingLayers(context, doc, start, end, false);
 	if (pending.length === 0) {
 		void context.close?.().catch(() => {});
 		return null;

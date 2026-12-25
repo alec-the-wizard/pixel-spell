@@ -796,7 +796,7 @@
 						lastFrame={Math.max(firstFrame, lastFrame)}
 					/>
 				{:else}
-					<div class="absolute inset-0 flex items-center justify-center gap-2 px-2">
+					<div class="absolute inset-0 flex items-center justify-start gap-2 px-2">
 						<button
 							type="button"
 							class="flex h-9 max-w-full items-center gap-1.5 rounded-md border border-dashed border-border bg-background/70 px-3 text-xs font-medium text-muted-foreground outline-none transition-colors hover:border-primary/50 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"

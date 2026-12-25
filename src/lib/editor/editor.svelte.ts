@@ -72,6 +72,7 @@ import {
 	playAudioRange,
 	stopAudioLayers,
 	stopAudioPlayback,
+	type AudioPlaybackDirection,
 } from "./audio-playback.js";
 import { normalizeBlendMode } from "./blend.js";
 import {
@@ -835,6 +836,8 @@ export class EditorState {
 	playing = $state(false);
 	/** Document timeline time (seconds) of active audio playback, or null. */
 	audioPlayheadTime = $state<number | null>(null);
+	/** True while the active audio phase is moving backward through the timeline. */
+	audioPlayheadBackward = $state(false);
 
 	cursor = $state<Point | null>(null);
 	/** Last cursor position over the canvas, kept for the menu bar readout. */
@@ -9074,6 +9077,32 @@ export class EditorState {
 		this.#audioPreviewToken++;
 		stopAudioPlayback();
 		this.audioPlayheadTime = null;
+		this.audioPlayheadBackward = false;
+	}
+
+	/** Animation playback direction, honoring an active tag's direction/repeat. */
+	#audioPlaybackDirection(): AudioPlaybackDirection {
+		const tag = this.activeTag;
+		if (tag) {
+			const direction =
+				tag.direction ??
+				(this.animationMode === "backward"
+					? "reverse"
+					: this.animationMode);
+			switch (direction) {
+				case "reverse":
+					return "backward";
+				case "ping-pong":
+					return "ping-pong";
+				case "ping-pong-reverse":
+					return "ping-pong-reverse";
+				default:
+					return "forward";
+			}
+		}
+		if (this.animationMode === "backward") return "backward";
+		if (this.animationMode === "ping-pong") return "ping-pong";
+		return "forward";
 	}
 
 	/** Stops preview voices for a set of layers (used when muting) without clearing time. */
@@ -9103,13 +9132,17 @@ export class EditorState {
 		}
 		const token = this.#audioPreviewToken;
 		const started = playAudioRange(this.doc, range.start, range.end, {
-			onTime: (time) => {
+			direction: this.#audioPlaybackDirection(),
+			onTime: (time, direction) => {
 				if (token !== this.#audioPreviewToken) return;
 				this.audioPlayheadTime = time;
+				if (time === null) this.audioPlayheadBackward = false;
+				else if (direction) this.audioPlayheadBackward = direction === "backward";
 			},
 		});
 		if (!started) {
 			this.audioPlayheadTime = null;
+			this.audioPlayheadBackward = false;
 			return false;
 		}
 		return true;
@@ -9128,30 +9161,43 @@ export class EditorState {
 		if (frames.length === 0 || this.doc.frames.length === 0) {
 			stopAudioPlayback();
 			this.audioPlayheadTime = null;
+			this.audioPlayheadBackward = false;
 			return;
 		}
 		const sorted = [...frames].sort((a, b) => a - b);
-		const startTime = audioFrameTime(
+		const direction = this.#audioPlaybackDirection();
+		const activeClamped = Math.max(
+			sorted[0]!,
+			Math.min(sorted[sorted.length - 1]!, this.activeFrame),
+		);
+		const rangeStart = audioFrameTime(this.doc, sorted[0]!);
+		const rangeEnd = audioFrameTime(
 			this.doc,
-			Math.max(
-				sorted[0]!,
-				Math.min(sorted[sorted.length - 1]!, this.activeFrame),
-			),
+			sorted[sorted.length - 1]! + 1,
 		);
-		const endTime = Math.max(
+		const backwardStart =
+			direction === "backward" || direction === "ping-pong-reverse";
+		const startTime = backwardStart
+			? Math.min(rangeEnd, audioFrameTime(this.doc, activeClamped + 1))
+			: Math.min(rangeEnd, audioFrameTime(this.doc, activeClamped));
+		const started = playAudioRange(this.doc, rangeStart, rangeEnd, {
+			direction,
+			loop: this.animationLoop || Boolean(this.activeTag?.repeat),
+			loopStart: rangeStart,
 			startTime,
-			audioFrameTime(this.doc, sorted[sorted.length - 1]! + 1),
-		);
-		const loopStart = audioFrameTime(this.doc, sorted[0]!);
-		const started = playAudioRange(this.doc, startTime, endTime, {
-			loop: this.animationLoop && !this.activeTag?.repeat,
-			loopStart,
-			onTime: (time) => {
+			onTime: (time, phaseDirection) => {
 				if (token !== this.#audioPreviewToken) return;
 				this.audioPlayheadTime = time;
+				if (time === null) this.audioPlayheadBackward = false;
+				else if (phaseDirection) {
+					this.audioPlayheadBackward = phaseDirection === "backward";
+				}
 			},
 		});
-		if (!started) this.audioPlayheadTime = null;
+		if (!started) {
+			this.audioPlayheadTime = null;
+			this.audioPlayheadBackward = false;
+		}
 	}
 
 	selectFrame(

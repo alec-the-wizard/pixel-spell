@@ -709,16 +709,6 @@
 		>
 			<Plus class="size-3.5" />
 		</Button>
-		<Button
-			variant="ghost"
-			size="icon-xs"
-			class="text-muted-foreground"
-			onclick={() => editor.addAudioLayer()}
-			title="Add Audio Layer"
-			aria-label="Add Audio Layer"
-		>
-			<BellPlus class="size-3.5" />
-		</Button>
 		<DropdownMenu.Root>
 			<DropdownMenu.Trigger
 				class="grid size-7 place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-foreground"

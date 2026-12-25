@@ -4,6 +4,7 @@
 	import Check from "@lucide/svelte/icons/check";
 	import ChevronDown from "@lucide/svelte/icons/chevron-down";
 	import Scissors from "@lucide/svelte/icons/scissors";
+	import Trash2 from "@lucide/svelte/icons/trash-2";
 	import { Button } from "$lib/components/ui/button/index.js";
 	import * as Dialog from "$lib/components/ui/dialog/index.js";
 	import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
@@ -295,6 +296,7 @@
 						</Button>
 						{#if audioSource}
 							<Button variant="ghost" size="sm" onclick={removeAudio}>
+								<Trash2 class="size-3.5" />
 								Remove audio
 							</Button>
 						{/if}
@@ -314,7 +316,7 @@
 				</div>
 
 				<div class="grid grid-cols-2 gap-2">
-					<div class="grid gap-1.5">
+					<div class="grid content-start gap-1.5">
 						<Label for="layer-audio-start-frame">Starting frame</Label>
 						<Input
 							id="layer-audio-start-frame"
@@ -326,68 +328,60 @@
 							class="tabular-nums"
 						/>
 					</div>
-					<div class="grid content-start gap-1">
-						<span class="text-xs font-medium">Timing</span>
-						<p class="text-[0.625rem] leading-snug text-muted-foreground">
-							{editor.frameCount} frames at {editor.doc.fps} fps
-							({formatAudioDuration(editor.frameCount / Math.max(1, editor.doc.fps))}
-							timeline). Frame 1 is the first frame.
-						</p>
-					</div>
-				</div>
 
-				<div class="grid gap-1.5">
-					<div class="flex items-center justify-between">
-						<Label for="layer-audio-gain">Gain</Label>
-						<span class="font-mono text-[0.625rem] tabular-nums text-muted-foreground">
-							{audioGain}%
-						</span>
+					<div class="grid content-start gap-1.5">
+						<div class="flex items-center justify-between">
+							<Label for="layer-audio-gain">Gain</Label>
+							<span class="font-mono text-[0.625rem] tabular-nums text-muted-foreground">
+								{audioGain}%
+							</span>
+						</div>
+						<Input
+							id="layer-audio-gain"
+							type="number"
+							min={0}
+							max={200}
+							step={1}
+							bind:value={audioGain}
+							class="tabular-nums"
+						/>
 					</div>
-					<Input
-						id="layer-audio-gain"
-						type="number"
-						min={0}
-						max={200}
-						step={1}
-						bind:value={audioGain}
-						class="tabular-nums"
-					/>
-				</div>
 
-				<div class="grid gap-1.5">
-					<div class="flex items-center justify-between">
-						<Label for="layer-audio-pan">Pan</Label>
-						<span class="font-mono text-[0.625rem] tabular-nums text-muted-foreground">
-							{audioPan > 0 ? `+${audioPan}` : audioPan}%
-						</span>
+					<div class="grid content-start gap-1.5">
+						<div class="flex items-center justify-between">
+							<Label for="layer-audio-pan">Pan</Label>
+							<span class="font-mono text-[0.625rem] tabular-nums text-muted-foreground">
+								{audioPan > 0 ? `+${audioPan}` : audioPan}%
+							</span>
+						</div>
+						<Input
+							id="layer-audio-pan"
+							type="number"
+							min={-100}
+							max={100}
+							step={1}
+							bind:value={audioPan}
+							class="tabular-nums"
+						/>
 					</div>
-					<Input
-						id="layer-audio-pan"
-						type="number"
-						min={-100}
-						max={100}
-						step={1}
-						bind:value={audioPan}
-						class="tabular-nums"
-					/>
-				</div>
 
-				<div class="grid gap-1.5">
-					<div class="flex items-center justify-between">
-						<Label for="layer-audio-speed">Speed</Label>
-						<span class="font-mono text-[0.625rem] tabular-nums text-muted-foreground">
-							{Number(audioSpeed).toFixed(2)}×
-						</span>
+					<div class="grid content-start gap-1.5">
+						<div class="flex items-center justify-between">
+							<Label for="layer-audio-speed">Speed</Label>
+							<span class="font-mono text-[0.625rem] tabular-nums text-muted-foreground">
+								{Number(audioSpeed).toFixed(2)}×
+							</span>
+						</div>
+						<Input
+							id="layer-audio-speed"
+							type="number"
+							min={0.25}
+							max={4}
+							step={0.05}
+							bind:value={audioSpeed}
+							class="tabular-nums"
+						/>
 					</div>
-					<Input
-						id="layer-audio-speed"
-						type="number"
-						min={0.25}
-						max={4}
-						step={0.05}
-						bind:value={audioSpeed}
-						class="tabular-nums"
-					/>
 				</div>
 			{/if}
 
